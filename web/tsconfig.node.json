@@ -1,10 +1,35 @@
 {
   "compilerOptions": {
-    "composite": true,
+    // No `composite`. It was set when this file was scaffolded as a Vite
+    // project-reference project, but nothing in this repo builds with
+    // `tsc -b` (verified: no `-b`/`--build` in package.json scripts,
+    // scripts/, or .github/). Composite forced declaration emit beside the
+    // sources - `vite.config.js`/`.d.ts` twins in web/, and compiled copies
+    // of scripts/generate-themes.ts and src/features/appearance/theme-color.ts
+    // - which had to be deleted by hand. Every other project in this repo is
+    // `noEmit` for the same reason (see the root tsconfig): Vite transpiles
+    // vite.config.ts itself; tsc only ever typechecks it.
+    "noEmit": true,
+    "target": "ES2022",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "allowSyntheticDefaultImports": true
+    "allowSyntheticDefaultImports": true,
+    // scripts/generate-themes.ts imports theme-color.ts with an explicit
+    // `.ts` extension (the repo convention); without this the import is
+    // TS5097. Requires noEmit, which is set above.
+    "allowImportingTsExtensions": true,
+    // Explicit, because TS 6/7 default `types` to []: vite.config.ts uses
+    // `process.env` and `node:path`, and generate-themes.ts uses node:fs /
+    // node:child_process / process.argv. Without this they lose @types/node.
+    "types": ["node"]
   },
+  // Only the entry point is listed. generate-themes.ts and theme-color.ts
+  // enter the program through vite.config.ts's import graph; listing them
+  // was only ever required by composite's closed file list (TS6307).
   "include": ["vite.config.ts"]
 }

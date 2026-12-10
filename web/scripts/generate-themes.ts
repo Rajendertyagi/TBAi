@@ -104,8 +104,8 @@ export function generateThemes() {
     const darkRaw = { ...(raw.cssVars?.dark || {}) };
 
     // Resolve complete 33-token dictionary for both light and dark
-    const lightTokens = resolveThemeVariables(slug, lightRaw, false);
-    const darkTokens = resolveThemeVariables(slug, darkRaw, true);
+    const lightTokens = resolveThemeVariables(lightRaw, false);
+    const darkTokens = resolveThemeVariables(darkRaw, true);
 
     const isBuiltin = slug === "default";
 
@@ -206,7 +206,6 @@ export function generateThemes() {
 }
 
 export function resolveThemeVariables(
-  slug: string,
   vars: Record<string, string>,
   isDark: boolean,
 ): Record<string, string> {

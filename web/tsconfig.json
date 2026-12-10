@@ -15,6 +15,16 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    // Explicit, because TS 6/7 default `types` to []. This disables
+    // auto-include of ALL @types packages. Audited 2026-12-11 (Phase 2):
+    // safe here - web/src uses no Node/Bun global identifiers (no
+    // `process`, `Buffer`, `NodeJS.*` in code; only comments), DOM globals
+    // come from `lib` above, React/JSX types resolve via module imports
+    // (`jsx: react-jsx` + bundler resolution), and vite/client arrives via
+    // the triple-slash reference in src/vite-env.d.ts, which `types` does
+    // not govern. tests/tsconfig.web.json overrides this with
+    // ["bun","node"] for the test tree, which does use Node/Bun globals.
+    "types": [],
     // No `baseUrl`. Deprecated in TypeScript 6.0, removed in 7.0. Without it,
     // `paths` entries resolve relative to this file - which is what the single
     // entry below already assumed (`baseUrl: "."` meant this same directory).
@@ -24,6 +34,10 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "include": ["src"]
+  // No project reference to ./tsconfig.node.json. That project is no longer
+  // composite (nothing builds with `tsc -b`; see its own header), and a
+  // reference to a non-composite project is invalid. Plain `tsc --noEmit`
+  // never followed the reference anyway - vite.config.ts was never part of
+  // this program.
 }
