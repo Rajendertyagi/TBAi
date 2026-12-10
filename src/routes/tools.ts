@@ -41,7 +41,8 @@ const app = new Hono<{ Variables: { requestId: string } }>();
 // ---- Agentic tool execution endpoints (sandboxed to WORKSPACE_DIR) ----
 // Manual/test surface for the server-executed native tools (the model-facing
 // path runs through the chat route's streamText tool loop instead).
-function toolHandler<T>(schema: z.ZodType<T>, fn: (args: T) => unknown | Promise<unknown>) {
+/** Wraps a tool fn as a POST handler; exported for unit tests. */
+export function toolHandler<T>(schema: z.ZodType<T>, fn: (args: T) => unknown | Promise<unknown>) {
   return async (c: Context) => {
     const requestId = (c.get("requestId") as string | undefined) ?? newRequestId();
     try {
@@ -54,7 +55,8 @@ function toolHandler<T>(schema: z.ZodType<T>, fn: (args: T) => unknown | Promise
         );
       }
       const out = await fn(parsed.data);
-      return c.json(out);
+      // Hono 5 throws on c.json(undefined); a tool with no output is JSON null.
+      return c.json(out === undefined ? null : out);
     } catch (e) {
       if (e instanceof ToolError) return c.json({ error: e.message, requestId }, 400);
       return c.json({ error: sanitizeStreamError(e), requestId }, 500);

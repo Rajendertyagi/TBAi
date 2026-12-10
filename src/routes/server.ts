@@ -60,9 +60,10 @@ app.post("/restart", async (c) => {
   if (isPortEnvLocked()) {
     return c.json({ error: "Port is set by the PORT environment variable" }, 409);
   }
-  const body = await c.req.json().catch(() => ({}));
-  const port =
-    body && body.port !== undefined ? body.port : (resolveConfiguredPort().port ?? getActivePort());
+  const body: unknown = await c.req.json().catch(() => ({}));
+  const rawPort =
+    typeof body === "object" && body !== null && "port" in body ? body.port : undefined;
+  const port = rawPort !== undefined ? rawPort : (resolveConfiguredPort().port ?? getActivePort());
   const parsed = serverPortBodySchema.safeParse({ port });
   if (!parsed.success) {
     return c.json({ error: "Invalid port (1-65535)", issues: parsed.error.issues }, 400);

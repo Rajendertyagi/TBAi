@@ -97,8 +97,14 @@ app.delete("/groups/:id", async (c) => {
 app.post("/groups/:id/set", async (c) => {
   try {
     const groupId = c.req.param("id");
-    const body = await c.req.json().catch(() => ({}));
-    const folderId = typeof body.folderId === "string" ? body.folderId.trim() : "";
+    const body: unknown = await c.req.json().catch(() => ({}));
+    const folderId =
+      typeof body === "object" &&
+      body !== null &&
+      "folderId" in body &&
+      typeof body.folderId === "string"
+        ? body.folderId.trim()
+        : "";
     if (!folderId) {
       return c.json({ error: "folderId is required" }, 400);
     }
@@ -168,11 +174,15 @@ app.get("/:id", async (c) => {
 
 app.patch("/reorder", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({}));
-    if (!Array.isArray(body.ids)) {
+    const body: unknown = await c.req.json().catch(() => ({}));
+    const ids =
+      typeof body === "object" && body !== null && "ids" in body && Array.isArray(body.ids)
+        ? body.ids
+        : null;
+    if (!ids) {
       return c.json({ error: "ids must be an array of folder IDs" }, 400);
     }
-    await folderService.reorder(body.ids.map(String));
+    await folderService.reorder(ids.map(String));
     return c.json({ success: true });
   } catch (e) {
     return storageError(c, e);
@@ -236,8 +246,11 @@ app.get("/:id/links", async (c) => {
 
 app.post("/:id/links/preview", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({ targets: [] }));
-    const targets = Array.isArray(body.targets) ? body.targets : [];
+    const body: unknown = await c.req.json().catch(() => ({ targets: [] }));
+    const targets =
+      typeof body === "object" && body !== null && "targets" in body && Array.isArray(body.targets)
+        ? body.targets
+        : [];
     const plan = await folderLinkService.preview(
       c.req.param("id"),
       targets.map((t: { name?: string; targetPath?: string }) => ({
