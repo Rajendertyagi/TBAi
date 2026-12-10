@@ -32,7 +32,7 @@ export interface MembershipFailure {
 }
 
 export interface ChatTabsState {
-  /** Per-window local active tab key (URL-authoritative via TabUrlSync). */
+  /** Per-window local active tab key (URL-authoritative via useWorkspaceFocusSync). */
   localActiveKey: string | undefined;
   /** Local draft tab is per-window and never shared. */
   hasLocalDraft: boolean;

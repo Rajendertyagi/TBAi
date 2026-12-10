@@ -2,11 +2,11 @@
 
 **Status:** **Authoritative product and architecture specification** for the workspace. Documentation only — it does **not** authorize implementation. The earlier fixed Main/Right region model and the two-level `Chat | File Viewer | Browser | Files` contextual-tab model are **superseded** by this document.
 
-**Audited branch / HEAD:** `ui-foundation-upgrade` @ `4c0cda723263a075458cb7a44025af40c059debd` (local HEAD equals `git ls-remote origin refs/heads/ui-foundation-upgrade`, re-checked at task start).
+**Branch:** `ui-foundation-upgrade`. **Source-audit baseline:** `4c0cda723263a075458cb7a44025af40c059debd` (`4c0cda7`) — the commit whose production source was inspected. **Documentation revision:** `ce1103dbc902ee3ec52dd7439cb973ce8893eb25` (`ce1103d`) — the commit that first recorded this recursive model. These are different commits: `4c0cda7` is the source-audit baseline, `ce1103d` is a documentation-only revision. This correction pass is uncommitted and awaits owner review.
 
 **Date:** 2026-11-28
 
-**Authority:** This is the single clear target specification. `WORKSPACE_PRODUCT_PLAN_AND_ROADMAP.md` remains the authoritative phase roadmap; `DOCKVIEW_INTEGRATION_PLAN.md` remains the authoritative record of the *implemented* Dockview foundation. Historical implementation records are preserved, not rewritten.
+**Authority:** This is the single clear target specification. `WORKSPACE_PRODUCT_PLAN_AND_ROADMAP.md` remains the authoritative phase roadmap; `DOCKVIEW_INTEGRATION_PLAN.md` remains the authoritative record of the *implemented* Dockview foundation. Historical implementation records are preserved, not rewritten. The technical choice of one Dockview instance is **recommended, not finally approved** — see §8.1 and the ADR in `docs/decisions.md`.
 
 ---
 
@@ -17,11 +17,13 @@
 | **Source-verified** | Read directly from production source at the audited HEAD; file:line cited. |
 | **Library-verified** | Read from installed package declarations or official docs; path/URL cited. |
 | **Prototype-verified** | Read from `prototype/index.html` implementation, not just screenshots. |
-| **Test-covered** | A test source asserts the behavior; read, **not executed** in this task. |
+| **Exploration-verified** | Executed in-session against `recursive-workspace-exploration.html` — a UX mockup, **not** production layout code. |
+| **Test-covered (not run)** | A test source asserts the behavior; read, **not executed** in this task. |
+| **Executed** | A command actually run in this task with a recorded exit code (e.g. `git diff --check`, `bun run lint`). |
 | **Agent-reported** | A document records a claimed result; not independently re-executed. No hosted CI evidence exists. |
 | **Unverified / owner decision** | No source or test evidence; explicitly open. |
 
-No test result here is claimed to have passed recently.
+No production unit, DOM, integration or E2E test result is claimed to have passed recently. The only in-session execution was the standalone UX exploration and the documentation quality gates.
 
 ---
 
@@ -205,6 +207,31 @@ Same flow for a URL → `type: "browser"`, identity = normalized URL. Clicking t
 
 ---
 
+### 4.8 Context belongs to each content tab, not the pane
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ GROUP 1 (pane)                                                               │
+│  [Project A / Chat 1]  [Project B / Chat 3]   <- two projects, one group     │
+│  context: A/conv-1     context: B/conv-9                                     │
+│  ┌────────────────────────────────────────────────────────────────────────┐  │
+│  │ Click file in Project B tab -> Viewer opens with B/conv-9 context     │  │
+│  │ Project A tab and its context are unchanged                           │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────┬───────────────────────────────────────────┐
+│ GROUP 2 (pane)                   │ GROUP 3 (pane)                            │
+│  [Project A chat][Viewer A]      │  [Project B OpenCode][Terminal B]         │
+│  context: A/conv-1               │  context: B/conv-9                        │
+│  Focusing GROUP 3 does NOT       │  cwd = Project B root                     │
+│  change GROUP 2's viewer path    │  shell is not sandboxed                   │
+└──────────────────────────────────┴───────────────────────────────────────────┘
+```
+
+**Rule:** context is stored on the content tab and travels with it. A pane/group never owns a single context.
+
+---
+
 ## 5. Concrete user workflows
 
 1. **Start.** Click `Project A / Chat 1` in Chat Threads → a Chat pane opens.
@@ -216,7 +243,7 @@ Same flow for a URL → `type: "browser"`, identity = normalized URL. Clicking t
 7. **Two chats.** Open a second conversation into a new pane → two independent runtimes; the same conversation cannot be duplicated.
 8. **Move.** Drag a content tab to another pane → identity and runtime preserved; move is never a close.
 9. **Focus.** Click a pane to make it active; keyboard commands and URL selection follow the focused chat pane only.
-10. **Close.** Close a content tab → only that tab closes; closing the last tab in a pane leaves an empty pane that can be reused or closed explicitly.
+10. **Close.** Close a content tab → only that tab closes; closing the last tab removes that pane (Dockview `closeEmptyGroups` default), leaving siblings untouched.
 11. **Restart.** The full nested arrangement returns with identities, sizes and active selections.
 
 ---
@@ -248,24 +275,112 @@ Both paths call one `openContent(request)` service:
 
 ---
 
-## 7. Context and lifecycle
+## 7. Context, closure and lifecycle
 
-- **Conversation context** = canonical tab key + conversation id. **Project context** = registered folder id resolved server-side.
-- A pane created from a conversation inherits its conversation and project context. Child panes inherit the parent's context; an explicit control can change it.
-- **Pinned vs follow-active:** a pane is pinned to its context by default; "follow active conversation" is an explicit opt-in. Switching one chat never silently changes another pane's files, URL or terminal cwd.
+### 7.1 Context belongs to the content tab, not the pane
+
+A Dockview group (pane) can hold several content tabs, and those tabs may belong to **different conversations and different projects**. Therefore context is **never one global property of a pane**.
+
+- **Each content tab owns its own identity and context.** Context = `{ conversationId, projectId }` resolved from the tab's canonical identity. It travels with the tab when the tab is moved between panes.
+- **Automatic opening inherits from the actual source content item** — the conversation/tab that triggered the click — not from whichever pane happens to be active. A file clicked in a Project B chat opens a viewer with Project B context even if a Project A chat is the active tab elsewhere.
+- **Splitting from a selected content tab uses that tab's context.** The new child pane's first tab inherits the source tab's context; it does not inherit an unrelated "pane context".
+- **Manual add with no source** uses this deterministic rule, in order: (1) the selected tab's context if a tab is selected; (2) the focused chat pane's active tab context; (3) the last-used context; (4) a fresh default context. The rule is explicit and testable; no silent fallback to an arbitrary active conversation.
+- **A sibling tab or unrelated active conversation never silently changes another tab's context.** Context changes are explicit per-tab actions.
+- **Pinned vs follow-active:** a tab is pinned to its context by default; "follow active conversation" is an explicit opt-in on that tab. Switching one chat never rewrites another tab's files, URL or terminal cwd.
+
+**Example A — two projects in one group.** A group contains `Project A / Chat 1` and `Project B / Chat 3` as two tabs. Each header shows its own project. Clicking a file in the Project B tab opens a viewer with Project B context; the Project A tab is unchanged. Moving the Project B tab to another group carries its context with it.
+
+**Example B — different projects in different groups.** Group 1 holds a Project A chat and its File Viewer; Group 2 holds a Project B OpenCode session and its Terminal. Focusing Group 2 does not change Group 1's viewer path or terminal cwd. Each group's tabs keep their own contexts.
+
+### 7.2 File, browser and terminal identity
+
 - **File identity** = conversation id + safe relative path; never an absolute path as authority. Backend resolves the root with `resolveConversationWorkspace` and confines with `resolveSafe`/`inspectTarget` (`src/services/workspace.ts:399-522`; `src/services/tools.ts:109-176`).
-- **Browser identity** = normalized URL; session state is per pane. **Terminal identity** = conversation id + session id; process lifetime is bound to the pane; cwd is the conversation root; shell is **not sandboxed**.
-- **Closing content vs closing a pane:** closing a tab removes only that content; closing a pane removes its tabs and children. Neither deletes conversation history or shared membership.
-- **Empty pane:** after the last tab closes, the pane stays as an empty drop target until explicitly closed or reused by the next open action.
+- **Browser identity** = normalized URL; session state is per content tab.
+- **Terminal identity** = conversation id + session id; process lifetime is bound to the content tab; cwd is the tab's conversation root; shell is **not sandboxed** (`src/services/tools.ts:5-13,342-359`).
 - **Containment is not caller authorization** (`WORKSPACE_PRODUCT_PLAN_AND_ROADMAP.md:347`).
+
+### 7.3 The Dockview tree — who owns whom
+
+The tree is owned by Dockview, not by TBAi panes:
+
+- **Workspace** = one Dockview instance; its grid is a recursive tree of branches and leaves.
+- **Pane** = a Dockview **group**, which is a **leaf** of that tree. A group holds content tabs; it does **not** own child panes.
+- **Split** = a **branch** created by Dockview when a panel/group is added at a direction relative to a reference group. The branch owns its children; a leaf/group never does.
+- **Content tab** = a Dockview **panel** inside a group.
+
+No TBAi code creates or destroys branches directly; it asks Dockview to place a panel/group relative to a reference group, and Dockview maintains the tree.
+
+### 7.4 Closure semantics — exact outcomes
+
+| Action | Exact outcome |
+|---|---|
+| Close one content tab | Only that panel is removed. Other tabs in the group stay; the group stays if it still has tabs. Conversation history and shared membership are untouched. |
+| Close the last content tab in a group | The group is removed by Dockview's default `closeEmptyGroups: true`. Sibling groups and their panels are **not** affected. |
+| Move the last tab out of a group | The source group is removed by the same default; the target group gains the tab. This is a move, never a close — no `onPanelClose`, no runtime disposal. |
+| Close a pane/group explicitly | That group and its tabs are removed. Unrelated sibling groups are never closed. |
+| A split branch loses one child | Dockview normalizes the branch: if one child remains, the branch collapses to that child; the remaining pane and its tabs are preserved. |
+| Move a panel to another group | Identity, context and runtime are preserved; only group membership changes. |
+
+### 7.5 The three Dockview mechanisms — precisely distinguished
+
+These are three **different** things and must not be conflated. All line references are to the installed `dockview-core@8.9.1`.
+
+| Mechanism | What it actually does | Evidence |
+|---|---|---|
+| `closeEmptyGroups?: boolean` | **Global option, defaults to `true`.** "Whether a group is removed once its last panel is closed or moved out. When `false` the empty group stays in the layout (rendering the watermark) until it is closed explicitly." | `dockview/options.d.ts:400-405`; getter `main.esm.mjs:17596-17597` (`return this.options.closeEmptyGroups !== false`); `removeGroupIfEmpty` at `:17604-17605` |
+| `noPanelsOverlay?: 'emptyGroup' \| 'watermark'` | **Global option, defaults to `watermark`.** "Define the behaviour of the dock when there are no panels to display." It controls the **overlay**, not ordinary group retention. With `'emptyGroup'`, `doClose` passes `{ removeEmptyGroup: false }` **only when the closing panel is the last panel of the last grid group in the whole layout** (`isLastGridGroup`) — it does **not** retain ordinary groups that lose their last tab while siblings remain. | `dockview/options.d.ts:396-399`; `doClose` at `main.esm.mjs:11550-11552` |
+| `api.addGroup(options?)` | **Explicitly creates an empty group** (a pane with no content tabs). This is the only supported way to create an empty pane before content is chosen. It does not depend on `closeEmptyGroups`. | `api/component.api.d.ts:584`; `dockview/dockviewComponent.d.ts:296`; implementation `main.esm.mjs:18676-18677` |
+
+**Per-call override:** `api.removePanel(panel, { removeEmptyGroup?: boolean })` overrides the global option for one call; it defaults to `closeEmptyGroups` (`api/component.api.d.ts:571-580`; `main.esm.mjs:18652-18670`). Moving a panel out uses `removeEmptyGroup: false` then calls `removeGroupIfEmpty(sourceGroup)`, which removes the source only when `closeEmptyGroups` is true (`main.esm.mjs:17515-17524`, `:17604-17605`).
+
+**Important correction:** `noPanelsOverlay: 'emptyGroup'` does **not** retain ordinary empty groups when `closeEmptyGroups` is true. It only keeps the single final group so the dock is not completely blank. Retaining ordinary empty groups requires `closeEmptyGroups: false` (and then the empty group renders the watermark). This document does **not** claim otherwise.
+
+### 7.6 Intended Dockview configuration (exact)
+
+The recommended configuration for the TBAi workspace is:
+
+```ts
+{
+  closeEmptyGroups: true,        // default; empty groups are removed
+  noPanelsOverlay: 'watermark',  // default; blank dock shows the watermark
+  // noPanelsOverlay: 'emptyGroup' is NOT used — it would only keep the final
+  // group, which conflicts with the deterministic empty-workspace rule below.
+}
+```
+
+No other layout option is changed. `api.addGroup()` is used only for the explicit empty-pane flow below; it is not a configuration value.
+
+### 7.7 Empty-pane creation and the cancel case
+
+Creating an empty pane and choosing content are two steps:
+
+1. The user chooses *Split right* / *Split down* with **no content type selected** → TBAi calls `api.addGroup({ position: { referenceGroup, direction } })`, producing an empty child pane.
+2. A content chooser opens. If the user **cancels** it, TBAi calls `api.removeGroup(emptyGroup)` explicitly. Because `closeEmptyGroups: true` does not auto-remove a group that never had a panel, the explicit removal is required; otherwise an orphan empty pane would persist in `toJSON()`.
+3. If the user picks a type, TBAi calls `api.addPanel({ id, component, params, position: { referenceGroup: emptyGroup, direction: 'within' } })` to fill the pane.
+
+**Chosen empty-pane rule:** accept the Dockview default — **empty groups are closed**, not retained. Retaining them would require `closeEmptyGroups: false` plus explicit persistence of empty leaves; that is extra configuration and a persistence contract for little benefit, so it is rejected. The next opening chooses its target deterministically:
+
+1. **Automatic open** (file/URL click): split beside the source content tab's group. If that group was removed, fall back to the focused chat pane's group, then to the root.
+2. **Manual open** with a selected pane: add a tab to that pane, or split it as chosen. With no selection: use the focused chat pane's group, then the root.
+3. **Empty workspace** (all tabs closed): the next open creates a fresh root pane. `toJSON()` contains no orphaned empty groups.
+
+P0 must prove all of these against the installed package (test strategy §2.0), including the cancel-content-selection case.
 
 ---
 
 ## 8. Technical architecture — Option A recommended
 
-### 8.1 Decision
+### 8.1 Decision — recommended, pending approval
 
-**Use one Dockview instance whose groups are the user-facing panes and whose recursive grid tree provides arbitrary-depth splits.** Do **not** use nested Dockview instances, and do **not** introduce an application-owned recursive splitter engine.
+**Recommendation (Option A):** use one Dockview instance whose groups are the user-facing panes and whose recursive grid tree provides arbitrary-depth splits. Do **not** use nested Dockview instances, and do **not** introduce an application-owned recursive splitter engine.
+
+**Status:** the recursive *product requirement* is owner-directed, but this *technical choice* has **not** received final approval. It remains **proposed/recommended** until all three conditions are met:
+
+1. **P0 proof** against the installed Dockview 8.9.1 package (arbitrary-depth splits, deep save/restore, empty-group lifecycle) passes with real output.
+2. **Review of the complete test output** — exact commands, exit codes and counts, not agent-reported claims.
+3. **Explicit owner approval** recorded in `docs/decisions.md`.
+
+Until then, Option A is the recommended approach, **not** a proven production decision. The ADR in `docs/decisions.md` carries the same pending status.
 
 ### 8.2 Evidence for Option A
 

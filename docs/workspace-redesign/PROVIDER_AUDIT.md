@@ -12,8 +12,9 @@ Two searches were run over `web/src`:
 1. Hook/provider symbols: `useAui`, `useAuiState`, `useAssistantRuntime`,
    `useThreadListItem*` (all variants), `AuiProvider`, `AssistantRuntimeProvider`.
 2. Every import from `@assistant-ui/react`, `@assistant-ui/ai-sdk` and
-   `@assistant-ui/react-devtools` (68 files), so type-only imports and indirect
-   consumers were not missed.
+   `@assistant-ui/react-devtools` (64 unique importer files after Phase E
+   removed the routed chat/code hosts and the retired `TabUrlSync`), so
+   type-only imports and indirect consumers were not missed.
 
 Each consumer was then traced to the component that renders it and classified:
 
@@ -70,8 +71,10 @@ All of these render **inside** a per-host `AssistantRuntimeProvider` /
 No other ambient-dependent consumer exists: the chrome components
 (`Sidebar`, `TabStrip`, `StatusBar`, `ActivityBar`, `CommandPalette`,
 `LeftEdgeChrome`, `RightEdgeChrome`, `WindowControls`, `ChromeShortcuts`,
-`ZoomController`, `PageContextMenu`, `RouteObserver`, `TabUrlSync`) contain **no**
-`@assistant-ui/*` imports. The Sidebar's running indicator
+`ZoomController`, `PageContextMenu`, `RouteObserver`) contain **no**
+`@assistant-ui/*` imports. (`TabUrlSync` was a historical chrome component;
+it was retired in Phase E and URL sync now lives in `useWorkspaceFocusSync`.)
+The Sidebar's running indicator
 (`components/ui/thread-running-dot.tsx`) reads the HTTP-owned activity
 projection (`useConversationExecution`), not ambient runtime state.
 

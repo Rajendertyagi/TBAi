@@ -121,4 +121,30 @@ describe("chrome components never read assistant-ui context", () => {
       expect(text, file).not.toContain("AssistantRuntimeProvider");
     }
   });
+
+  it("broad scan: every top-level component without a host-provider allowlist entry is ambient-free", async () => {
+    // Generated from the directory rather than a hand-maintained list, so a
+    // new chrome component cannot silently gain an ambient assistant-ui hook.
+    // Allowlisted files are the known host-isolated message/composer renderers.
+    const allowlist = new Set([
+      "ChatWindow.tsx",
+      "Composer.tsx",
+      "VirtualizedTranscript.tsx",
+      "ScrollPill.tsx",
+      "context-ring.tsx",
+      "DevToolsGate.tsx",
+    ]);
+    const { readdir } = await import("node:fs/promises");
+    const componentsDir = path.join(REPO_ROOT, "web/src/components");
+    const names = (await readdir(componentsDir)).filter((name) => name.endsWith(".tsx"));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      if (allowlist.has(name)) continue;
+      const text = await sourceOf(`web/src/components/${name}`);
+      expect(text, name).not.toContain('from "@assistant-ui/react"');
+      expect(text, name).not.toContain("useAuiState");
+      expect(text, name).not.toContain("useAssistantRuntime");
+      expect(text, name).not.toContain("AssistantRuntimeProvider");
+    }
+  });
 });

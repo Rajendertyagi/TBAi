@@ -2,13 +2,13 @@
 
 **Status:** Read-only evidence record supporting `CONTEXTUAL_WORKSPACE_ARCHITECTURE.md`. Documentation only; no implementation authorized.
 
-**Branch / HEAD inspected:** `ui-foundation-upgrade` @ `4c0cda723263a075458cb7a44025af40c059debd`. Local HEAD equals `git ls-remote origin refs/heads/ui-foundation-upgrade`, re-checked at task start. Working tree had pre-existing uncommitted documentation edits and untracked paths; none was modified by this audit.
+**Branch:** `ui-foundation-upgrade`. **Source-audit baseline:** `4c0cda723263a075458cb7a44025af40c059debd` (`4c0cda7`) — the commit whose production source was inspected. **Documentation revision:** `ce1103dbc902ee3ec52dd7439cb973ce8893eb25` (`ce1103d`) — the commit that first recorded the recursive model. These are different commits: `4c0cda7` is the source-audit baseline, `ce1103d` is a documentation-only revision. This correction pass is uncommitted and awaits owner review.
 
 **Date:** 2026-11-28
 
-**Evidence classes:** **S** source-verified · **L** library-verified (installed declarations / official docs) · **P** prototype-verified (read `prototype/index.html` implementation) · **T** test-covered (test source read, **not executed**) · **A** agent-reported · **U** unverified / open.
+**Evidence classes:** **S** source-verified (at `4c0cda7`) · **L** library-verified (installed declarations / official docs) · **P** prototype-verified (read `prototype/index.html` implementation) · **E** exploration-verified (executed in-session against `recursive-workspace-exploration.html`, a UX mockup, **not** production) · **T** test-covered (test source read, **not executed**) · **X** executed in this task with a recorded exit code · **A** agent-reported · **U** unverified / open.
 
-**Critical caveat:** no test, build, or browser run was executed in this audit. All pass claims are agent-reported; no hosted CI evidence exists.
+**Critical caveat:** no production unit, DOM, integration or E2E test was executed in this audit. All pass claims are agent-reported; no hosted CI evidence exists. The only in-session execution was the standalone UX exploration and documentation quality gates.
 
 ---
 
@@ -79,6 +79,12 @@ The prototype is a standalone visual exploration. It was **not** edited, renamed
 - **No documented depth limit** — search for `maxDepth|depth limit|recursi` across installed declarations returned no matches.
 - Nested instances are free (`https://dockview.dev/docs/core/nested`; licence table "Nested layouts ✓") but fragment DnD scope (`DockviewApi.id`, `component.api.d.ts:336-338`), persistence (parent `toJSON` has no nested-layout field — `dockview/types.d.ts:39-55`), focus and lifecycle. Option A (one instance) is strictly better here.
 - Official docs: `https://dockview.dev/docs/core/overview`, `.../panels/add`, `.../groups/add`, `.../state/save`, `.../state/load`, `.../nested`.
+- **Empty-group behavior [L] — three distinct mechanisms:**
+  - `closeEmptyGroups?: boolean` defaults to `true` — "Whether a group is removed once its last panel is closed or moved out. When `false` the empty group stays in the layout (rendering the watermark) until it is closed explicitly" (`dockview/options.d.ts:400-405`); getter `main.esm.mjs:17596-17597` (`return this.options.closeEmptyGroups !== false`); `removeGroupIfEmpty` at `:17604-17605` removes a group only when `size === 0 && closeEmptyGroups`.
+  - `noPanelsOverlay?: 'emptyGroup' | 'watermark'` defaults to `watermark` — "Define the behaviour of the dock when there are no panels to display" (`dockview/options.d.ts:396-399`). It controls the **overlay**, not ordinary group retention. `doClose` (`main.esm.mjs:11550-11552`) passes `{ removeEmptyGroup: false }` **only when the closing panel is the last panel of the last grid group in the whole layout** (`isLastGridGroup`). It does **not** retain ordinary groups that lose their last tab while siblings remain. The earlier audit wording "keeps an empty group in the layout" was imprecise and is corrected here.
+  - `api.addGroup(options?)` explicitly creates an empty group (`api/component.api.d.ts:584`; `dockview/dockviewComponent.d.ts:296`; `main.esm.mjs:18676-18677`). An empty group created this way is **not** auto-removed by `closeEmptyGroups: true` (that option triggers on panel removal/move-out, not on group creation), so the app must call `api.removeGroup` explicitly when a content chooser is cancelled.
+  - Per-call override: `api.removePanel(panel, { removeEmptyGroup?: boolean })` defaults to `closeEmptyGroups` (`api/component.api.d.ts:571-580`; `main.esm.mjs:18652-18670`). Moving a panel out uses `removeEmptyGroup: false` then `removeGroupIfEmpty(sourceGroup)` (`main.esm.mjs:17515-17524`).
+  - The architecture adopts **close-empty-groups** with `noPanelsOverlay: 'watermark'`; see architecture §7.5–§7.7.
 
 ---
 
@@ -153,8 +159,11 @@ Severity: **Blocker** / **Major** / **Minor**.
 4. `interaction-model.md:61` says two permanent regions remain on narrow screens — superseded; no permanent regions.
 5. `technical-audit.md:41-45` describes multiple Direct panels as risky with one root provider — now implemented via per-host providers (`DirectChatHost.tsx:35-48`); preserve as historical record, link to current architecture.
 6. `docs/CONTEXTUAL_WORKSPACE_DOCS_AND_AUDIT_PLAN.md:18-53` describes the fixed Main/Right + two-level contextual-tab model — superseded; update status banner.
-7. Point-in-time HEADs differ across docs; re-verify rather than inherit.
+7. Point-in-time HEADs differ across docs; re-verify rather than inherit. In particular `4c0cda7` is the **source-audit baseline** and `ce1103d` is a **documentation-only revision**; they are not the same commit and must not be conflated.
 8. Agent-reported counts differ by date; no CI evidence.
+9. The recursive ADR in `docs/decisions.md` was corrected from "Accepted (owner-directed)" to **Proposed / recommended — pending final approval**. The recursive product requirement is owner-directed; the one-Dockview-instance technical choice is not approved until P0 proof, full test-output review and explicit owner approval.
+10. `contextual-workspace-mockup.html` is a **superseded historical experiment** (project-region model); `recursive-workspace-exploration.html` is a **UX exploration only**, not production layout code. Neither is an implementation reference.
+11. The earlier architecture text said closing the last tab leaves an empty pane; that contradicted Dockview's `closeEmptyGroups: true` default. Corrected to close-empty-groups with a deterministic next-target rule (architecture §7.4). A later pass also corrected the imprecise claim that `noPanelsOverlay: 'emptyGroup'` retains ordinary empty groups — it only keeps the final grid group (architecture §7.5; audit §4).
 
 ---
 

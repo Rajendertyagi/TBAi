@@ -10,6 +10,14 @@
  * StrictMode double-invokes render, so a render-phase claim would leak a
  * never-released claim from the discarded render. Effect setup/cleanup pairs
  * are balanced by React, so the claim survives StrictMode remounts.
+ *
+ * Placeholder-first tradeoff: `owned` starts `false`, so the first paint shows
+ * the "already open in another panel" placeholder for one frame before the
+ * effect claims the key and mounts the host. This is deliberate — it guarantees
+ * that two panels racing for the same canonical key can NEVER both mount a
+ * runtime, even under StrictMode double-render. The cost is a single-frame
+ * placeholder on the legitimate owner; the alternative (render-phase claim)
+ * would risk two live runtimes for one conversation, which is far worse.
  */
 import { useEffect, useState } from "react";
 import { panelRegistry } from "../panelRegistry";

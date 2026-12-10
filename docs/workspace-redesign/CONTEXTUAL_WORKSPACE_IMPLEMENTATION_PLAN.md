@@ -2,11 +2,11 @@
 
 **Status:** Implementation-ready plan, **not implementation authorization**. No phase may start until the owner approves this plan, `CONTEXTUAL_WORKSPACE_ARCHITECTURE.md`, and the decisions in §2. Each phase ends with a review gate; no commit or push before end-to-end verification passes.
 
-**Audited branch / HEAD:** `ui-foundation-upgrade` @ `4c0cda723263a075458cb7a44025af40c059debd` (re-checked at task start; local equals remote).
+**Branch:** `ui-foundation-upgrade`. **Source-audit baseline:** `4c0cda7` (production source inspected at this commit). **Documentation revision:** `ce1103d` (first record of the recursive model). This correction pass is uncommitted and awaits owner review.
 
 **Date:** 2026-11-28
 
-**Evidence rule:** test names below are future obligations, not existing passing tests. No result is claimed as passed. Current test inventory and its limits are in `CONTEXTUAL_WORKSPACE_REPOSITORY_AUDIT.md` §7. Test strategy: `CONTEXTUAL_WORKSPACE_TEST_STRATEGY.md`.
+**Evidence rule:** test names below are future obligations, not existing passing tests. No result is claimed as passed. Current test inventory and its limits are in `CONTEXTUAL_WORKSPACE_REPOSITORY_AUDIT.md` §7. Test strategy: `CONTEXTUAL_WORKSPACE_TEST_STRATEGY.md`. The one-Dockview-instance technical choice is **recommended, pending P0 proof, full test-output review and explicit owner approval** (architecture §8.1; ADR in `docs/decisions.md`).
 
 ---
 
@@ -60,9 +60,9 @@
 
 ### P0 — Prove recursive workspace foundation
 
-**Goal:** prove, with the actual installed Dockview 8.9.1 package, that one instance can be split repeatedly to arbitrary depth, that deep layouts persist and restore, and that moves never trigger close semantics. **No new content types.**
+**Goal:** prove, with the actual installed Dockview 8.9.1 package, that one instance can be split repeatedly to arbitrary depth, that deep layouts persist and restore, that moves never trigger close semantics, and that the empty-group lifecycle matches the chosen rule. **No new content types.**
 
-**In scope:** a test-only harness using `DockviewReact` with a simple registered component; `addPanel`/`addGroup` with `position: { referenceGroup, direction }`; split right, split a child down, split a descendant right (three levels); drag a sash; save `toJSON()`, reload, `fromJSON()`; move a panel between groups; focus navigation; minimum sizes.
+**In scope:** a test-only harness using `DockviewReact` with a simple registered component; `addPanel`/`addGroup` with `position: { referenceGroup, direction }`; split right, split a child down, split a descendant right (three levels); drag a sash; save `toJSON()`, reload, `fromJSON()`; move a panel between groups; focus navigation; minimum sizes; close/move the last tab in a group; save/reload with an empty workspace.
 
 **Out of scope:** chat runtimes, file/browser/terminal panels, production UI, new dependencies.
 
@@ -73,8 +73,16 @@
 - Save the deep layout, reload, restore; assert every panel id, size, active tab and group structure.
 - Move a panel between groups; assert no `onPanelClose` and no runtime disposal.
 - Focus navigation across nested groups; minimum pane sizes; keyboard/ARIA baseline.
+- **Create an empty child pane** with `api.addGroup({ position: { referenceGroup, direction } })`; assert a new group exists with zero panels and the parent's children increased.
+- **Cancel content selection** on that empty pane → `api.removeGroup(emptyGroup)`; assert the group is gone and `toJSON()` has no orphan empty leaf. (With `closeEmptyGroups: true` an empty group that never held a panel is NOT auto-removed, so explicit removal is required — architecture §7.7.)
+- **Fill the empty pane** by adding a panel with `position: { referenceGroup: emptyGroup, direction: 'within' }`; assert the group now holds one panel.
+- **Close the last tab in a group → group removed (`closeEmptyGroups` default `true`); sibling groups untouched.**
+- **Move the last tab out of a group → source group removed, target gains the tab, no close event.**
+- **Reuse/recreate the pane after removal per architecture §7.7; open into a visible target only.**
+- **Save/reload with empty panes and with a fully empty workspace; no orphaned groups in `toJSON()`; next open creates a fresh root pane.**
+- **Configuration assertion:** the harness uses `closeEmptyGroups: true` and `noPanelsOverlay: 'watermark'`; a source guard asserts `noPanelsOverlay: 'emptyGroup'` is not set (it would only retain the final group, not ordinary groups — architecture §7.5).
 
-**Acceptance:** a specific **three-or-more-level** case passes with real output. The current two-group E2E case is explicitly **not** sufficient.
+**Acceptance:** a specific **three-or-more-level** case passes with real output, **and** all empty-group lifecycle cases pass. The current two-group E2E case is explicitly **not** sufficient.
 
 **Risks:** unused placement APIs may behave differently in this app; deep layouts may hit practical min-size limits. **Mitigation:** run the real package, record exact behavior, stop if a documented assumption fails.
 
@@ -90,13 +98,13 @@
 - `{ kind: "chat", tabKey: "chat:<id>"|"agent:<id>", contentType: "direct"|"opencode" }`
 - `{ kind: "tool", panelId: "<type>:<uuid>", contentType: "file-tree"|"file-viewer"|"browser"|"terminal"|future }`
 
-Keep `parseTabKey` and `desiredPanelKeys` as the chat-identity guard; do not force `params.tabKey === id` for tool panels. Add a separate tool-panel instance registry; keep `panelRegistry` claim-by-tab-key for chat hosts. Add a placement module mapping "split right/down on pane X" to `api.addPanel({ position: { referenceGroup, direction } })` / `api.addGroup(...)`.
+Keep `parseTabKey` and `desiredPanelKeys` as the chat-identity guard; do not force `params.tabKey === id` for tool panels. Add a separate tool-panel instance registry; keep `panelRegistry` claim-by-tab-key for chat hosts. Add a placement module mapping "split right/down on pane X" to `api.addPanel({ position: { referenceGroup, direction } })` / `api.addGroup(...)`. Context is stored **per content tab**, never on the group/pane; a tab's context travels with it when moved.
 
 **Out of scope:** new content components, opening service, file API.
 
 **Likely modules:** `dockviewParams.ts`, `panelRegistry.ts`, `dockviewController.ts`, `DockviewWorkspace.tsx`, new `state/panelIdentity.ts` and `state/panelPlacement.ts`.
 
-**Tests:** unit for both identity branches and rejection of malformed/mixed params; unit for placement options; DOM for a tool panel beside a chat panel; source guard that `chatTabs.ts` and the chat claim Set are unchanged.
+**Tests:** unit for both identity branches and rejection of malformed/mixed params (chat `{contentType,tabKey}` and tool `{kind,panelId,contentType}` tested **separately**); unit for placement options; DOM for a tool panel beside a chat panel; DOM that two tabs in one group hold different project contexts; source guard that `chatTabs.ts` and the chat claim Set are unchanged.
 
 **Acceptance:** DP-03, DP-07, DP-13. All existing chat assertions remain behaviorally identical.
 
@@ -128,11 +136,11 @@ Keep `parseTabKey` and `desiredPanelKeys` as the chat-identity guard; do not for
 
 **Goal:** manual creation and click-driven opening use one `openContent(request)` service with deterministic reuse.
 
-**In scope:** service with `{ contentType, context, placement, reuse, source }`; identity-key duplicate detection; modifier override; visible feedback; click seams on markdown anchors (`ChatWindow.tsx:923-925`) and file-path text (`filesystem/ui.tsx:827-934`, `result-fields.tsx:202-228`); `+` menu with add-tab / split-right / split-down and content types.
+**In scope:** service with `{ contentType, context, placement, reuse, source }`; identity-key duplicate detection; modifier override; visible feedback; click seams on markdown anchors (`ChatWindow.tsx:923-925`) and file-path text (`filesystem/ui.tsx:827-934`, `result-fields.tsx:202-228`); `+` menu with add-tab / split-right / split-down and content types. Context rules (architecture §7.1): automatic open inherits from the **source content tab**, not the active pane; split from a selected tab uses that tab's context; manual add with no source uses the deterministic rule (selected tab → focused chat tab → last-used → default); sibling tabs never cross-contaminate.
 
 **Out of scope:** real File Viewer/Browser/Terminal content (P5–P7); can use placeholders.
 
-**Tests:** unit for reuse/create decisions; DOM for click handlers calling the service; E2E for manual split right/down from any pane and duplicate reuse; source guard that no second opening path exists.
+**Tests:** unit for reuse/create decisions and context resolution; DOM for click handlers calling the service; E2E for manual split right/down from any pane, duplicate reuse, and context inheritance from a Project B source; source guard that no second opening path exists.
 
 **Acceptance:** DP-04, DP-05, DP-06, DP-08, DP-09, DP-10.
 

@@ -81,8 +81,8 @@ export async function deleteConversation(ref: string): Promise<DeleteConversatio
 /**
  * UI-side deletion flow (projection layer). Runs the server coordinator,
  * then closes every local presentation bound to the conversation on both
- * surfaces. Route correction follows structurally through TabUrlSync reacting
- * to the local active-key change. Rejects with the coordinator error for the
+ * surfaces. Route correction follows structurally through useWorkspaceFocusSync
+ * reacting to the local active-key change. Rejects with the coordinator error for the
  * caller to surface.
  */
 export function useDeleteConversation(): (ref: string) => Promise<DeleteConversationResult> {

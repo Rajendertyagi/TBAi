@@ -228,8 +228,8 @@ export function ChatHeader({ threadId }: { threadId: string }) {
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
     // Full deletion lifecycle (server → runtime → tabs → route via
-    // TabUrlSync). Failures stay in this dialog; nothing is removed when the
-    // server refuses.
+    // useWorkspaceFocusSync). Failures stay in this dialog; nothing is removed
+    // when the server refuses.
     try {
       await removeConversation(threadId);
     } catch (err) {

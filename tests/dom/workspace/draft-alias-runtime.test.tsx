@@ -62,9 +62,14 @@ mock.module(
   chatWindowModule,
 );
 
-mock.module("@web/features/chat/components/ChatHeader", () => ({
+const chatHeaderModule = () => ({
   ChatHeader: () => <div data-testid="chat-header" />,
-}));
+});
+mock.module("@web/features/chat/components/ChatHeader", chatHeaderModule);
+mock.module(
+  pathToFileURL(nodePath.join(REPO_ROOT, "web/src/features/chat/components/ChatHeader.tsx")).href,
+  chatHeaderModule,
+);
 
 const directHostModule = () => ({
   DirectHostProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
