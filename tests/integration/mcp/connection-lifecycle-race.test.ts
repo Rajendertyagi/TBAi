@@ -201,11 +201,19 @@ async function settleOrGiveUp(attempt: Promise<void>, budgetMs = 1000): Promise<
   ]);
 }
 
+// disconnectAll awaits in-flight attempts under the manager's 5000ms settle
+// bound, so the hook needs more than bun's 5s default when an attempt is
+// parked (e.g. against the silent stdio child).
 afterAll(async () => {
   await mcpManager.disconnectAll();
-});
+}, 30000);
 
 describe("MCP lifecycle ownership: a superseded attempt cannot resurrect itself", () => {
+  // The cases in this file declare explicit timeouts: their internal budgets
+  // (marker waits up to 8000ms, status waits up to 15000ms, disconnectAll's
+  // 5000ms in-flight settle bound) exceed bun's 5s default test timeout by
+  // design, and SDK 2.5.0's stdio probe phase extends the in-flight window
+  // further. They were written for the suite-level --timeout=30000.
   it("a connect interrupted by disconnect stays disconnected", async () => {
     const { id, requested } = silentChildConfig("race-disconnect-interrupt");
 
@@ -228,7 +236,7 @@ describe("MCP lifecycle ownership: a superseded attempt cannot resurrect itself"
     // interruption and the superseded attempt, both of which fail on the
     // unfixed manager.
     expect(statusOf(id)).toBe("disconnected");
-  });
+  }, 30000);
 
   it("an interrupted connect schedules no reconnect", async () => {
     const cutoff = logger.lastSeq;
@@ -252,7 +260,7 @@ describe("MCP lifecycle ownership: a superseded attempt cannot resurrect itself"
     // And nothing fires later either.
     await Bun.sleep(200);
     expect(statusOf(id)).toBe("disconnected");
-  });
+  }, 30000);
 
   it("a connect interrupted during the SSE probe does not reach connected", async () => {
     const server = createGatedProbeServer();
@@ -273,7 +281,7 @@ describe("MCP lifecycle ownership: a superseded attempt cannot resurrect itself"
     } finally {
       server.stop();
     }
-  });
+  }, 30000);
 
   it("a superseded attempt is abandoned and does not overwrite the newer one", async () => {
     const server = createGatedProbeServer();
@@ -316,7 +324,7 @@ describe("MCP lifecycle ownership: a superseded attempt cannot resurrect itself"
     } finally {
       server.stop();
     }
-  });
+  }, 30000);
 
   it("a genuine connect failure still follows the reconnect policy", async () => {
     const cutoff = logger.lastSeq;
@@ -342,7 +350,7 @@ describe("MCP lifecycle ownership: a superseded attempt cannot resurrect itself"
     ).not.toHaveLength(0);
 
     await mcpManager.disconnectAll();
-  });
+  }, 30000);
 });
 
 /**
@@ -405,7 +413,7 @@ describe("MCP pre-registration window: an invalidated attempt cannot register", 
     await settleOrGiveUp(replacement);
 
     expect(statusOf(id)).toBe("disconnected");
-  });
+  }, 30000);
 
   it("a replacement interrupted by a disable does not register", async () => {
     const id = failingCommandConfig("pre-disable");
@@ -418,7 +426,7 @@ describe("MCP pre-registration window: an invalidated attempt cannot register", 
     await settleOrGiveUp(replacement);
 
     expect(statusOf(id)).toBe("disconnected");
-  });
+  }, 30000);
 
   it("a replacement interrupted by a delete does not register", async () => {
     const id = failingCommandConfig("pre-delete");
@@ -443,7 +451,7 @@ describe("MCP pre-registration window: an invalidated attempt cannot register", 
       ops.filter((o) => o.op === "reconnect"),
       `a deleted server reconnected: ${JSON.stringify(ops)}`,
     ).toHaveLength(0);
-  });
+  }, 30000);
 
   // NOT COVERED HERE, DELIBERATELY: an older attempt that resumes from the
   // PRE-REGISTRATION window after a newer attempt has already registered.
@@ -558,7 +566,7 @@ describe("MCP capability discovery cannot outlive its connection", () => {
     } finally {
       gated.stop();
     }
-  });
+  }, 30000);
 
   it("a superseded discovery writes no event into a live connection", async () => {
     // WHAT THIS CASE DOES AND DOES NOT PROVE: it passes on the unfixed manager
@@ -626,7 +634,7 @@ describe("MCP capability discovery cannot outlive its connection", () => {
       gated.stop();
       live.stop();
     }
-  });
+  }, 30000);
 });
 describe("MCP shutdown drain: the settle bound does not outlive its attempts", () => {
   /**

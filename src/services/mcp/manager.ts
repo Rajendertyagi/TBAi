@@ -4,6 +4,7 @@ import type {
   ElicitRequest,
   CreateMessageRequest,
   ElicitResult,
+  SdkLogger,
   Transport,
 } from "@modelcontextprotocol/client";
 import { tool, jsonSchema, generateText, type JSONSchema7 } from "ai";
@@ -96,6 +97,60 @@ export function getMcpSdkVersion(): string {
   } catch {
     return "unknown";
   }
+}
+
+/** Upper bound for one SDK diagnostic string forwarded to the TBAi logger. */
+const SDK_DIAGNOSTIC_MAX_CHARS = 500;
+
+/**
+ * Render SDK diagnostic arguments (console-style `unknown[]`) as one bounded
+ * string. Strings pass through; errors render as `Name: message`; anything
+ * else is JSON-stringified with a `String()` fallback for circular values.
+ */
+function formatSdkDiagnostic(args: unknown[]): string {
+  const parts = args.map((arg) => {
+    if (typeof arg === "string") return arg;
+    if (arg instanceof Error) return `${arg.name}: ${arg.message}`;
+    try {
+      return JSON.stringify(arg) ?? String(arg);
+    } catch {
+      return String(arg);
+    }
+  });
+  const joined = parts.join(" ");
+  return joined.length > SDK_DIAGNOSTIC_MAX_CHARS
+    ? `${joined.slice(0, SDK_DIAGNOSTIC_MAX_CHARS)}…`
+    : joined;
+}
+
+/**
+ * Adapt the MCP SDK's console-style diagnostic logger to TBAi's structured
+ * logger. The SDK 2.5.0 `Client` accepts a `logger` option shaped as
+ * optional `debug`/`warn` methods taking `unknown[]` (console-style args);
+ * its call sites pass only fixed internal diagnostic strings (capability
+ * notices, header-scan exclusions, OAuth warnings) — never tool arguments,
+ * tool results, or chat message text. Each diagnostic is forwarded under
+ * scope `mcp` with the stable event name `sdk_diagnostic`, the server name,
+ * and the SDK level; the rendered text is truncated and still passes
+ * through the TBAi logger's secret redaction like every other field.
+ */
+export function createMcpSdkLogger(mcpServer: string): SdkLogger {
+  return {
+    debug: (...args: unknown[]) => {
+      logger.debug("mcp", "sdk_diagnostic", {
+        mcpServer,
+        sdkLevel: "debug",
+        message: formatSdkDiagnostic(args),
+      });
+    },
+    warn: (...args: unknown[]) => {
+      logger.warn("mcp", "sdk_diagnostic", {
+        mcpServer,
+        sdkLevel: "warn",
+        message: formatSdkDiagnostic(args),
+      });
+    },
+  };
 }
 
 /**
@@ -409,6 +464,7 @@ export class McpManager {
         // legacy/2025-era servers fall back — never modern-only.
         versionNegotiation: { mode: "auto" },
         capabilities: { sampling: {}, elicitation: {}, roots: { listChanged: true } },
+        logger: createMcpSdkLogger(liveConfig.name),
       },
     );
 
@@ -1368,6 +1424,7 @@ export class McpManager {
       {
         versionNegotiation: { mode: "auto" },
         capabilities: { sampling: {}, elicitation: {}, roots: { listChanged: true } },
+        logger: createMcpSdkLogger(input.name),
       },
     );
     try {

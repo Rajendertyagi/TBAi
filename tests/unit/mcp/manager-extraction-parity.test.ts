@@ -93,6 +93,11 @@ function snapshot(source: string): ParitySnapshot {
 //     emitted when a live transport closes unexpectedly (F3 lifecycle handling).
 //   - `loggerEventCallCount` 25 -> 26, for the structured diagnostic warn log
 //     emitted when an oversized stderr line is safely discarded.
+//   - `loggerEventCallCount` 26 -> 28 and two new event pairs
+//     (`debug|mcp|sdk_diagnostic`, `warn|mcp|sdk_diagnostic`), for the MCP
+//     SDK 2.5.0 diagnostic-logger adapter (`createMcpSdkLogger` in
+//     `manager.ts`), which forwards the SDK client's console-style
+//     diagnostics into the structured logger instead of raw console output.
 //
 // Everything else is still pinned byte-for-byte, and the mutation cases at the
 // bottom still bite, so any FURTHER drift still fails here.
@@ -101,6 +106,7 @@ const BASELINE: ParitySnapshot = {
     "debug|mcp|mcp.filter_applied",
     "debug|mcp|mcp.operation",
     "debug|mcp|mcp.tool_filtered",
+    "debug|mcp|sdk_diagnostic",
     "error|mcp|mcp.operation",
     "info|mcp|mcp.operation",
     "info|mcp|mcp.sdk_version",
@@ -108,8 +114,9 @@ const BASELINE: ParitySnapshot = {
     "warn|mcp|mcp.filter_unknown_entry",
     "warn|mcp|mcp.operation",
     "warn|mcp|mcp.stdio_stderr",
+    "warn|mcp|sdk_diagnostic",
   ],
-  loggerEventCallCount: 26,
+  loggerEventCallCount: 28,
   operationLabels: [
     "connect",
     "disconnect",

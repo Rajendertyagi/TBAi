@@ -37,10 +37,21 @@ export function extractMessageText(content: unknown): string {
   return "";
 }
 
-/** Flatten a tool result's content blocks into one string for the model. */
+/**
+ * Flatten a tool result into one string for the model.
+ *
+ * `content` is the source of truth when present and non-empty — authored
+ * text alongside `structuredContent` is returned as-is and the structured
+ * payload is never appended (no double-count). Only when `content` is
+ * absent or an empty array does `structuredContent` (JSON-stringified)
+ * become the text: the MCP SDK 2.5.0 server synthesizes such a text block
+ * itself, but external servers may return `structuredContent` alone, and
+ * that data must still reach the model instead of vanishing.
+ */
 export function mcpContentToText(res: unknown): string {
-  const content = (res as { content?: unknown })?.content;
-  if (Array.isArray(content)) {
+  const result = res as { content?: unknown; structuredContent?: unknown } | null | undefined;
+  const content = result?.content;
+  if (Array.isArray(content) && content.length > 0) {
     return content
       .map((c: unknown) => {
         const item = c as {
@@ -55,6 +66,10 @@ export function mcpContentToText(res: unknown): string {
       })
       .join("\n");
   }
+  if (result && typeof result === "object" && result.structuredContent !== undefined) {
+    return JSON.stringify(result.structuredContent) ?? "";
+  }
+  if (Array.isArray(content)) return "";
   if (res && typeof res === "object") return JSON.stringify(res);
   return String(res ?? "");
 }

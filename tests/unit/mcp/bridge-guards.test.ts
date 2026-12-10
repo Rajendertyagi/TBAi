@@ -11,7 +11,7 @@ describe("N8 — MCP SDK version reporting", () => {
   it("resolves the installed SDK version from package.json without throwing", () => {
     const version = getMcpSdkVersion();
     expect(version).not.toBe("unknown");
-    expect(version).toBe("2.3.1");
+    expect(version).toBe("2.5.0");
   });
 });
 

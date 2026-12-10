@@ -134,6 +134,88 @@ describe("v2 client over InMemoryTransport (era negotiation)", () => {
   }, 20000);
 });
 
+describe("Ajv/fast-uri $ref schemas (SDK 2.5.0)", () => {
+  // SDK 2.5.0 bundles Ajv 8.18 with fast-uri 3.1.9, which rejects some
+  // $id/$ref forms the older validator accepted. The client compiles each
+  // tool's outputSchema lazily at callTool time; a compile failure must
+  // surface as a clear InvalidParams error naming the tool — never a silent
+  // skip — while ordinary internal $ref schemas keep working end to end.
+  function refFixtureServer(outputSchema: Record<string, unknown>): Server {
+    const server = new Server(
+      { name: "fixture-ref", version: "1.0.0" },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler("tools/list", () => ({
+      tools: [
+        {
+          name: "ref_tool",
+          description: "Tool whose outputSchema is supplied by the test.",
+          inputSchema: { type: "object" as const, properties: { text: { type: "string" } } },
+          outputSchema,
+        },
+      ],
+    }));
+    server.setRequestHandler("tools/call", (request) => {
+      const args = request.params.arguments as { text?: string } | undefined;
+      const text = args?.text ?? "";
+      return {
+        content: [{ type: "text" as const, text }],
+        structuredContent: { echoed: text },
+      };
+    });
+    return server;
+  }
+
+  it("accepts a tool whose outputSchema uses an internal $ref and validates structuredContent against it", async () => {
+    const server = refFixtureServer({
+      type: "object",
+      properties: { echoed: { $ref: "#/$defs/echoed" } },
+      required: ["echoed"],
+      $defs: { echoed: { type: "string" } },
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "tbai-test", version: "1.0.0" });
+    await client.connect(clientTransport);
+    try {
+      const tools = await client.listTools();
+      expect(tools.tools.map((t) => t.name)).toContain("ref_tool");
+
+      const result = await client.callTool({ name: "ref_tool", arguments: { text: "ref-ok" } });
+      expect(result.structuredContent).toEqual({ echoed: "ref-ok" });
+      const block = Array.isArray(result.content) ? result.content[0] : undefined;
+      expect(block && "text" in block ? block.text : "").toBe("ref-ok");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }, 20000);
+
+  it("surfaces a clear invalid-outputSchema error for an unresolvable external $ref (no silent swallow)", async () => {
+    const server = refFixtureServer({
+      type: "object",
+      properties: { echoed: { $ref: "https://example.com/schemas/echoed.json" } },
+      required: ["echoed"],
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "tbai-test", version: "1.0.0" });
+    await client.connect(clientTransport);
+    try {
+      // Listing still works: the schema is only compiled at call time.
+      const tools = await client.listTools();
+      expect(tools.tools.map((t) => t.name)).toContain("ref_tool");
+
+      await expect(
+        client.callTool({ name: "ref_tool", arguments: { text: "ref-bad" } }),
+      ).rejects.toThrow(/invalid outputSchema/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }, 20000);
+});
+
 describe("Streamable HTTP round-trip (real Bun server)", () => {
   it("connects, negotiates and calls a tool over HTTP", async () => {
     const httpServer = Bun.serve({
