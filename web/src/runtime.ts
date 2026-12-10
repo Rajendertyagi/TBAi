@@ -190,7 +190,12 @@ function diagnosticFetch(
       throw err;
     }
   };
-  return Object.assign(wrapped, { preconnect: baseFetch.preconnect });
+  // `fetch.preconnect` is a Bun extension, not Fetch-spec or DOM-lib: it is
+  // in scope only where bun-types is loaded (the test projects), never in
+  // the browser this ships to. Copy it when present so the wrapper still
+  // satisfies `typeof globalThis.fetch` there, without assuming it here.
+  const preconnect = "preconnect" in baseFetch ? baseFetch.preconnect : undefined;
+  return Object.assign(wrapped, { preconnect });
 }
 
 function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
