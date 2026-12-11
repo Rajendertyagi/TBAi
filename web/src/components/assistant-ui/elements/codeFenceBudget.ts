@@ -5,9 +5,9 @@ import { boundText, type OmittedContent } from "@/lib/text-budget";
  * The universal code-fence budget (pure bound; Phase 2 extraction).
  *
  * Moved out of the retired `code-budget.tsx` so the bound has no
- * `react-shiki` dependency: the Streamdown `SyntaxHighlighter` imports it
- * here, and Phase 5 can delete the old shiki stack without stranding the
- * bound. The rule itself (trailing-newline and surrogate handling) lives
+ * legacy-highlighter dependency: the Streamdown `SyntaxHighlighter`
+ * imports it here. The rule itself (trailing-newline and surrogate
+ * handling) lives
  * in `lib/text-budget.ts`, shared with tool result bodies; this module is
  * the fence-shaped front door naming its own limits.
  *

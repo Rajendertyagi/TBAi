@@ -614,13 +614,11 @@ pre,
 [data-slot="code-diff"],
 [data-slot="code-preview"],
 [data-slot="code-payload"],
-.aui-shiki-base pre,
 .aui-code-block pre,
 .aui-md-pre code,
 .aui-code-block code,
 [data-slot="code-preview"] code,
-[data-slot="code-payload"] code,
-.aui-shiki-base pre code {
+[data-slot="code-payload"] code {
   font-family: var(--code-font-family);
   font-size: var(--code-font-size);
   font-weight: var(--code-font-weight);
@@ -667,7 +665,7 @@ pre,
 /* Code word wrap — visual only; copying preserves the source exactly.
    Diffs are never wrapped (alignment, indentation, line numbers). */
 [data-code-wrap="on"] .aui-md-pre,
-[data-code-wrap="on"] .aui-shiki-base pre {
+[data-code-wrap="on"] .aui-code-block pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

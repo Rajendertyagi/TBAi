@@ -45,7 +45,6 @@ import {
   WINDOW_ZOOM_STORAGE_KEY,
   type WindowZoomRequestResult,
 } from "@/lib/platform";
-import { SyntaxHighlighter } from "@/components/assistant-ui/elements/shiki-highlighter";
 import { TerminalBlock } from "@/components/assistant-ui/elements/terminal-block";
 import { toast } from "sonner";
 
@@ -205,7 +204,7 @@ export function TypographyPage() {
     : typography.terminalFontWeight;
 
   const sampleCode = `export function calculateMetrics(tokens: number, rate: number): Result {
-  // Production SyntaxHighlighter demonstration with live typography settings
+  // Code typography preview with live settings
   const elapsed = performance.now();
   return { tokens, latency: 110, rate, active: true };
 }`;
@@ -427,10 +426,12 @@ export function TypographyPage() {
 
           <div className="rounded-xl bg-muted/20 p-4 border border-border/30 space-y-3">
             <div className="text-[10.5px] uppercase font-mono tracking-wider text-muted-foreground">
-              Production SyntaxHighlighter Preview (respects Code word wrap)
+              Code Block Preview (respects Code word wrap)
             </div>
             <div className="overflow-hidden rounded-lg">
-              <SyntaxHighlighter code={sampleCode} language="typescript" />
+              <pre className="aui-md-pre border-border/50 bg-muted/30 overflow-x-auto rounded-b-xl border p-3.5 leading-relaxed">
+                <code>{sampleCode}</code>
+              </pre>
             </div>
           </div>
         </Card>
