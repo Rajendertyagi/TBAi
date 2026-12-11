@@ -263,14 +263,20 @@ Phase 0 starts from this state.
   `vscode:` blocked by harden, data image blocked) — the Tauri-webview
   runtime `openUrl` row moves to Phase 1 acceptance because the GUI
   cannot be driven in this environment (plan amendment, 2026-12-12).
-  Bundle budget is a Phase 1 acceptance item, not Phase 0: Phase 0 owns
-  the verified BASELINE (entry gzip absolute KB + chunk list), and the
-  ≤10% growth + heavy-engine-async-chunk manifest check runs after
-  wiring exists (amendment, 2026-12-12). `build.modulePreload` polyfill
-  decision also moves to Phase 1 (build config is touched there; needs
-  the minimum Tauri webview matrix). Any failure of the Phase 0 items
-  stops implementation phases; Phase 1 acceptance items must pass
-  before Phase 2.
+  Bundle budget is INFORMATIONAL at Phase 1 and FINAL at Phase 5
+  (amendment 2026-12-12, after the Phase 1 audit): Phase 0 owns the
+  verified BASELINE (entry gzip 763,629 B + chunk list); Phase 1 measured
+  891,573 B (+16.75%) because the old stack (ChatWindow HighlightingSyntax
+  -> BoundedSyntaxHighlighter -> react-shiki) is still in the entry until
+  Phase 5 removes it, while Streamdown core+wrapper is now eager by
+  design. The ≤10% growth + heavy-engine-async-chunk manifest check is a
+  Phase 5 acceptance gate against the same baseline; if Phase 5 still
+  exceeds it, the options are lazy-loading the MarkdownText surface behind
+  Suspense or an explicitly approved threshold change with the recorded
+  numbers. `build.modulePreload` polyfill decision remains deferred with
+  its reason (minimum Tauri webview matrix unverified; Vite polyfill
+  retained). Any failure of the Phase 0 items stops implementation
+  phases; final acceptance items must pass before their phase closes.
 
 ### Phase 1 — Lazy loader + primitive swap
 
