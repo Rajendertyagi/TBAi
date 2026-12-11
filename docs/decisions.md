@@ -9213,3 +9213,43 @@ manager auto-restart on a new pid/port serving 200; grandchild manager
 hard-killed -> its OpenCode child died with it (kill-on-close preserved);
 clean shutdown -> child dead, owned registration removed, shared default
 registration untouched.
+
+## ADR: Streamdown adoption — train-freeze exception (2026-12-12)
+
+**Supersedes** the 2026-09-10 bullet "Streamdown ≠ DiffViewer replacement"
+(assistant-ui docs audit ADR above): that rejection is reversed. The
+migration (Phases 0–7, `docs/2026-12-11-streamdown-migration-plan.md`,
+evidence in `docs/phase-{0..6}-evidence.md`) replaces
+`@assistant-ui/react-markdown` with `@assistant-ui/react-streamdown` +
+`streamdown` as the single assistant-text surface, with Shiki (JS regex
+engine), KaTeX, native Mermaid (custom renderer), CJK, remend, animated
+caret, and D6 link/security routing.
+
+**Train-freeze exception (retroactive record).** The exact pins
+(`@assistant-ui/react-streamdown` 0.3.24, `streamdown` 2.8.2,
+`@streamdown/code` 2.0.1, `@streamdown/math` 1.1.0, `@streamdown/cjk`
+1.0.6, `@streamdown/mermaid` 1.0.5, `katex` 0.19.1) landed at HEAD via
+commit `b689fbd` without a recorded decision — a pre-existing freeze
+violation this entry records rather than inherits silently. This plan
+removes the direct `@assistant-ui/react-markdown` pin: resolution
+changes **0.14.24 → 0.14.27** (single transitive instance via
+`react-streamdown`, proven in Phase 0 §1). `@assistant-ui/react` and
+`@assistant-ui/ai-sdk` train otherwise untouched. Maintainer approved
+execution of this plan in session (2026-12-12).
+
+**Consequences.** Direct deps removed in Phase 5:
+`@assistant-ui/react-markdown`, `remark-gfm`, `react-shiki`,
+`beautiful-mermaid` (transitive copies remain upstream where applicable).
+Entry gzip +8.47% vs pre-migration baseline (828,341 B vs 763,629 B),
+heavy engines in async chunks. `modulePreload` polyfill retained
+(decision in `docs/phase-1-evidence.md`).
+
+## Tracked follow-up: Mermaid v13 (2026-12-12)
+
+v13 is beta (`13.0.0-beta.5`); upstream guidance is not to use it in
+production yet. Latest stable is 12.4.1; `@streamdown/mermaid` pins
+mermaid ^11.17.2 (the version in use). Migration triggers: stable 13.0
+release, `@streamdown/mermaid` v13 support, `mermaid/slim` bundle
+measurement. Watch items: HTML-labels default change, theme default
+`redux-color`, layout default `layered`, `mermaidAPI` removal,
+exact-pin beta discipline. Revisit at v13 migration; no action now.

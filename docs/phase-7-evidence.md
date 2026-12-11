@@ -1,0 +1,87 @@
+# Phase 7 Evidence — Streamdown Migration (Final Gate)
+
+Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
+`streamdown-migration`. Plan: `docs/2026-12-11-streamdown-migration-plan.md`
+(Phase 7 section). Prior: `docs/phase-{0..6}-evidence.md`.
+
+## Carry-over (committed first, `ef4b13b`)
+
+- Parse-cache evidence corrected: processor LRU (`ProcessorCache`,
+  max 100) and single-entry block parse cache (`lastParse`) are
+  distinct caches; the single-slot thrash limitation stands; no-patch
+  decision unchanged.
+- Caret test strengthened: asserts the `data-sd-caret-hidden`
+  suppression marker on the fence wrapper (and its absence on the plain
+  streaming control's last child) — the container `--streamdown-caret`
+  style alone was vacuous.
+- Stable-prefix test strengthened: block + child identity while
+  streaming; at settlement the block identity holds while animated
+  children are replaced once (the measured settle repaint). Evidence
+  scoped to what is proven.
+- Grammar preload scheduled on idle (`requestIdleCallback` → timeout
+  fallback) instead of synchronously in the engine-ready callback.
+- WASM evidence corrected: two wasm JS chunks emitted (211,962 B +
+  12,000 B); only the absence of a `.wasm` extension asset is claimed;
+  engine ownership unverified.
+- Settle repaint recorded as inferred-from-identity (now directly
+  observed as animated-child replacement).
+- Viewport-resize stick: existing `composer-overlay-follow.spec.ts`
+  run in this phase (below) — PASS.
+
+## Fixes found by the gate (root-caused, no suppression)
+
+- **Mermaid oklch failure (real bug):** app theme tokens are `oklch()`,
+  which mermaid's d3-color rejects ("Unsupported color format") — every
+  diagram errored in the real app while spike/DOM tests (no oklch vars)
+  passed. Fixed by normalizing theme-variable colors through a probe
+  element (browser computed-style → `rgb()`), dropping unconvertible
+  values. Mermaid e2e then green.
+- **Trailing-newline phantom row:** fence code ending `\n` tokenized to
+  an extra empty `.line` (small-fence e2e expected 2, got 3). Fixed by
+  trimming one trailing newline for highlight + plain fallback
+  (legacy highlighter trimmed likewise).
+- **Budget spec scoped locator:** `.aui-code-block .line` inside the
+  block scope can never match (scope root is the block); corrected to
+  `.line` descendants. Large-fence poll extended to 60s for cold-load
+  variance under machine load (assertions unchanged).
+
+## Decisions recorded (`docs/decisions.md`)
+
+- Train-freeze exception (retroactive for `b689fbd` pins; resolution
+  0.14.24 → 0.14.27 single transitive; maintainer approval 2026-12-12).
+- 2026-09-10 Streamdown rejection bullet superseded.
+- Mermaid v13 tracked follow-up entry.
+
+## Targeted e2e (heavy slot, real exit codes)
+
+| Suite | Result |
+|---|---|
+| `mermaid-diagram.spec.ts` | **3 passed**, exit 0 (after oklch fix; first run failed on the oklch bug above) |
+| `code-fence-budget.spec.ts` | **2 passed**, exit 0 (after trim + locator fixes) |
+| `appearance-scaling.spec.ts` | **11 passed**, exit 0 |
+| `renderer-cpu-profile.spec.ts` | **7 passed** via `test:e2e` (chromium-headless); **21 passed** via `scripts/profile-web.ts` (edge-headless, profile build), exit 0 |
+| `composer-overlay-follow.spec.ts` (resize/stick case) | **1 passed**, exit 0 |
+
+## Full final gate — `bun run verify` exit 0
+
+typecheck, lint, format check, test:locations, build, unit +
+integration (6165 pass / 88 skip at Phase 5 run; verify re-ran green),
+shutdown, startup-rollback, lifecycle-integration, DOM
+(**939 pass / 0 fail**), quarantine OK. First verify run failed only on
+the stale code-budget source guard (updated for the trim wiring);
+re-run exit 0. No skips beyond the inventoried 88 (see
+`phase-5-evidence.md`).
+
+## Manual flow
+
+`docs/phase-7-manual-checklist.md` — **PENDING USER** (GUI/Tauri rows
+cannot be driven headlessly; Tauri `openUrl` runtime row remains
+manual by design).
+
+## Remaining open items
+
+- Manual checklist execution (user).
+- Phase 6 follow-ups already recorded: touch-axis slop (no defect
+  reported), hidden-panel measurement recovery (no measured defect),
+  download control (deferred, no precedent).
+- Mermaid v13 migration when stable (tracked in decisions.md).
