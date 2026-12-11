@@ -72,7 +72,7 @@ let lastIdMs = 0;
 let idCounter = 0;
 
 /**
- * OpenCode 2.2.6 official descending session ID generator.
+ * OpenCode 2.5.1 official descending session ID generator.
  * Matches upstream TR(true) exactly: 12-char descending hex + 14-char CSPRNG base62.
  */
 export function generateOpenCodeSessionId(descending = true, nowMs = Date.now()): string {
@@ -846,7 +846,7 @@ async function ensureOpenCodeSessionInner(
   //
   // RT-001: the id is minted HERE, not read off the response. OpenCode honours
   // a caller-supplied `ses_...` id and treats a repeat create for that id as
-  // idempotent. Generated using OpenCode 2.2.6's official descending identifier
+  // idempotent. Generated using OpenCode 2.5.1's official descending identifier
   // algorithm to pass upstream proxy validation.
   const sessionId = generateOpenCodeSessionId();
   const params: SessionCreateParams = { id: sessionId, location: { directory: sessionDirectory } };

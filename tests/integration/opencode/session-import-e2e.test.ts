@@ -35,7 +35,7 @@ describe("Stage 5: End-to-end integration, performance, and data integrity verif
 
   const mockMessagesBySession = new Map<string, any[]>();
 
-  // Mock server to handle session endpoints conforming to OpenCode 2.2.6 contract
+  // Mock server to handle session endpoints conforming to OpenCode 2.5.1 contract
   const mockServer = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",

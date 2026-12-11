@@ -1176,7 +1176,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
    * pipe), retained only for exit diagnostics.
    *
    * Lines are assembled before the tail is retained so `server password <token>`
-   * is redacted as a whole; a line longer than `listeningLineMaxBytes` is
+   * is redacted as a whole; a line longer than `childOutputLineMaxBytes` is
    * dropped up to its newline rather than truncated, so a secret can never
    * be retained as a fragment. Nothing in the output is interpreted — the
    * endpoint comes from the child's registration file.
@@ -1211,7 +1211,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
             const split = splitCompleteLines(pending);
             pending = split.rest;
             for (const line of split.lines) emit(line);
-            if (pending.length > this.config.listeningLineMaxBytes) {
+            if (pending.length > this.config.childOutputLineMaxBytes) {
               pending = "";
               discarding = true;
             }

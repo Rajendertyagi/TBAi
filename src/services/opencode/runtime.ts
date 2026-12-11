@@ -123,28 +123,6 @@ export function isSupportedOpenCodeVersion(
 }
 
 /**
- * True when a parsed version is at or above the configured minimum.
- *
- * This is the FLOOR half of the managed range and is used where the ceiling
- * does not apply: adoption (B7) admits any newer STABLE release and decides
- * compatibility from capability probes instead of the managed numeric gate.
- * The floor stays because it is the oldest build whose essential API TBAi has
- * checked; below it the essential endpoints are not merely new, they are
- * unknown.
- *
- * A malformed version is not "at least" anything, so it answers false.
- */
-export function isOpenCodeVersionAtLeast(
-  version: string,
-  minimum: string = OPENCODE_CONFIG.minimumVersion,
-): boolean {
-  const parsed = parseOpenCodeVersion(version);
-  if (!parsed) return false;
-  const lowerBound = compareOpenCodeVersions(parsed, minimum);
-  return lowerBound !== null && lowerBound >= 0;
-}
-
-/**
  * D2 (2026-10-31): adoption is restricted to officially released stable
  * builds. A prerelease suffix is evidence a build *is* unstable, so it is
  * refused; the same numeric version reported by a stable and a beta build

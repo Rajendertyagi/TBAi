@@ -60,7 +60,7 @@ const ORIGIN = "http://127.0.0.1:4107";
 const OTHER_ORIGIN = "http://127.0.0.1:4108";
 const PASSWORD = "registration-fixture-password";
 const PID = 4242;
-const VERSION = "2.2.6";
+const VERSION = "2.5.1";
 
 const MAX_BYTES = OPENCODE_CONFIG.registrationFileMaxBytes;
 
@@ -362,10 +362,10 @@ describe("BT6 — missing, empty and whitespace-only password", () => {
 
 describe("BT8 — the version gate (stable-only plus floor, via the discover predicate)", () => {
   it("refuses a prerelease live build", async () => {
-    const stub = startStub({ version: "2.2.6-beta.1" });
+    const stub = startStub({ version: "2.5.1-beta.1" });
     const file = writeRecord(
       "version-prerelease.json",
-      recordFor(stub.origin, { version: "2.2.6-beta.1" }),
+      recordFor(stub.origin, { version: "2.5.1-beta.1" }),
     );
     const error = await refusalOf(read(file));
     expect(error.refusal).toBe("registration_unsupported_version");

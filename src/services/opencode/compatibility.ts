@@ -1,6 +1,4 @@
-import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../config/opencode";
 import { createGatedTransport, type OpenCodeTransport } from "./http";
-import { isOpenCodeVersionAtLeast, isStableReleaseVersion, parseOpenCodeVersion } from "./runtime";
 
 /**
  * B7 — stable-version and capability compatibility.
@@ -81,52 +79,6 @@ const SSE_CONTENT_TYPE = "text/event-stream";
 const STATUS_OK_MIN = 200;
 const STATUS_OK_MAX_EXCLUSIVE = 300;
 const STATUS_UNAVAILABLE: readonly number[] = [404, 405];
-
-/** The version classes an adoption attempt can reach. */
-export type OpenCodeVersionVerdict =
-  | Readonly<{ status: "adoptable"; version: string }>
-  | Readonly<{ status: "below_minimum"; version: string; minimumVersion: string }>
-  | Readonly<{ status: "malformed"; version: string }>
-  | Readonly<{ status: "unstable"; version: string }>;
-
-/**
- * Classifies a build for ADOPTION (D2 + B7).
- *
- * Neither bound of the managed gate refuses a build here. The ceiling is a
- * managed-release pin, and the `minimumVersion` floor is an **evidence**
- * boundary: it names the oldest build whose essential API TBAi has checked, not
- * a build proven to lack that API. Nothing in this repository has measured a
- * build at or below it (B5 is open), so refusing on it would be arbitrary - the
- * B7 decision says a service is refused only when its essential functionality
- * is actually incompatible or a safety condition fails.
- *
- * The live capability read decides that ({@link assessOpenCodeCompatibility}).
- * `belowCheckedFloor` records that an adoption rests on the probe alone rather
- * than on prior evidence, so the status can report it without changing the
- * verdict.
- *
- * D2 stable-only remains: a malformed or prerelease version is refused before
- * any capability request is made.
- */
-export function classifyAdoptionVersion(
-  version: string,
-  config: OpenCodeConfig = OPENCODE_CONFIG,
-): OpenCodeVersionVerdict {
-  if (parseOpenCodeVersion(version) === null)
-    return Object.freeze({ status: "malformed", version });
-  if (!isStableReleaseVersion(version)) return Object.freeze({ status: "unstable", version });
-  if (!isOpenCodeVersionAtLeast(version, config.minimumVersion)) {
-    return Object.freeze({
-      status: "below_minimum",
-      version,
-      minimumVersion: config.minimumVersion,
-    });
-  }
-  return Object.freeze({
-    status: "adoptable",
-    version,
-  });
-}
 
 /**
  * Reads every capability route once, in table order.

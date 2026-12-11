@@ -85,7 +85,7 @@ class FakeChild {
         const url = new URL(request.url);
         if (url.pathname === "/api/info") {
           if (mode === "not-ready") return new Response("not ready", { status: 503 });
-          return Response.json({ version: "2.2.6" });
+          return Response.json({ version: "2.5.1" });
         }
         if (url.pathname === "/api/event") {
           return new Response("data: ok\n\n", {
@@ -172,7 +172,7 @@ class TestManager extends OpenCodeServerManager {
     return {
       status: "compatible",
       capabilities: {
-        version: "2.2.6",
+        version: "2.5.1",
         supported: {
           session: true,
           events: true,

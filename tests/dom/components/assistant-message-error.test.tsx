@@ -60,7 +60,7 @@ mock.module("@web/features/chat/components/WelcomeScopePicker.tsx", () => ({
 mock.module("@web/features/opencode/v2RuntimeExtras.ts", () => ({
   useOptionalV2RuntimeExtras: () => ({
     state: {
-      connection: { type: "connected", serverVersion: "2.2.6" },
+      connection: { type: "connected", serverVersion: "2.5.1" },
       load: { type: "ready" },
       retry: null,
       execution: { type: "idle" },

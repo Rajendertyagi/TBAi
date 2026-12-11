@@ -39,7 +39,7 @@ export const OPENCODE_CONFIG = {
    * diagnostic tail. A line longer than this is dropped rather than split,
    * so a secret printed inside it is never retained as a truncated fragment.
    */
-  listeningLineMaxBytes: 4_096,
+  childOutputLineMaxBytes: 4_096,
   /** OpenCode V2 authenticated readiness endpoint. */
   readinessProbePath: "/api/info",
   /**
@@ -76,11 +76,12 @@ export const OPENCODE_CONFIG = {
   /**
    * Authoritative OpenCode version supported by TBAi.
    *
-   * Approved compatibility policy: OpenCode 2.2.6 is the sole supported runtime
-   * version. Releases below 2.2.6, prereleases, and malformed versions are
-   * rejected. There is no upper version limit for stable releases.
+   * Approved compatibility policy (P5, R1): OpenCode 2.5.1 is the floor of the
+   * sole supported runtime range. Releases below 2.5.1, prereleases, and
+   * malformed versions are rejected. There is no upper version limit for
+   * stable releases.
    */
-  minimumVersion: "2.2.6",
+  minimumVersion: "2.5.1",
   /**
    * Default HTTP Basic username expected by OpenCode V2.
    *
@@ -155,7 +156,7 @@ export const OPENCODE_CONFIG = {
   serverHomeDir: path.join(DATA_DIR, "opencode-home"),
   /** User-facing error when the `opencode` binary cannot be found on PATH. */
   binaryMissingError:
-    "OpenCode CLI not found. Set OPENCODE_BINARY to an OpenCode 2.2.6 executable or install `opencode` 2.2.6 on PATH, then reload.",
+    "OpenCode CLI not found. Set OPENCODE_BINARY to an OpenCode 2.5.1 executable or install `opencode` 2.5.1 on PATH, then reload.",
 } as const;
 
 export type OpenCodeConfig = {
@@ -166,7 +167,7 @@ export type OpenCodeConfig = {
   readonly readyPollMs: number;
   readonly managedBindHostname: string;
   readonly kernelAssignedPort: string;
-  readonly listeningLineMaxBytes: number;
+  readonly childOutputLineMaxBytes: number;
   readonly readinessProbePath: string;
   readonly databasePathTimeoutMs: number;
   readonly versionProbeTimeoutMs: number;

@@ -27,17 +27,17 @@ function restoreEnvironment(): void {
 
 afterEach(restoreEnvironment);
 
-const SUPPORTED_LOWER_BOUND_VERSION = "2.2.6";
+const SUPPORTED_LOWER_BOUND_VERSION = "2.5.1";
 /** The audited target: the version both manifests pin and the installed binary reports. */
-const SUPPORTED_CLIENT_VERSION = "2.2.6";
-const BELOW_LOWER_BOUND_VERSION = "2.2.5";
+const SUPPORTED_CLIENT_VERSION = "2.5.1";
+const BELOW_LOWER_BOUND_VERSION = "2.5.0";
 const UNSUPPORTED_VERSION = "2.1.4";
 /** A stable release newer than anything TBAi has measured. Admitted by B7. */
-const NEWER_STABLE_VERSION = "2.4.0";
+const NEWER_STABLE_VERSION = "2.6.0";
 /** A prerelease is refused by D2 even when its core version is in range. */
-const PRERELEASE_VERSION = "2.2.6-beta.1";
+const PRERELEASE_VERSION = "2.5.1-beta.1";
 /** Build metadata is not a channel marker and does not make a build unstable. */
-const BUILD_METADATA_VERSION = "2.2.6+sha.abc123";
+const BUILD_METADATA_VERSION = "2.5.1+sha.abc123";
 
 describe("managed OpenCode binary resolution", () => {
   it("prefers OPENCODE_BINARY over PATH", () => {
@@ -186,7 +186,7 @@ describe("OpenCode managed version range", () => {
     expect(parseOpenCodeVersion("not-a-version")).toBeNull();
   });
 
-  it("accepts the audited lower bound and the 2.2.6 client release", () => {
+  it("accepts the audited lower bound and the 2.5.1 client release", () => {
     expect(isSupportedOpenCodeVersion(SUPPORTED_LOWER_BOUND_VERSION)).toBe(true);
     expect(isSupportedOpenCodeVersion(SUPPORTED_CLIENT_VERSION)).toBe(true);
   });
@@ -195,8 +195,8 @@ describe("OpenCode managed version range", () => {
     // B7 replaces a hard ceiling with capability evidence: a stable build is
     // admitted by name and then has to serve the essential routes before a
     // start is handed out.
-    expect(isSupportedOpenCodeVersion("2.2.7")).toBe(true);
-    expect(isSupportedOpenCodeVersion("2.3.0")).toBe(true);
+    expect(isSupportedOpenCodeVersion("2.5.2")).toBe(true);
+    expect(isSupportedOpenCodeVersion("2.6.0")).toBe(true);
     expect(isSupportedOpenCodeVersion(NEWER_STABLE_VERSION)).toBe(true);
     expect(isSupportedOpenCodeVersion(BUILD_METADATA_VERSION)).toBe(true);
   });
@@ -214,8 +214,8 @@ describe("OpenCode managed version range", () => {
     expect(classifyOpenCodeVersion("")).toBe("malformed");
   });
 
-  it("rejects releases below the approved 2.2.6 floor", () => {
-    for (const version of ["2.2.5", "2.2.0", "2.1.4", "2.1.0", "2.0.15"])
+  it("rejects releases below the approved 2.5.1 floor", () => {
+    for (const version of ["2.5.0", "2.4.0", "2.2.6", "2.2.5", "2.2.0", "2.1.4", "2.1.0", "2.0.15"])
       expect(isSupportedOpenCodeVersion(version)).toBe(false);
   });
 

@@ -31,13 +31,13 @@ import {
 } from "@/services/opencode/ownership.ts";
 import { allocateTestLoopbackPort } from "../../harness/opencodeRuntimeHarness";
 
-const SUPPORTED_VERSION = "2.2.6";
-const CURRENT_SUPPORTED_VERSION = "2.2.6";
+const SUPPORTED_VERSION = "2.5.1";
+const CURRENT_SUPPORTED_VERSION = "2.5.1";
 const UNSUPPORTED_VERSION = "2.1.4";
 /** A stable release newer than any measured build; B7 admits it when >= floor. */
-const NEWER_STABLE_VERSION = "2.4.0";
+const NEWER_STABLE_VERSION = "2.6.0";
 /** D2: a prerelease is refused even when its core version is in range. */
-const PRERELEASE_VERSION = "2.4.0-beta.1";
+const PRERELEASE_VERSION = "2.6.0-beta.1";
 const FIXTURE_PASSWORD = "opencode-readiness-fixture-password";
 const FIXTURE_AUTHORIZATION = `Basic ${Buffer.from(
   `${OPENCODE_CONFIG.authUsername}:${FIXTURE_PASSWORD}`,
@@ -234,7 +234,7 @@ describe("probeOpenCodeInfo", () => {
     }
   });
 
-  it("accepts a 2.2.6 server info response within the approved range", async () => {
+  it("accepts a 2.5.1 server info response within the approved range", async () => {
     const fixture = startInfoFixture(() => Response.json({ version: CURRENT_SUPPORTED_VERSION }));
 
     try {

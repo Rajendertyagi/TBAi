@@ -1,5 +1,5 @@
 ﻿/**
- * Unit tests for Unified Scheduler + OpenCode 2.2.6 integration.
+ * Unit tests for Unified Scheduler + OpenCode 2.5.1 integration.
  *
  * Covers:
  * - OpenCode field validation (checkOpenCodeFields, checkProvider bypass)

@@ -504,7 +504,7 @@ async function performAction(
     const delivery = action.delivery;
 
     // An already-PROJECTED user cannot be woken by re-posting its id: OpenCode
-    // 2.2.6 reconciles the id (200) but creates no new inbox work, so the wake
+    // 2.5.1 reconciles the id (200) but creates no new inbox work, so the wake
     // runs an empty drain that marks the turn idle without an assistant. Use a
     // fresh recovery synthetic instead — it creates a promotable steer item that
     // continues the turn in the same session without duplicating the user input.

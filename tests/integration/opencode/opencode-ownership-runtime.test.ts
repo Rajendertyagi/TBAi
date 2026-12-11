@@ -303,7 +303,7 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
           url: serviceUrl,
           pid: service.pid,
           password: FOREIGN_PASSWORD,
-          version: "2.2.6",
+          version: "2.5.1",
         }),
       );
 

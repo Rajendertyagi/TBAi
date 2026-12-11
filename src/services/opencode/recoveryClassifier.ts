@@ -73,7 +73,7 @@ export type RecoveryAction =
       readonly delivery: "steer" | "queue";
       /**
        * True when the user message is already projected in durable history (not
-       * a pending inbox item). OpenCode 2.2.6 cannot wake such a turn by
+       * a pending inbox item). OpenCode 2.5.1 cannot wake such a turn by
        * re-posting its id alone — the reconcile hits but creates no inbox work —
        * so the executor must use a fresh recovery synthetic instead.
        */
@@ -315,7 +315,7 @@ export function classifyRecovery(input: ClassifyInput): RecoveryAction {
     // No assistant after the user: crash before assistant creation. The user is
     // ALREADY PROJECTED (no pending user with that id — handled above). Mark it
     // so the executor uses a fresh recovery synthetic: re-posting a projected id
-    // reconciles (200) but creates no inbox work in OpenCode 2.2.6, so the wake
+    // reconciles (200) but creates no inbox work in OpenCode 2.5.1, so the wake
     // goes idle without an assistant. A synthetic creates a promotable steer item
     // that continues the turn without duplicating the user message.
     return {

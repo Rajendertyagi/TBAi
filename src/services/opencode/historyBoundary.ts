@@ -201,9 +201,6 @@ export const LOCAL_OWNER: OpenCodeHistoryOwner = Object.freeze({
   profileId: "default",
 });
 
-/** Compatibility alias for legacy code and tests. */
-export const MANAGED_HISTORY_OWNER: OpenCodeHistoryOwner = LOCAL_OWNER;
-
 /**
  * Creates an adopted history owner for an origin.
  * Loopback origins resolve to LOCAL_OWNER only when not explicitly configured

@@ -339,7 +339,7 @@ describe("the status chip's manual recovery", () => {
     // transport/recovery health only, so a connected transport stays Connected
     // while the turn is stopping - the coupling that rendered "Disconnected"
     // here was removed with S3.
-    runtimeState.connection = { type: "connected", serverVersion: "2.2.6" };
+    runtimeState.connection = { type: "connected", serverVersion: "2.5.1" };
     runtimeState.load = { type: "ready" };
     runtimeState.revertRecovery = { type: "none" };
     runtimeState.execution = { type: "cancelling" };
