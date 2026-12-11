@@ -79,7 +79,15 @@ const bodyBudgetSource = readFileSync(
   "utf8",
 );
 const codeBudgetSource = readFileSync(
-  path.join(REPO_ROOT, "web", "src", "components", "assistant-ui", "elements", "code-budget.tsx"),
+  path.join(
+    REPO_ROOT,
+    "web",
+    "src",
+    "components",
+    "assistant-ui",
+    "elements",
+    "streamdownSyntaxHighlighter.tsx",
+  ),
   "utf8",
 );
 const toolTimelineSource = readFileSync(

@@ -5,7 +5,8 @@ import { removeConversation, seedConversation } from "../helpers/seedConversatio
 /**
  * A settled Markdown code fence is bounded BEFORE it reaches the highlighter.
  *
- * This is the browser proof for `code-budget.tsx`. Everything else about that
+ * This is the browser proof for the code-fence budget
+ * (`codeFenceBudget.ts` + `streamdownSyntaxHighlighter.tsx`). Everything else about that
  * fix is a pure-function or source-level test, and both of those kinds can be
  * green while the marker never reaches the screen - a wrapper that computes a
  * bound and forgets to render it, or a slot registered somewhere the library
@@ -161,7 +162,7 @@ test("a fence at the budget renders complete, and one over is cut with a visible
     // resolves the element renders plain code by design. Reading once caught
     // that race and reported zero rows on some browsers.
     const truncatedBlock = marker.locator("xpath=..");
-    const highlightedLines = truncatedBlock.locator(".aui-shiki-base .line");
+    const highlightedLines = truncatedBlock.locator(".aui-code-block .line");
     await expect.poll(() => highlightedLines.count()).toBeGreaterThan(0);
     expect(await highlightedLines.count()).toBeLessThanOrEqual(
       toolsConfig.limits.codeBlockMaxLines,
@@ -213,7 +214,7 @@ test("ordinary small code is untouched - no marker, no truncation", async ({ pag
 
     // Still highlighted, and the language label is unchanged. Polled for the
     // same WASM reason as the other spec.
-    await expect.poll(() => page.locator(".aui-shiki-base .line").count()).toBe(2);
+    await expect.poll(() => page.locator(".aui-code-block .line").count()).toBe(2);
     await expect(page.locator(".aui-code-header-language")).toHaveText("ts");
   } finally {
     await removeConversation(request, conversationId);

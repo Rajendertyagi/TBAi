@@ -1,13 +1,10 @@
 import { describe, expect, it, beforeAll } from "bun:test";
 import { REPO_ROOT } from "../../helpers/repo-root";
 import path from "node:path";
-import { renderToStaticMarkup } from "react-dom/server";
 import { toolsConfig } from "@web/config/tools";
 import { stripComments } from "@web/testing/source-scope";
-import {
-  boundCodeFence,
-  BoundedSyntaxHighlighter,
-} from "@web/components/assistant-ui/elements/code-budget.tsx";
+import { boundCodeFence } from "@web/components/assistant-ui/elements/codeFenceBudget.ts";
+import { StreamdownSyntaxHighlighter } from "@web/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx";
 
 /**
  * The code-fence budget, and the ordering claim that makes it a safety fix.
@@ -22,17 +19,14 @@ import {
  *
  * ## How "the highlighter received bounded content" is actually proven
  *
- * `BoundedSyntaxHighlighter` delegates to the real vendored Shiki element, and
- * that element needs an assistant-ui part scope plus a WebAssembly tokenizer -
- * neither of which exists under `bun test`. So the wrapper is not rendered
- * end-to-end here. Instead:
- *
- * - the bound itself is tested as a pure function, including that the payload
- *   handed downstream is within the budget; and
- * - a source-level guard pins the ORDER - the bounded value is what reaches
- *   `SyntaxHighlighterBase`, and the unbounded `props.code` never does. The
- *   source is read with comments stripped, so prose about the rule cannot
- *   satisfy the rule.
+ * Phase 2 ownership: the pure bound lives in `codeFenceBudget.ts`; the
+ * Streamdown `SyntaxHighlighter` applies it before `plugin.highlight()`.
+ * The bound itself is tested as a pure function here, and a source-level
+ * guard pins the ORDER in the highlighter — the bounded value is what
+ * reaches `highlight()`, and the unbounded fence text never does. The
+ * source is read with comments stripped, so prose about the rule cannot
+ * satisfy the rule. End-to-end rendering is proven by
+ * `streamdown-syntax-highlighter.test.tsx` and the e2e budget spec.
  *
  * That pairing is deliberate: the pure test proves the arithmetic, the guard
  * proves the arithmetic is wired to the render path, and neither one pretends to
@@ -259,65 +253,71 @@ describe("code-fence budget: the marker is honest", () => {
 
 describe("code-fence budget: the bound is wired BEFORE the highlighter", () => {
   let source = "";
+  let budgetSource = "";
   let chatSource = "";
+  let markdownSource = "";
 
   beforeAll(async () => {
     source = stripComments(
       await Bun.file(
-        path.join(REPO_ROOT, "web/src/components/assistant-ui/elements/code-budget.tsx"),
+        path.join(
+          REPO_ROOT,
+          "web/src/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx",
+        ),
+      ).text(),
+    );
+    budgetSource = stripComments(
+      await Bun.file(
+        path.join(REPO_ROOT, "web/src/components/assistant-ui/elements/codeFenceBudget.ts"),
       ).text(),
     );
     chatSource = stripComments(
       await Bun.file(path.join(REPO_ROOT, "web/src/components/ChatWindow.tsx")).text(),
     );
-  });
-
-  it("passes the bounded value to the Shiki element, not props.code", () => {
-    // The ordering claim. If this ever regresses to `code={props.code}` the
-    // budget is computed and thrown away, every test above still passes, and
-    // the freeze comes back.
-    expect(source).toContain("code={bounded.code}");
-    expect(source).not.toContain("code={props.code}");
-  });
-
-  it("delegates to the VENDORED Shiki element, not something named like it", () => {
-    // A truncation that disabled highlighting would be a different regression,
-    // and a tempting shortcut: bounding by not-highlighting. Asserting the bare
-    // name `SyntaxHighlighterBase` is not enough - a local
-    // `const SyntaxHighlighterBase = ({code}) => <pre>{code}</pre>` keeps the
-    // name while removing every colour, and the first version of this guard
-    // passed against exactly that. The import is what proves the delegation.
-    expect(source).toMatch(
-      /import\s*\{\s*SyntaxHighlighter as SyntaxHighlighterBase\s*\}\s*from\s*"\.\/shiki-highlighter\.aui"/,
+    markdownSource = stripComments(
+      await Bun.file(
+        path.join(REPO_ROOT, "web/src/components/assistant-ui/elements/markdown-text.tsx"),
+      ).text(),
     );
+  });
+
+  it("passes the bounded value to highlight(), not the raw fence", () => {
+    // The ordering claim. If this ever regresses to highlighting the raw
+    // fence the budget is computed and thrown away, every pure test above
+    // still passes, and the freeze comes back.
+    expect(source).toContain("code: bounded.code");
+    expect(source).not.toContain("code: props.code");
+  });
+
+  it("delegates to the plugin highlight(), not a plain pre", () => {
+    // A truncation that disabled highlighting would be a different
+    // regression, and a tempting shortcut: bounding by not-highlighting.
+    // The plugin call is what proves real tokenization still happens.
+    expect(source).toContain("plugin.highlight(");
   });
 
   it("renders the marker beside the block, not inside the code", () => {
     expect(source).toContain("aui-code-truncated");
+    expect(source).toContain("aui-code-block");
   });
 
   it("defines both limits in the shared budget config, not locally", () => {
     // A second, local limit would be the "second conflicting global tool-output
     // limit" the budget architecture exists to prevent.
-    expect(source).toContain("toolsConfig.limits");
-    expect(source).not.toMatch(/\b(1024 \* 1024|256 \* 1024|2000)\b/);
+    expect(budgetSource).toContain("toolsConfig.limits");
+    expect(budgetSource).not.toMatch(/\b(1024 \* 1024|256 \* 1024|2000)\b/);
   });
 
-  it("is what the Direct chat surface actually renders, not just a default", async () => {
-    // THE regression this guard exists for. `MarkdownText` merges a caller's
-    // `components` prop LAST, so the `defaultComponents.SyntaxHighlighter`
-    // registration above is a fallback that `ChatWindow` overrides with its own
-    // `HighlightingSyntax`. Registering only in `markdown-text.tsx` therefore
-    // looked complete - typecheck, build, and all 23 tests in this file were
-    // green - while the chat surface went on highlighting an unbounded payload.
-    // The browser is what caught it: the marker never appeared.
-    //
-    // So this asserts the override delegates to the bounded component, and that
-    // the unbounded vendored highlighter is not imported into that file at all.
-    expect(chatSource).toContain("<BoundedSyntaxHighlighter");
-    expect(chatSource).not.toContain(
-      'from "@web/components/assistant-ui/elements/assistant-ui/elements/shiki-highlighter.aui"',
-    );
+  it("is what every chat surface renders (no ChatWindow override remains)", async () => {
+    // Phase 2 ownership: ChatWindow no longer overrides the highlighter or
+    // routes diffs — markdown-text defaults own both. The historical
+    // regression (default registered but overridden by an unbounded path)
+    // cannot recur while no override exists.
+    expect(chatSource).not.toContain("HighlightingSyntax");
+    expect(chatSource).not.toContain("BoundedSyntaxHighlighter");
+    expect(markdownSource).toContain("StreamdownSyntaxHighlighter");
+    expect(markdownSource).toContain("DiffSyntaxHighlighter");
+    expect(markdownSource).toContain("componentsByLanguage");
   });
 });
 
@@ -346,15 +346,12 @@ describe("code-fence budget: markdown structure is not disturbed", () => {
 
 describe("code-fence budget: the registered component renders a real element", () => {
   it("is a component, so the slot registration is not a no-op", () => {
-    expect(typeof BoundedSyntaxHighlighter).toBe("function");
+    expect(typeof StreamdownSyntaxHighlighter).toBe("function");
   });
 
-  it("renders without a part scope is covered by the ordering guard, not here", () => {
-    // Stated so the gap is explicit rather than implied: an end-to-end render
-    // of this component needs an assistant-ui part scope and Shiki's WASM
-    // tokenizer, neither of which exists under `bun test`. The source guard
-    // above pins the wiring that a render would otherwise prove.
-    expect(BoundedSyntaxHighlighter.displayName).toBe("BoundedSyntaxHighlighter");
-    expect(renderToStaticMarkup(<div />)).toBe("<div></div>");
+  it("carries its display name (end-to-end render lives in the DOM suite)", () => {
+    // Behavioural rendering (tokens, marker, timeout) is proven in
+    // streamdown-syntax-highlighter.test.tsx; here we only pin identity.
+    expect(StreamdownSyntaxHighlighter.displayName).toBe("StreamdownSyntaxHighlighter");
   });
 });
