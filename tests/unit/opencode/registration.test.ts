@@ -9,8 +9,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
+import { Service } from "@opencode/client/service";
 import { OPENCODE_CONFIG } from "@/config/opencode.ts";
 import { REPO_ROOT } from "../../helpers/repo-root";
 import { stripComments } from "../../helpers/web/source-scope";
@@ -23,56 +24,34 @@ import {
   writeOpenCodeRegistration,
   type OpenCodeRegistrationReadOptions,
   type OpenCodeRegistrationRefusalCode,
-  type RegistrationFileOpener,
-  type RegistrationReadHandle,
 } from "@/services/opencode/registration.ts";
 
 /**
- * BT1–BT16 — the registration read (§2.2–§2.8).
+ * Registration read/write/remove (P3: official `Service.discover` adoption).
  *
- * Every case runs against a disposable directory created for that case; no
- * case reads the real user's state directory, registration file or password.
- * The `openFile` seam is the reader's test-only surface: it makes the
- * lstat-versus-fstat swap, the actual-byte cap and the handle-only parse
- * deterministic without patching `node:fs` for the whole process.
+ * Adopted discovery goes through the installed client's
+ * `Service.discover({file, version})` — the sole authority for endpoint,
+ * readiness, version, and pid semantics — with TBAi policy layered on top:
+ * metadata-only `lstat` pre-checks (missing / not-regular / size cap), a
+ * narrow security gate that extracts only `url` and refuses any
+ * non-loopback origin BEFORE `discover()` can probe it (a credential is
+ * never sent to a non-loopback origin), a stable-release + floor version
+ * predicate, and post-discovery canonical-loopback-origin and
+ * non-blank-credential checks. The old full parser and its
+ * `openFile`/`now` test seams are deleted, so BT13's actual-bytes, BT14's
+ * grow-after-lstat, BT15's handle-lifecycle and BT16's injected-clock
+ * cases are gone with it; the size cap is now asserted at the `lstat`
+ * pre-check (no probe is sent for an oversized file).
  *
- * BT10 runs a real directory reparse point (junction on Windows, directory
- * symlink elsewhere), which needs no elevation. A FILE symlink is the case this
- * host cannot construct: it requires SeCreateSymbolicLinkPrivilege or Windows
- * Developer Mode, and the measured result here is EPERM. That case is named
- * BLOCKED with the exact missing prerequisite instead of being skipped
- * silently.
+ * Documented divergences from the deleted parser, asserted below rather
+ * than hidden: the official result carries no `pid`/`id` (a live pid of 0
+ * is accepted by the official probe and cannot be refused from the
+ * endpoint), and a file with no `version` is accepted when the live
+ * service reports a supported one (the predicate sees only the live
+ * version).
  *
- * BT11's writer sequence was verified against the pinned upstream source on
- * 2026-10-31: tag `v2.2.0` of `anomalyco/opencode`, file
- * `packages/cli/src/services/service-config.ts`
- * (sha256 19856f97f41d8a081bb57d3e1bb6c1a5e801037b5964e5dde0418240b9c63c52),
- * whose `write()` builds `<configFile>.<pid>.tmp`, writes with mode `0o600`
- * and declares a 20-attempt/10 ms rename retry (lines 183-189); the
- * registration writer declares the same retry around `<file>.<id>.tmp`. That
- * source is not vendored here, so this file asserts TBAi's own side: the
- * reader never opens for writing and never renames or rewrites the record.
- *
- * The shipped binaries were then run separately in disposable isolated roots
- * (official npm artifacts, synthetic credentials, no owner data). Runtime
- * observations, kept distinct from the source claims above:
- * - 2.2.0 temp names match the source exactly: config
- *   `<configFile>.<pid>.tmp`, registration `<file>.<registration id>.tmp`.
- * - The rename retry is real and ~200 ms wide. With the destination held open
- *   without FILE_SHARE_DELETE and released d ms after the temp appeared, the
- *   2.2.0 writer landed a valid registration 10-30 ms after release for every
- *   d <= 200 ms, and for no d >= 240 ms, where it exited code 1 with
- *   `EPERM`/`PlatformError` 257-281 ms after writing the temp and left it
- *   behind. That boundary matches the declared 20 attempts spaced 10 ms. The
- *   config writer behaved the same (600 ms hold -> exit 1 at ~260 ms).
- * - 2.0.15 retries not at all: it exits code 1 about 20 ms after the temp
- *   regardless of the hold, leaves the temp, and its config temp is
- *   `<file>.tmp`.
- * - A tight read loop through `fs.open(path, "r")` (1,206 opens in 4 s, the
- *   same libuv share mode the reader uses) never disturbed the 2.2.0 writer:
- *   the service stayed up and the record's `pid` matched.
- * All five captured records (2.0.15, 2.1.0, 2.1.4, and two 2.2.0 runs) were
- * accepted by `readOpenCodeRegistration`, including the ignored `id`.
+ * Every live case runs against a disposable stub service on an ephemeral
+ * loopback port; no case reads the real user's state directory.
  */
 
 const ORIGIN = "http://127.0.0.1:4107";
@@ -85,16 +64,72 @@ const MAX_BYTES = OPENCODE_CONFIG.registrationFileMaxBytes;
 
 let root = "";
 
+interface StubService {
+  readonly origin: string;
+  readonly port: number;
+  readonly requests: Array<{ authorization: string | null }>;
+  setInfo(info: { version?: string; pid?: number; status?: number }): void;
+  stop(): void;
+}
+
+const stubs: StubService[] = [];
+
+/** Starts a stub OpenCode service answering GET /api/info on an ephemeral port. */
+function startStub(
+  options: { hostname?: string; version?: string; pid?: number; status?: number } = {},
+): StubService {
+  const hostname = options.hostname ?? "127.0.0.1";
+  let info = {
+    version: options.version ?? VERSION,
+    pid: options.pid ?? PID,
+    status: options.status ?? 200,
+  };
+  const requests: StubService["requests"] = [];
+  const server = Bun.serve({
+    hostname,
+    port: 0,
+    fetch(req) {
+      requests.push({ authorization: req.headers.get("authorization") });
+      const url = new URL(req.url);
+      if (url.pathname === "/api/info") {
+        return Response.json({ version: info.version, pid: info.pid }, { status: info.status });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  const hostForUrl = hostname.includes(":") ? `[${hostname}]` : hostname;
+  let stopped = false;
+  const stub: StubService = {
+    origin: `http://${hostForUrl}:${server.port}`,
+    port: server.port,
+    requests,
+    setInfo(next) {
+      info = { ...info, ...next };
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      server.stop(true);
+    },
+  };
+  stubs.push(stub);
+  return stub;
+}
+
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "tbai-opencode-registration-"));
 });
 
 afterEach(() => {
+  for (const stub of stubs.splice(0)) stub.stop();
   rmSync(root, { recursive: true, force: true });
 });
 
-function record(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { url: ORIGIN, pid: PID, password: PASSWORD, version: VERSION, ...overrides };
+function recordFor(
+  origin: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return { url: origin, pid: PID, password: PASSWORD, version: VERSION, ...overrides };
 }
 
 function writeFile(name: string, content: string): string {
@@ -104,7 +139,7 @@ function writeFile(name: string, content: string): string {
   return file;
 }
 
-function writeRecord(name: string, value: unknown = record()): string {
+function writeRecord(name: string, value: unknown): string {
   return writeFile(name, JSON.stringify(value));
 }
 
@@ -121,28 +156,6 @@ async function refusalOf(promise: Promise<unknown>): Promise<OpenCodeRegistratio
 
 function read(file: string, extra: Partial<OpenCodeRegistrationReadOptions> = {}) {
   return readOpenCodeRegistration({ path: file, ...extra });
-}
-
-/** An in-memory handle, so the reader's parse can be shown to use its bytes. */
-function memoryHandle(bytes: Uint8Array): {
-  handle: RegistrationReadHandle;
-  closes: () => number;
-} {
-  let closes = 0;
-  return {
-    handle: {
-      stat: async () => ({ isFile: () => true }),
-      read: async (buffer, offset, length, position) => {
-        const slice = bytes.subarray(position, position + length);
-        buffer.set(slice, offset);
-        return { bytesRead: slice.length };
-      },
-      close: async () => {
-        closes += 1;
-      },
-    },
-    closes: () => closes,
-  };
 }
 
 describe("BT1 — fallback path resolution", () => {
@@ -162,13 +175,14 @@ describe("BT1 — fallback path resolution", () => {
   });
 
   it("reads the resolved path and searches no second location", async () => {
+    const stub = startStub();
     const home = path.join(root, "home");
     const fallback = path.join(home, ".local", "state", "opencode", "service.json");
     mkdirSync(path.dirname(fallback), { recursive: true });
-    writeFileSync(fallback, JSON.stringify(record()));
+    writeFileSync(fallback, JSON.stringify(recordFor(stub.origin)));
 
     const found = await readOpenCodeRegistration({ env: {}, homeDir: home });
-    expect(found.origin).toBe(ORIGIN);
+    expect(found.origin).toBe(stub.origin);
 
     const elsewhere = path.join(root, "elsewhere");
     mkdirSync(elsewhere, { recursive: true });
@@ -195,21 +209,84 @@ describe("BT2/BT3 — channel filename selection", () => {
   });
 });
 
+describe("P3 parity — raw Service.discover vs the TBAi adopted read", () => {
+  async function discoverOutcome(file: string): Promise<string> {
+    try {
+      const endpoint = await Service.discover({ file });
+      return endpoint === undefined ? "undefined" : `endpoint:${endpoint.url}`;
+    } catch {
+      return "throws";
+    }
+  }
+
+  async function readOutcome(file: string): Promise<string> {
+    try {
+      const found = await readOpenCodeRegistration({ path: file });
+      return `ok:${found.origin}`;
+    } catch (error) {
+      if (error instanceof OpenCodeRegistrationRefusalError) return error.refusal;
+      throw error;
+    }
+  }
+
+  it("valid record: both succeed with the same origin", async () => {
+    const stub = startStub();
+    const file = writeRecord("parity-valid.json", recordFor(stub.origin));
+    expect(await discoverOutcome(file)).toBe(`endpoint:${stub.origin}`);
+    expect(await readOutcome(file)).toBe(`ok:${stub.origin}`);
+  });
+
+  it("missing file: discover is undefined, the read refuses registration_missing", async () => {
+    const file = path.join(root, "parity-missing.json");
+    expect(await discoverOutcome(file)).toBe("undefined");
+    expect(await readOutcome(file)).toBe("registration_missing");
+  });
+
+  it("malformed JSON: discover is undefined, the gate refuses registration_invalid_shape before any probe", async () => {
+    const file = writeFile("parity-malformed.json", "{not json");
+    expect(await discoverOutcome(file)).toBe("undefined");
+    expect(await readOutcome(file)).toBe("registration_invalid_shape");
+  });
+
+  it("wrong shape (array): discover throws, the read refuses registration_invalid_shape", async () => {
+    const file = writeFile("parity-array.json", "[]");
+    expect(await discoverOutcome(file)).toBe("throws");
+    expect(await readOutcome(file)).toBe("registration_invalid_shape");
+  });
+
+  it("invalid pid (string): discover is undefined, the read refuses registration_not_discovered", async () => {
+    const stub = startStub();
+    const file = writeRecord("parity-pid.json", recordFor(stub.origin, { pid: "4242" }));
+    expect(await discoverOutcome(file)).toBe("undefined");
+    expect(await readOutcome(file)).toBe("registration_not_discovered");
+  });
+
+  it("missing password: discover returns an unauthenticated endpoint, the read refuses missing_credential", async () => {
+    const stub = startStub();
+    const file = writeRecord(
+      "parity-nopassword.json",
+      recordFor(stub.origin, { password: undefined }),
+    );
+    // JSON.stringify drops the undefined password, as a real record without one.
+    expect(await discoverOutcome(file)).toBe(`endpoint:${stub.origin}`);
+    expect(await readOutcome(file)).toBe("missing_credential");
+  });
+
+  it("old version: raw discover returns the endpoint, the read refuses registration_unsupported_version", async () => {
+    const stub = startStub({ version: "2.0.14" });
+    const file = writeRecord("parity-old.json", recordFor(stub.origin, { version: "2.0.14" }));
+    expect(await discoverOutcome(file)).toBe(`endpoint:${stub.origin}`);
+    expect(await readOutcome(file)).toBe("registration_unsupported_version");
+  });
+});
+
 describe("BT5 — malformed JSON and wrong shape", () => {
   const cases: ReadonlyArray<readonly [string, string, OpenCodeRegistrationRefusalCode]> = [
-    ["invalid JSON", "{not json", "registration_malformed"],
-    ["empty file", "", "registration_malformed"],
+    ["invalid JSON", "{not json", "registration_invalid_shape"],
+    ["empty file", "", "registration_invalid_shape"],
     ["array", "[]", "registration_invalid_shape"],
     ["scalar", '"record"', "registration_invalid_shape"],
     ["null", "null", "registration_invalid_shape"],
-    [
-      "missing url",
-      JSON.stringify({ pid: PID, password: PASSWORD, version: VERSION }),
-      "registration_invalid_shape",
-    ],
-    ["non-numeric pid", JSON.stringify(record({ pid: "4242" })), "registration_invalid_pid"],
-    ["zero pid", JSON.stringify(record({ pid: 0 })), "registration_invalid_pid"],
-    ["fractional pid", JSON.stringify(record({ pid: 42.5 })), "registration_invalid_pid"],
   ];
 
   for (const [label, content, expected] of cases) {
@@ -219,17 +296,60 @@ describe("BT5 — malformed JSON and wrong shape", () => {
       expect(error.refusal).toBe(expected);
     });
   }
+
+  it("refuses a record with no url as invalid shape (the official probe cannot address it)", async () => {
+    const file = writeRecord("case-missing-url.json", {
+      pid: PID,
+      password: PASSWORD,
+      version: VERSION,
+    });
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_invalid_shape");
+  });
+
+  it("refuses a non-numeric pid (live pid mismatch)", async () => {
+    const stub = startStub();
+    const file = writeRecord("case-pid-string.json", recordFor(stub.origin, { pid: "4242" }));
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_not_discovered");
+  });
+
+  it("refuses a zero pid when the live service reports a different pid", async () => {
+    const stub = startStub();
+    const file = writeRecord("case-pid-zero.json", recordFor(stub.origin, { pid: 0 }));
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_not_discovered");
+  });
+
+  it("accepts a zero pid when the live service also reports zero (official divergence: the endpoint carries no pid to refuse)", async () => {
+    const stub = startStub({ pid: 0 });
+    const file = writeRecord("case-pid-zero-live.json", recordFor(stub.origin, { pid: 0 }));
+    const found = await read(file);
+    expect(found.origin).toBe(stub.origin);
+  });
+
+  it("refuses a fractional pid (live pid mismatch)", async () => {
+    const stub = startStub();
+    const file = writeRecord("case-pid-fraction.json", recordFor(stub.origin, { pid: 42.5 }));
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_not_discovered");
+  });
 });
 
 describe("BT6 — missing, empty and whitespace-only password", () => {
   const cases: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
-    ["absent", { url: ORIGIN, pid: PID, version: VERSION }],
-    ["empty", record({ password: "" })],
-    ["whitespace-only", record({ password: "   " })],
+    ["absent", { url: "", pid: PID, version: VERSION }],
+    ["empty", { password: "" }],
+    ["whitespace-only", { password: "   " }],
   ];
 
-  for (const [label, value] of cases) {
+  for (const [label, overrides] of cases) {
     it(`refuses a ${label} password as missing_credential`, async () => {
+      const stub = startStub();
+      const value =
+        label === "absent"
+          ? { url: stub.origin, pid: PID, version: VERSION }
+          : recordFor(stub.origin, overrides);
       const file = writeRecord(`password-${label}.json`, value);
       const error = await refusalOf(read(file));
       expect(error.refusal).toBe("missing_credential");
@@ -238,82 +358,136 @@ describe("BT6 — missing, empty and whitespace-only password", () => {
   }
 });
 
-describe("BT8 — the version gate (B7: stable-only, no managed or evidence floor)", () => {
-  const cases: ReadonlyArray<readonly [string, unknown, OpenCodeRegistrationRefusalCode]> = [
-    ["absent version", undefined, "registration_unsupported_version"],
-    ["non-version text", "latest", "registration_unsupported_version"],
-    ["prerelease build", "2.2.6-beta.1", "registration_unsupported_version"],
-  ];
-
-  for (const [label, version, expected] of cases) {
-    it(`refuses a record with ${label}`, async () => {
-      const value =
-        version === undefined ? { url: ORIGIN, pid: PID, password: PASSWORD } : record({ version });
-      const file = writeRecord(`version-${label.replaceAll(" ", "-")}.json`, value);
-      const error = await refusalOf(read(file));
-      expect(error.refusal).toBe(expected);
-    });
-  }
-
-  it("accepts a stable build below the evidence floor and leaves the decision to the live probe", async () => {
-    // B7: `minimumVersion` is the oldest build TBAi has evidence for, not a
-    // proven incompatible build. Refusing 2.0.14 here would re-impose a floor
-    // the decision removed; `adoption.ts` probes its capabilities instead.
-    const file = writeRecord("version-below-floor.json", record({ version: "2.0.14" }));
-    const found = await read(file);
-    expect(found.version).toBe("2.0.14");
+describe("BT8 — the version gate (stable-only plus floor, via the discover predicate)", () => {
+  it("refuses a prerelease live build", async () => {
+    const stub = startStub({ version: "2.2.6-beta.1" });
+    const file = writeRecord(
+      "version-prerelease.json",
+      recordFor(stub.origin, { version: "2.2.6-beta.1" }),
+    );
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_unsupported_version");
   });
 
-  it("accepts the audited stable version", async () => {
-    const file = writeRecord("version-audited.json");
+  it("refuses a non-version live build", async () => {
+    const stub = startStub({ version: "latest" });
+    const file = writeRecord("version-latest.json", recordFor(stub.origin, { version: "latest" }));
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_unsupported_version");
+  });
+
+  it("refuses a stable build below the floor", async () => {
+    const stub = startStub({ version: "2.0.14" });
+    const file = writeRecord(
+      "version-below-floor.json",
+      recordFor(stub.origin, { version: "2.0.14" }),
+    );
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_unsupported_version");
+  });
+
+  it("accepts the audited stable version at the floor", async () => {
+    const stub = startStub();
+    const file = writeRecord("version-audited.json", recordFor(stub.origin));
     const found = await read(file);
     expect(found.version).toBe(VERSION);
   });
 
-  it("accepts a newer stable build and leaves the ceiling to the live probe", async () => {
-    // B7: adoption is not restricted to the managed gate. The record is a hint,
-    // so a stable build past `maximumVersionExclusive` is read here and judged
-    // by `/api/info` plus the capability probes in `adoption.ts`.
-    const file = writeRecord("version-newer.json", record({ version: "2.2.1" }));
+  it("accepts a newer stable build", async () => {
+    const stub = startStub({ version: "2.5.1" });
+    const file = writeRecord("version-newer.json", recordFor(stub.origin, { version: "2.5.1" }));
     const found = await read(file);
-    expect(found.version).toBe("2.2.1");
+    expect(found.version).toBe("2.5.1");
+  });
+
+  it("accepts a record with no version when the live service reports a supported one (official divergence: the predicate sees only the live version)", async () => {
+    const stub = startStub();
+    const file = writeRecord("version-absent.json", {
+      url: stub.origin,
+      pid: PID,
+      password: PASSWORD,
+    });
+    const found = await read(file);
+    expect(found.version).toBe(VERSION);
   });
 });
 
 describe("BT9 — URL validation", () => {
-  const cases: ReadonlyArray<readonly [string, string, OpenCodeRegistrationRefusalCode]> = [
-    ["non-loopback host", "http://10.0.0.5:4096", "registration_non_loopback"],
-    ["remote localhost name", "http://opencode.internal:4096", "registration_non_loopback"],
-    ["non-HTTP scheme", "ftp://127.0.0.1:4096", "registration_invalid_url"],
-    ["relative url", "127.0.0.1:4096", "registration_invalid_url"],
-    ["path", "http://127.0.0.1:4096/api", "registration_invalid_url"],
-    ["query", "http://127.0.0.1:4096/?x=1", "registration_invalid_url"],
-    ["fragment", "http://127.0.0.1:4096/#x", "registration_invalid_url"],
-    ["userinfo", "http://user:secret@127.0.0.1:4096", "registration_invalid_url"],
+  const cases: ReadonlyArray<
+    readonly [string, (origin: string, port: number) => string, OpenCodeRegistrationRefusalCode]
+  > = [
+    ["path", (origin) => `${origin}/api`, "registration_invalid_url"],
+    ["query", (origin) => `${origin}/?x=1`, "registration_invalid_url"],
+    ["fragment", (origin) => `${origin}/#x`, "registration_invalid_url"],
+    [
+      "userinfo",
+      (_origin, port) => `http://user:secret@127.0.0.1:${port}`,
+      "registration_invalid_url",
+    ],
+    ["relative url", (_origin, port) => `127.0.0.1:${port}`, "registration_invalid_url"],
+    ["non-HTTP scheme", (_origin, port) => `ftp://127.0.0.1:${port}`, "registration_invalid_url"],
   ];
 
-  for (const [label, url, expected] of cases) {
-    it(`refuses ${label} before any request`, async () => {
-      const file = writeRecord(`url-${label.replaceAll(" ", "-")}.json`, record({ url }));
+  for (const [label, urlOf, expected] of cases) {
+    it(`refuses ${label}`, async () => {
+      const stub = startStub();
+      const file = writeRecord(
+        `url-${label.replaceAll(" ", "-")}.json`,
+        recordFor(stub.origin, { url: urlOf(stub.origin, stub.port) }),
+      );
       const error = await refusalOf(read(file));
       expect(error.refusal).toBe(expected);
     });
   }
 
-  it("accepts loopback IPv4, IPv6 and localhost over HTTP(S), canonicalized", async () => {
+  it("refuses a remote hostname at the gate, before any probe", async () => {
+    const stub = startStub();
+    const file = writeRecord(
+      "url-remote-name.json",
+      recordFor(stub.origin, { url: `http://opencode.internal:${stub.port}` }),
+    );
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_non_loopback");
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it("accepts loopback IPv4 and localhost over HTTP, canonicalized", async () => {
+    const stub = startStub({ hostname: "0.0.0.0" });
     for (const [url, origin] of [
-      ["HTTP://127.0.0.1:4096/", "http://127.0.0.1:4096"],
-      ["http://localhost:4096", "http://localhost:4096"],
-      ["https://[::1]:4096", "https://[::1]:4096"],
+      [`HTTP://127.0.0.1:${stub.port}/`, `http://127.0.0.1:${stub.port}`],
+      [`http://localhost:${stub.port}`, `http://localhost:${stub.port}`],
     ] as const) {
       const file = writeRecord(
         `url-ok-${origin.replaceAll(/[^a-z0-9]/gi, "")}.json`,
-        record({ url }),
+        recordFor(stub.origin, { url }),
       );
       const found = await read(file);
       expect(found.origin).toBe(origin);
     }
   });
+});
+
+/** LAN IPv4 address for the non-loopback case, when this host has one. */
+const lanAddress =
+  Object.values(networkInterfaces())
+    .flat()
+    .find((entry) => entry !== undefined && !entry.internal && entry.family === "IPv4")?.address ??
+  null;
+
+describe("BT9 (continued) — non-loopback endpoint", () => {
+  it.skipIf(lanAddress === null)(
+    "refuses a non-loopback registration file with zero requests to the service",
+    async () => {
+      const stub = startStub({ hostname: "0.0.0.0" });
+      const lanOrigin = `http://${lanAddress}:${stub.port}`;
+      const file = writeRecord("url-non-loopback.json", recordFor(lanOrigin));
+      const error = await refusalOf(read(file));
+      expect(error.refusal).toBe("registration_non_loopback");
+      // The security gate refuses before Service.discover() can probe:
+      // no credential is ever sent to a non-loopback origin.
+      expect(stub.requests).toHaveLength(0);
+    },
+  );
 });
 
 /**
@@ -360,7 +534,8 @@ describe("BT10 — non-regular files", () => {
   it.skipIf(!symlinkAvailable)(
     "refuses a file symlink at lstat [BLOCKED here: needs SeCreateSymbolicLinkPrivilege or Developer Mode]",
     async () => {
-      const target = writeRecord("real-record.json");
+      const stub = startStub();
+      const target = writeRecord("real-record.json", recordFor(stub.origin));
       const link = path.join(root, "service-link.json");
       symlinkSync(target, link);
       const error = await refusalOf(read(link));
@@ -369,9 +544,10 @@ describe("BT10 — non-regular files", () => {
   );
 
   it.skipIf(!directoryReparseAvailable)("refuses a directory reparse point at lstat", async () => {
+    const stub = startStub();
     const target = path.join(root, "target-directory");
     mkdirSync(target, { recursive: true });
-    writeFileSync(path.join(target, "service.json"), JSON.stringify(record()));
+    writeFileSync(path.join(target, "service.json"), JSON.stringify(recordFor(stub.origin)));
     const link = path.join(root, "service-junction.json");
     // A directory junction on Windows, a directory symlink elsewhere: both are
     // reparse points. The lstat assertion proves a real reparse point was created
@@ -389,35 +565,37 @@ describe("BT10 — non-regular files", () => {
     expect(error.refusal).toBe("registration_not_regular");
   });
 
-  it("refuses again at fstat when the opened object is not a regular file", async () => {
-    const file = writeRecord("swapped.json");
-    let closed = 0;
-    const openFile: RegistrationFileOpener = async () => ({
-      stat: async () => ({ isFile: () => false }),
-      read: async () => ({ bytesRead: 0 }),
-      close: async () => {
-        closed += 1;
-      },
+  it("refuses a non-regular opened object at the gate fstat (remove path has no lstat pre-check)", async () => {
+    const directory = path.join(root, "gate-directory.json");
+    mkdirSync(directory, { recursive: true });
+    // removeOpenCodeRegistrationIfOwned goes straight to the gate: only the
+    // opened-handle fstat can refuse this directory before any read.
+    const removed = await removeOpenCodeRegistrationIfOwned({
+      path: directory,
+      pid: PID,
+      origin: ORIGIN,
     });
-
-    const error = await refusalOf(read(file, { openFile }));
-    expect(error.refusal).toBe("registration_not_regular");
-    expect(closed).toBe(1);
+    expect(removed).toBe(false);
+    expect(lstatSync(directory).isDirectory()).toBe(true);
   });
 });
 
-describe("BT11 — registration publication is explicit and safe", () => {
-  it("reads through a readonly handle and publishes atomically with owned cleanup", () => {
+describe("BT11 — official discovery only, managed publication unchanged", () => {
+  it("uses Service.discover behind the narrow gate, never ensure/stop, and no full validator", () => {
     const source = stripComments(
       readFileSync(path.join(REPO_ROOT, "src/services/opencode/registration.ts"), "utf8"),
     );
-    // Discovery reads never mutate the record.
-    expect(source).toContain('fs.open(file, "r")');
+    expect(source).toContain("Service.discover");
+    expect(source).toContain("readRegistrationGate");
+    expect(source).toContain("handle.stat()");
+    expect(source).toContain("registration_read_timeout");
+    expect(source).not.toContain("Service.ensure");
+    expect(source).not.toContain("Service.stop");
+    expect(source).not.toContain("validateRegistration");
     // Managed publication is atomic (temp file + rename) and cleanup is ownership-guarded.
     expect(source).toContain("writeOpenCodeRegistration");
     expect(source).toContain("removeOpenCodeRegistrationIfOwned");
     expect(source).toContain("fs.rename(tmp, file)");
-    expect(source).toContain("current.pid !== expected.pid");
   });
 });
 
@@ -425,7 +603,8 @@ describe("BT12 — stable versus beta", () => {
   it("cannot distinguish them when both share the filename and version", async () => {
     expect(registrationFilenameForChannel("latest")).toBe(registrationFilenameForChannel("beta"));
 
-    const file = writeRecord("shared.json");
+    const stub = startStub();
+    const file = writeRecord("shared.json", recordFor(stub.origin));
     const latest = await read(file, { channel: "latest" });
     const beta = await read(file, { channel: "beta" });
 
@@ -438,163 +617,51 @@ describe("BT12 — stable versus beta", () => {
   });
 });
 
-describe("BT13 — the byte cap applies to actual bytes", () => {
-  it("refuses a file larger than the cap and never requests more than cap + 1", async () => {
-    const file = writeRecord("oversized.json");
-    const memory = memoryHandle(new TextEncoder().encode(" ".repeat(MAX_BYTES + 1)));
-    let requested = 0;
-    let closed = 0;
-    const openFile: RegistrationFileOpener = async () => ({
-      stat: memory.handle.stat,
-      read: async (buffer, offset, length, position) => {
-        requested += length;
-        return memory.handle.read(buffer, offset, length, position);
-      },
-      close: async () => {
-        closed += 1;
-        await memory.handle.close();
-      },
-    });
-
-    const error = await refusalOf(read(file, { openFile }));
+describe("BT13 — the size cap is enforced before discovery", () => {
+  it("refuses an oversized file and sends no probe", async () => {
+    const stub = startStub();
+    const content = `${JSON.stringify(recordFor(stub.origin))}${" ".repeat(MAX_BYTES)}`;
+    const file = writeFile("oversized.json", content);
+    const error = await refusalOf(read(file));
     expect(error.refusal).toBe("registration_too_large");
-    expect(requested).toBe(MAX_BYTES + 1);
-    expect(closed).toBe(1);
+    expect(stub.requests).toHaveLength(0);
   });
 });
 
-describe("BT14 — a file that grows after lstat", () => {
-  it("refuses a file that grew past the cap before the read completed", async () => {
-    const file = writeRecord("grown.json");
-    const openFile: RegistrationFileOpener = async (target) => {
-      const handle = await fs.open(target, "r");
-      writeFileSync(target, `${JSON.stringify(record())}${"x".repeat(MAX_BYTES)}`);
-      return handle;
-    };
-
-    const error = await refusalOf(read(file, { openFile }));
-    expect(error.refusal).toBe("registration_too_large");
-  });
-
-  it("accepts a file that grew but stayed under the cap, using the bytes read", async () => {
-    const file = writeRecord("grew-small.json");
-    const openFile: RegistrationFileOpener = async (target) => {
-      const handle = await fs.open(target, "r");
-      writeFileSync(target, `${JSON.stringify(record())}\n   \n`);
-      return handle;
-    };
-
-    const found = await read(file, { openFile });
-    expect(found.origin).toBe(ORIGIN);
-  });
-});
-
-describe("BT15 — one open, handle bytes, close on every path", () => {
-  it("opens once and closes once on success", async () => {
-    const file = writeRecord("success.json");
-    let opens = 0;
-    let closes = 0;
-    const openFile: RegistrationFileOpener = async (target) => {
-      opens += 1;
-      const handle = await fs.open(target, "r");
-      return {
-        stat: () => handle.stat(),
-        read: (buffer, offset, length, position) => handle.read(buffer, offset, length, position),
-        close: async () => {
-          closes += 1;
-          await handle.close();
-        },
-      };
-    };
-
-    await read(file, { openFile });
-    expect(opens).toBe(1);
-    expect(closes).toBe(1);
-  });
-
-  it("closes the handle on a validation refusal", async () => {
-    const file = writeRecord("invalid.json", record({ pid: "nope" }));
-    let closes = 0;
-    const openFile: RegistrationFileOpener = async (target) => {
-      const handle = await fs.open(target, "r");
-      return {
-        stat: () => handle.stat(),
-        read: (buffer, offset, length, position) => handle.read(buffer, offset, length, position),
-        close: async () => {
-          closes += 1;
-          await handle.close();
-        },
-      };
-    };
-
-    const error = await refusalOf(read(file, { openFile }));
-    expect(error.refusal).toBe("registration_invalid_pid");
-    expect(closes).toBe(1);
-  });
-
-  it("closes the handle when the read aborts between operations", async () => {
-    const file = writeRecord("aborted.json");
+describe("cancellation", () => {
+  it("refuses a read cancelled before discovery", async () => {
+    const stub = startStub();
+    const file = writeRecord("cancelled.json", recordFor(stub.origin));
     const controller = new AbortController();
-    let closes = 0;
-    const openFile: RegistrationFileOpener = async (target) => {
-      const handle = await fs.open(target, "r");
-      return {
-        stat: () => handle.stat(),
-        read: async (buffer, offset, length, position) => {
-          const result = await handle.read(buffer, offset, length, position);
-          controller.abort();
-          return result;
-        },
-        close: async () => {
-          closes += 1;
-          await handle.close();
-        },
-      };
-    };
-
-    const error = await refusalOf(read(file, { openFile, signal: controller.signal }));
+    controller.abort();
+    const error = await refusalOf(read(file, { signal: controller.signal }));
     expect(error.refusal).toBe("registration_read_failed");
-    expect(closes).toBe(1);
-  });
-
-  it("parses only the bytes the handle returned and never re-opens the path", async () => {
-    const file = writeRecord("on-disk.json");
-    const memory = memoryHandle(
-      new TextEncoder().encode(JSON.stringify(record({ url: OTHER_ORIGIN }))),
-    );
-    let opens = 0;
-    const openFile: RegistrationFileOpener = async () => {
-      opens += 1;
-      return memory.handle;
-    };
-
-    const found = await read(file, { openFile });
-    expect(found.origin).toBe(OTHER_ORIGIN);
-    expect(opens).toBe(1);
-    expect(memory.closes()).toBe(1);
+    expect(stub.requests).toHaveLength(0);
   });
 });
 
-describe("BT16 — the deadline is checked after parsing", () => {
-  it("refuses a read that completed over budget and discards the parsed record", async () => {
-    const file = writeRecord("slow.json");
-    let elapsed = false;
-    const openFile: RegistrationFileOpener = async (target) => {
-      const handle = await fs.open(target, "r");
-      return {
-        stat: () => handle.stat(),
-        read: async (buffer, offset, length, position) => {
-          const result = await handle.read(buffer, offset, length, position);
-          if (result.bytesRead === 0) elapsed = true;
-          return result;
-        },
-        close: () => handle.close(),
-      };
-    };
-    const now = () => (elapsed ? OPENCODE_CONFIG.registrationReadTimeoutMs + 1 : 0);
-
-    const error = await refusalOf(read(file, { openFile, now }));
+describe("gate deadline and handle lifecycle", () => {
+  it("refuses with registration_read_timeout when the gate budget is exhausted, sends no probe, and leaves the file reusable", async () => {
+    const stub = startStub();
+    const file = writeRecord("deadline.json", recordFor(stub.origin));
+    const config = { ...OPENCODE_CONFIG, registrationReadTimeoutMs: 0 };
+    const error = await refusalOf(read(file, { config }));
     expect(error.refusal).toBe("registration_read_timeout");
+    expect(stub.requests).toHaveLength(0);
+    // The gate handle was closed on the timeout path: the same file reads
+    // cleanly under the default budget immediately afterwards.
+    const found = await read(file);
+    expect(found.origin).toBe(stub.origin);
+  });
+
+  it("closes the gate handle on a parse failure: the file can be overwritten and read afterwards", async () => {
+    const stub = startStub();
+    const file = writeFile("parse-failure.json", "{not json");
+    const error = await refusalOf(read(file));
+    expect(error.refusal).toBe("registration_invalid_shape");
+    writeFileSync(file, JSON.stringify(recordFor(stub.origin)));
+    const found = await read(file);
+    expect(found.origin).toBe(stub.origin);
   });
 });
 
@@ -671,16 +738,24 @@ describe("writeOpenCodeRegistration", () => {
 });
 
 describe("removeOpenCodeRegistrationIfOwned", () => {
-  it("removes file and returns true when PID and origin match", async () => {
-    const file = path.join(root, "owned.json");
+  /** A pid that is certainly dead: a child spawned here and already exited. */
+  async function deadPid(): Promise<number> {
+    const child = Bun.spawn({ cmd: ["bun", "-e", ""], stdout: "ignore", stderr: "ignore" });
+    const pid = child.pid;
+    await child.exited;
+    return pid;
+  }
+
+  it("owned alive: removes when the file pid equals the owned live pid and the origin matches", async () => {
+    const file = path.join(root, "owned-alive.json");
     await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: PID, password: PASSWORD, version: VERSION, id: "svc-1" },
+      { origin: ORIGIN, pid: process.pid, password: PASSWORD, version: VERSION, id: "svc-1" },
       { path: file },
     );
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,
-      pid: PID,
+      pid: process.pid,
       origin: ORIGIN,
       id: "svc-1",
     });
@@ -688,27 +763,63 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
     await expect(fs.stat(file)).rejects.toThrow();
   });
 
-  it("leaves file untouched and returns false when PID does not match (foreign owner protection)", async () => {
-    const file = path.join(root, "foreign-pid.json");
+  it("owned dead: removes when the file pid equals the owned pid and that child has already exited", async () => {
+    const pid = await deadPid();
+    const file = path.join(root, "owned-dead.json");
     await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: PID, password: PASSWORD, version: VERSION },
+      { origin: ORIGIN, pid, password: PASSWORD, version: VERSION },
       { path: file },
     );
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,
-      pid: PID + 1,
+      pid,
+      origin: ORIGIN,
+    });
+    expect(removed).toBe(true);
+    await expect(fs.stat(file)).rejects.toThrow();
+  });
+
+  it("foreign alive: leaves the file when it names a live pid TBAi does not own, even at the same origin", async () => {
+    const owned = await deadPid();
+    const file = path.join(root, "foreign-alive.json");
+    await writeOpenCodeRegistration(
+      { origin: ORIGIN, pid: process.pid, password: PASSWORD, version: VERSION },
+      { path: file },
+    );
+
+    const removed = await removeOpenCodeRegistrationIfOwned({
+      path: file,
+      pid: owned,
       origin: ORIGIN,
     });
     expect(removed).toBe(false);
-    const still = await readOpenCodeRegistration({ path: file });
-    expect(still.pid).toBe(PID);
+    expect(lstatSync(file).isFile()).toBe(true);
   });
 
-  it("leaves file untouched and returns false when origin does not match", async () => {
+  it("foreign dead: leaves the file when it names a dead pid TBAi does not own", async () => {
+    const owned = await deadPid();
+    let foreign = await deadPid();
+    while (foreign === owned) foreign = await deadPid();
+    const file = path.join(root, "foreign-dead.json");
+    await writeOpenCodeRegistration(
+      { origin: ORIGIN, pid: foreign, password: PASSWORD, version: VERSION },
+      { path: file },
+    );
+
+    const removed = await removeOpenCodeRegistrationIfOwned({
+      path: file,
+      pid: owned,
+      origin: ORIGIN,
+    });
+    expect(removed).toBe(false);
+    expect(lstatSync(file).isFile()).toBe(true);
+  });
+
+  it("leaves the file untouched when the origin does not match", async () => {
     const file = path.join(root, "foreign-origin.json");
     await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: PID, password: PASSWORD, version: VERSION },
+      { origin: ORIGIN, pid: PID, password: PASSWORD, version: VERSION, id: "svc-1" },
       { path: file },
     );
 
@@ -718,8 +829,7 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
       origin: OTHER_ORIGIN,
     });
     expect(removed).toBe(false);
-    const still = await readOpenCodeRegistration({ path: file });
-    expect(still.origin).toBe(ORIGIN);
+    expect(lstatSync(file).isFile()).toBe(true);
   });
 
   it("returns false gracefully when the file does not exist", async () => {

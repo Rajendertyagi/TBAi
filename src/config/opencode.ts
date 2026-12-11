@@ -123,18 +123,23 @@ export const OPENCODE_CONFIG = {
   /** Graceful shutdown window before SIGKILL. */
   shutdownTimeoutMs: 5_000,
   /**
-   * Budget for reading and parsing one registration record (§2.4.1). Local file
-   * I/O against a record of a few hundred bytes; a slower read would not yield
-   * an adoptable candidate within the client's own probe default.
-   */
-  registrationReadTimeoutMs: 2_000,
-  /**
-   * Maximum registration size, applied to the **bytes actually read** from the
-   * opened handle (§2.4). A record is hundreds of bytes; 64 KiB refuses a
-   * non-record without rejecting legitimate formatting and bounds the
-   * synchronous parse.
+   * Maximum registration size, applied by the metadata-only `lstat`
+   * pre-check before official discovery (§2.4, P3). A record is hundreds of
+   * bytes; 64 KiB refuses a non-record without rejecting legitimate
+   * formatting. The official client reads the file itself; this bound
+   * covers the file as observed before that read.
    */
   registrationFileMaxBytes: 65_536,
+  /**
+   * Budget for the registration gate read loop. The deadline starts before
+   * `open` and is checked before each read, and each in-flight read is raced
+   * against the remaining budget with the handle closed on expiry; `open`
+   * and `fstat` themselves are not raced (a hung open/stat is bounded only by
+   * the OS). Local file I/O against a record of a few hundred bytes; 2,000 ms
+   * matches the official client's own probe timeout, so a slower gate read
+   * would not yield an adoptable candidate anyway.
+   */
+  registrationReadTimeoutMs: 2_000,
   /** Directory under the state root that holds the registration record (§2.2). */
   registrationStateDirName: "opencode",
   /** Environment variable that relocates the state root (the client's own fallback). */
@@ -197,8 +202,8 @@ export type OpenCodeConfig = {
   readonly serverHostEnvVar: string;
   readonly serverPortEnvVar: string;
   readonly shutdownTimeoutMs: number;
-  readonly registrationReadTimeoutMs: number;
   readonly registrationFileMaxBytes: number;
+  readonly registrationReadTimeoutMs: number;
   readonly registrationStateDirName: string;
   readonly registrationStateHomeEnvVar: string;
   readonly registrationFallbackStateSegments: readonly string[];
