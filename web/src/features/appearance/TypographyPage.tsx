@@ -429,7 +429,7 @@ export function TypographyPage() {
               Code Block Preview (respects Code word wrap)
             </div>
             <div className="overflow-hidden rounded-lg">
-              <pre className="aui-md-pre border-border/50 bg-muted/30 overflow-x-auto rounded-b-xl border p-3.5 leading-relaxed">
+              <pre className="aui-md-pre border-border/50 bg-muted/30 overflow-x-auto rounded-xl border p-3.5 leading-relaxed">
                 <code>{sampleCode}</code>
               </pre>
             </div>

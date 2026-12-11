@@ -23,7 +23,9 @@ Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
   Resolved tree verified: single transitive
   `@assistant-ui/react-markdown@0.14.27` (via `react-streamdown`),
   single `shiki@4.6.1` in lock (no duplicate majors), `remark-gfm`
-  remains transitive via Streamdown only.
+  remains transitive via Streamdown only. Precision: `@assistant-ui/react-markdown`
+  and `remark-gfm` remain TRANSITIVE dependencies; only the direct
+  dependencies left the tree.
 - **TypographyPage preview migrated:** plain `<pre class="aui-md-pre">`
   with code-font CSS vars (purpose is typography settings, not
   highlighting); heading relabelled "Code Block Preview (respects Code
@@ -69,7 +71,9 @@ Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
 engine in separate chunk (no `renderToString` in entry; separate CSS),
 Mermaid per-diagram chunks, Shiki grammars split per language; no
 `react-shiki` marker in entry. Single `shiki@4.6.1` in lock (no
-duplicate majors).
+duplicate majors). Note: no Vite manifest is emitted by this build —
+the async-chunk proof is the `dist/web/assets` listing (chunk
+names/sizes + entry-content greps), not a manifest.
 
 ## Verification (real exit codes)
 
@@ -78,6 +82,27 @@ duplicate majors).
 - `bun run test:dom` **934 pass / 0 fail** (107 files).
 - `bun run test` (unit + integration) **6165 pass / 88 skip / 0 fail**
   (492 files, 343.59s) — full suite run, not targeted-only.
+
+### Skip inventory (88 reported skips, itemized)
+
+Method: `rg` for `.skip(` / `skipIf` / `describe.skip` / `test.todo`
+over `tests/unit` + `tests/integration`, plus the `test` script's
+path-ignore patterns. Bun's 88 counts skipped test *cases* (a skipped
+describe contributes all its cases); sites below are the gates.
+
+| File | Gate | Reason |
+|---|---|---|
+| `tests/integration/opencode/opencode-runtime-auth.test.ts` (+10 sibling runtime suites: stub-provider-spike, session-idempotency-runtime, retry-runtime, retry-restart, restart-reconstruction-p0, ownership-runtime, native-compaction-conformance, database-compat, context-meter-runtime, compatibility-disposable-mutation, audit-b7-opencode) | `describeRuntime = runtimeTestsRequested() ? describe : describe.skip` | Real-binary runtime proofs; skipped unless `TBAI_OPENCODE_RUNTIME_TESTS=1` (headers state this) |
+| `tests/integration/opencode/process-ownership.test.ts` (4 sites) | `it.skipIf(process.platform !== "win32")` | Windows job-object semantics; runs on this win32 host |
+| `tests/integration/core/descendant-cleanup.test.ts` (1 site) | `it.skipIf(process.platform !== "win32")` | Windows kill-tree behavior; runs here |
+| `tests/unit/services/browser.test.ts` (2 sites) | `it.skipIf(agentBrowserInstalled)` | Assertions hold only when the binary is absent |
+| `tests/unit/opencode/registration.test.ts` (3 sites) | `it.skipIf(lanAddress === null)`, `it.skipIf(!symlinkAvailable)`, `it.skipIf(!directoryReparseAvailable)` | Environment capabilities (LAN address, symlink privilege, reparse points) |
+| `tests/unit/web/opencode/opencodeFindings.quarantine.test.ts` | `test.todo` entries (promoted as fixed; guarded by `scripts/check-opencode-quarantine.ts`) | Known-defect regressions, quarantined by design |
+
+Not counted in the 88 (excluded by the `test` script's
+`--path-ignore-patterns`, run via dedicated scripts):
+`shutdown-lifecycle.test.ts`, `startup-rollback.test.ts`,
+`lifecycle-integration.test.ts`.
 
 ## Open issues
 
