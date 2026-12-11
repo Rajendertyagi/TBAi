@@ -9,6 +9,29 @@ export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/**
+ * Opens an external URL with the OS default handler.
+ *
+ * Tauri path: `@tauri-apps/plugin-opener` `openUrl` over IPC (capability
+ * `opener:default`); no user gesture is required, so the dynamic import is
+ * safe. Browser path: synchronous `window.open` — this MUST stay in the
+ * caller's click stack (popup blockers discard async opens), which holds
+ * because an async function's body runs synchronously until its first
+ * `await` and this branch never awaits. Throws when the popup is blocked
+ * (`window.open` returns `null`) so callers can surface it; never swallows.
+ */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauri()) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+    return;
+  }
+  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  if (opened === null) {
+    throw new Error("Popup blocked");
+  }
+}
+
 export type BackendStatus = "starting" | "ready" | "recovering" | "failed";
 
 export interface EndpointInfo {

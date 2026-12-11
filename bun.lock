@@ -80,6 +80,7 @@
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "dockview-react": "^8.9.1",
+        "katex": "0.19.1",
         "lucide-react": "^1.89.0",
         "parse-diff": "^0.12.0",
         "radix-ui": "1.8.1",
