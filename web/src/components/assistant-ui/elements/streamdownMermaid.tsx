@@ -17,7 +17,7 @@
  * loading, SVG when ready, error card with retry + source on failure.
  */
 
-import { useEffect, useRef, useState, type FC } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FC } from "react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
 import type { DiagramPlugin } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
@@ -66,7 +66,11 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   const [state, setState] = useState<MermaidState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const latestCodeRef = useRef(code);
-  latestCodeRef.current = code;
+  // Layout effect (not render): a discarded concurrent render must not
+  // poison the lineage guard with source that never committed.
+  useLayoutEffect(() => {
+    latestCodeRef.current = code;
+  }, [code]);
 
   useEffect(() => {
     if (isIncomplete) {
@@ -138,8 +142,11 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
 
   // Loading / incomplete skeleton: plain source through the adapter
   // Pre/Code so layout holds while the engine renders (or streams).
+  // aria-busy is true in BOTH sub-states: while incomplete the content is
+  // still arriving, while loading the engine has not produced the diagram
+  // yet. It is removed only when this branch is replaced (ready/error).
   return (
-    <div aria-busy={isIncomplete ? undefined : true} data-testid="streamdown-mermaid-loading">
+    <div aria-busy={true} data-testid="streamdown-mermaid-loading">
       <Pre>
         <Code>{code}</Code>
       </Pre>

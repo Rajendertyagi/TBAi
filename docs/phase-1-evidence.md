@@ -91,3 +91,23 @@ projects; 9 pre-existing spike-test type errors fixed in passing);
 - **Phase 2 obligation noted in `code-budget.tsx`:** move
   `boundCodeFence` to a pure module so Phase 5 deletion removes the
   `react-shiki` chain from the entry bundle.
+
+## Phase 2 carry-over polish (2026-12-12)
+
+- **Mermaid lineage ref:** `latestCodeRef` assignment moved from render
+  into `useLayoutEffect` (a discarded concurrent render must not poison
+  the guard with uncommitted source).
+- **`aria-busy` corrected:** true while incomplete AND while loading
+  (content arriving or engine pending); removed only when the skeleton
+  branch is replaced by ready/error.
+- **Trigger cursor cost note (plan-adjacent, no code change):** the
+  O(delta) prefix-cursor claim is approximate — `text.startsWith(prev)`
+  is O(prev) per delta, so streaming cost is O(n²) in the worst case for
+  very long replies, mitigated by the 64-char overlap window keeping
+  scans cheap in practice. Recorded here; plan text unchanged.
+- **`modulePreload` DECISION (was DEFERRED):** keep Vite's default
+  `modulePreload` polyfill. Revisit only if the minimum-webview matrix
+  (WebView2 + WKWebView/Safari versions actually supported) proves
+  native `modulepreload` support. No config change.
+- **New tests:** warmup refcount sharing + mermaid import-rejection
+  recovery (`tests/dom/components/streamdown-loader-recovery.test.tsx`).
