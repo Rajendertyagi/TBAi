@@ -46,8 +46,10 @@ export function contentWidthForScale(fitWidthPx: number, scale: number): number 
 
 /**
  * Zooms by `factor` anchored at viewport point (cx, cy): the content
- * point under the anchor stays under the anchor. Offsets are clamped
- * and rounded to whole pixels.
+ * point under the anchor stays under the anchor. Pan is clamped against
+ * the POST-zoom content size (current size scaled by the same ratio),
+ * so a zoom-out cannot leave the offset outside the new bounds.
+ * Offsets are rounded to whole pixels.
  */
 export function zoomAroundPoint(
   state: ZoomState,
@@ -59,10 +61,14 @@ export function zoomAroundPoint(
 ): ZoomState {
   const scale = clampScale(state.scale * factor);
   const ratio = scale / state.scale;
+  const nextContent: ViewportSize = {
+    width: content.width * ratio,
+    height: content.height * ratio,
+  };
   return {
     scale,
-    x: clampPanOffset(cx - (cx - state.x) * ratio, viewport.width, content.width),
-    y: clampPanOffset(cy - (cy - state.y) * ratio, viewport.height, content.height),
+    x: clampPanOffset(cx - (cx - state.x) * ratio, viewport.width, nextContent.width),
+    y: clampPanOffset(cy - (cy - state.y) * ratio, viewport.height, nextContent.height),
   };
 }
 

@@ -46,6 +46,7 @@ import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownEngines";
 import {
+  clampPanOffset,
   contentWidthForScale,
   panBy,
   zoomAroundPoint,
@@ -173,6 +174,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   const [nearFromObserver, setNearFromObserver] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<string | null>(null);
+  const svgSourceRef = useRef<string | null>(null);
   const latestCodeRef = useRef(code);
   // Layout effect (not render): a discarded concurrent render must not
   // poison the lineage guard with source that never committed.
@@ -204,6 +206,15 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   }, [viewportNear]);
 
   useEffect(() => {
+    // Source changed: the retained SVG depicts the OLD source — clear it
+    // immediately so a stale diagram cannot linger for new source.
+    // (Theme-switch re-renders keep the same source and retain it.)
+    if (svgSourceRef.current !== null && svgSourceRef.current !== code) {
+      svgSourceRef.current = null;
+      svgRef.current = null;
+      setSvg(null);
+      setStaleError(false);
+    }
     if (isIncomplete || !near) {
       return;
     }
@@ -224,6 +235,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
       .then((nextSvg) => {
         if (!alive || latestCodeRef.current !== captured) return;
         svgRef.current = nextSvg;
+        svgSourceRef.current = captured;
         setSvg(nextSvg);
         setError(null);
         setStaleError(false);
@@ -381,8 +393,17 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
     const content = contentRef.current;
     if (!viewport || !content) return;
     const measure = () => {
-      setFitWidth(viewport.clientWidth);
-      setContentSize({ width: content.offsetWidth, height: content.offsetHeight });
+      const vp: ViewportSize = { width: viewport.clientWidth, height: viewport.clientHeight };
+      const cs: ViewportSize = { width: content.offsetWidth, height: content.offsetHeight };
+      setFitWidth(vp.width);
+      setContentSize(cs);
+      // Resize while open: re-clamp the current pan against the new
+      // viewport/content sizes so the diagram cannot strand off-screen.
+      setTransform((t) => {
+        const x = clampPanOffset(t.x, vp.width, cs.width);
+        const y = clampPanOffset(t.y, vp.height, cs.height);
+        return x === t.x && y === t.y ? t : { ...t, x, y };
+      });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -425,6 +446,9 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
   }, [isOpen, zoomBy]);
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // Primary button only: middle/right presses must not start a pan
+    // (they belong to autoscroll / context-menu behaviour).
+    if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const t = transformRef.current;
     drag.current = {

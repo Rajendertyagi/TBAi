@@ -267,6 +267,30 @@ describe("mermaid renderer Phase 4 behavior", () => {
     }
   }, 30000);
 
+  it("clears the retained SVG when the source changes", async () => {
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const { root, container } = await mount(renderer("graph A", false, loadPlugin));
+    await flush();
+    fake.pending.get("graph A")?.resolve({ svg: "<svg>A</svg>" });
+    await flush();
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
+
+    await act(async () => {
+      root.render(renderer("graph B", false, loadPlugin));
+    });
+    await flush();
+    // Old diagram cleared immediately; skeleton while B renders.
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')).toBeNull();
+    expect(container.querySelector('[data-testid="streamdown-mermaid-loading"]')).not.toBeNull();
+
+    fake.pending.get("graph B")?.resolve({ svg: "<svg>B</svg>" });
+    await flush();
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')?.innerHTML).toContain(
+      "<svg>B</svg>",
+    );
+  }, 30000);
+
   it("retains the stale SVG when a theme-switch re-render fails", async () => {
     const fake = immediatePlugin({ failAfterFirst: true });
     const loadPlugin = async () => fake.plugin;

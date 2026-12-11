@@ -47,6 +47,22 @@ describe("mermaid zoom math", () => {
     expect(clampPanOffset(9999, 1000, 400)).toBe(600);
   });
 
+  it("clamps zoom-out pan against the POST-zoom content size", () => {
+    // At scale 2 the content is 2000px wide in a 1000px viewport; zooming
+    // out to scale 1 shrinks it to 1000px, where the only valid offset
+    // is 0. Clamping against the pre-zoom size would wrongly keep -500.
+    const next = zoomAroundPoint(
+      { scale: 2, x: -1500, y: 0 },
+      0.5,
+      500,
+      0,
+      { width: 1000, height: 800 },
+      { width: 2000, height: 1600 },
+    );
+    expect(next.scale).toBe(1);
+    expect(next.x).toBe(0);
+  });
+
   it("pans by delta with clamping and whole-pixel rounding", () => {
     const viewport = { width: 400, height: 400 };
     const content = { width: 1000, height: 1000 };
