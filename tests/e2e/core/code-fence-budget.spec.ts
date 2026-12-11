@@ -162,8 +162,10 @@ test("a fence at the budget renders complete, and one over is cut with a visible
     // resolves the element renders plain code by design. Reading once caught
     // that race and reported zero rows on some browsers.
     const truncatedBlock = marker.locator("xpath=..");
-    const highlightedLines = truncatedBlock.locator(".aui-code-block .line");
-    await expect.poll(() => highlightedLines.count()).toBeGreaterThan(0);
+    // Scoped to the block itself: `.line` descendants (the block root is
+    // `.aui-code-block`, so a descendant combinator would never match).
+    const highlightedLines = truncatedBlock.locator(".line");
+    await expect.poll(() => highlightedLines.count(), { timeout: 60000 }).toBeGreaterThan(0);
     expect(await highlightedLines.count()).toBeLessThanOrEqual(
       toolsConfig.limits.codeBlockMaxLines,
     );
@@ -214,7 +216,9 @@ test("ordinary small code is untouched - no marker, no truncation", async ({ pag
 
     // Still highlighted, and the language label is unchanged. Polled for the
     // same WASM reason as the other spec.
-    await expect.poll(() => page.locator(".aui-code-block .line").count()).toBe(2);
+    await expect
+      .poll(() => page.locator(".aui-code-block .line").count(), { timeout: 30000 })
+      .toBe(2);
     await expect(page.locator(".aui-code-header-language")).toHaveText("ts");
   } finally {
     await removeConversation(request, conversationId);

@@ -110,6 +110,9 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
   const plugin = pluginOverride !== undefined ? pluginOverride : loaderPlugin;
 
   const bounded = useMemo(() => boundCodeFence(code), [code]);
+  // One trailing newline is fence syntax, not a row: tokenizing it would
+  // add a phantom empty line (the legacy highlighter trimmed likewise).
+  const displayCode = useMemo(() => bounded.code.replace(/\r?\n$/, ""), [bounded.code]);
   const key = `${language}\n${bounded.code}\n${isIncomplete ? "1" : "0"}`;
 
   const [highlighted, setHighlighted] = useState<{
@@ -136,7 +139,7 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
 
     const sync = plugin.highlight(
       {
-        code: bounded.code,
+        code: displayCode,
         // The plugin normalizes unknown languages to plain text itself.
         language: language as Parameters<CodeHighlighterPlugin["highlight"]>[0]["language"],
         themes: [...SHIKI_THEME],
@@ -153,7 +156,7 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
     // `components` (Pre/Code) identity is deliberately NOT a dependency:
     // the adapter hands a fresh object per render and re-highlighting on
     // identity change would re-tokenize every fence per token.
-  }, [plugin, bounded.code, language, isIncomplete, key, highlightTimeoutMs]);
+  }, [plugin, displayCode, language, isIncomplete, key, highlightTimeoutMs]);
 
   const activeResult = highlighted && highlighted.key === key ? highlighted.result : null;
   const showPlain = activeResult === null;
@@ -172,7 +175,7 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
       <Pre>
         <Code>
           {showPlain || !activeResult
-            ? bounded.code
+            ? displayCode
             : mergedLines.map((line, lineIndex) => (
                 <span key={lineKeys[lineIndex]} className="line">
                   {line.map((token) => (

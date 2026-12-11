@@ -285,7 +285,10 @@ describe("code-fence budget: the bound is wired BEFORE the highlighter", () => {
     // The ordering claim. If this ever regresses to highlighting the raw
     // fence the budget is computed and thrown away, every pure test above
     // still passes, and the freeze comes back.
-    expect(source).toContain("code: bounded.code");
+    // displayCode is bounded.code minus one trailing newline (fence
+    // syntax, not a row) — the bound still lands before highlight().
+    expect(source).toContain("code: displayCode");
+    expect(source).toContain("bounded.code.replace");
     expect(source).not.toContain("code: props.code");
   });
 

@@ -80,6 +80,22 @@ const STALE_RENDER = Symbol("stale-mermaid-render");
  * `readVar` reads a CSS custom property from the document root (computed
  * values, so palette switches are reflected exactly).
  */
+let colorProbe: HTMLElement | null = null;
+
+/**
+ * Normalizes a CSS color to a form mermaid's d3-color accepts. App tokens
+ * are `oklch(...)`, which d3-color rejects ("Unsupported color format");
+ * a probe element lets the browser's own computed-style normalization
+ * convert to `rgb()`/`rgba()`. Unconvertible values (still `oklch(`)
+ * are dropped by the caller rather than poisoning the whole render.
+ */
+function normalizeColorValue(value: string): string {
+  if (typeof document === "undefined") return value;
+  colorProbe ??= document.createElement("span");
+  colorProbe.style.color = value;
+  return getComputedStyle(colorProbe).color || value;
+}
+
 export function buildMermaidConfig(
   effectiveDark: boolean,
   readVar: (name: string) => string,
@@ -93,8 +109,12 @@ export function buildMermaidConfig(
     ["tertiaryColor", "--card"],
   ];
   for (const [key, varName] of mappings) {
-    const value = readVar(varName).trim();
-    if (value) themeVariables[key] = value;
+    const raw = readVar(varName).trim();
+    if (!raw) continue;
+    const normalized = normalizeColorValue(raw).trim();
+    if (normalized && !normalized.startsWith("oklch(")) {
+      themeVariables[key] = normalized;
+    }
   }
   return {
     startOnLoad: false,
