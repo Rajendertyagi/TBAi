@@ -58,6 +58,11 @@ const { toOpenCodeError, OpenCodeError } = await import("@/services/opencode/err
 // No real server process: ensureBaseUrl answers with a stub base URL.
 (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl = () =>
   Promise.resolve("http://127.0.0.1:0");
+// The stubbed manager is "running", so it reports its discovered credential
+// for fallback transports (P4 Option B).
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => "test-managed-password";
 
 function setServer(agents: unknown, models: unknown) {
   serverPayload = { agents, models };

@@ -4,7 +4,6 @@ import {
   resetConnectionStateForTests,
   setShutdownStateReaderForTests,
 } from "@/services/opencode/connectionState.ts";
-import { getOpenCodeAuthPassword } from "@/services/opencode/runtime.ts";
 import {
   resetOpenCodeRuntimeStartupForTests,
   startOpenCodeRuntime,
@@ -55,7 +54,7 @@ describe("startOpenCodeRuntime — managed-only", () => {
       disabled: false,
       startManaged: async () => {
         starts += 1;
-        installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+        installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
         return MANAGED_URL;
       },
     });
@@ -65,7 +64,7 @@ describe("startOpenCodeRuntime — managed-only", () => {
   });
 
   it("returns managed when a managed target is already installed", async () => {
-    installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+    installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
     let starts = 0;
     const outcome = await startOpenCodeRuntime({
       disabled: false,
@@ -98,7 +97,7 @@ describe("startOpenCodeRuntime — managed-only", () => {
     let starts = 0;
     const startManaged = async () => {
       starts += 1;
-      installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+      installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
       return MANAGED_URL;
     };
 
@@ -121,7 +120,7 @@ describe("startOpenCodeRuntime — managed-only", () => {
       },
       startManaged: async () => {
         starts += 1;
-        installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+        installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
         return MANAGED_URL;
       },
     });

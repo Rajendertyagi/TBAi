@@ -1,19 +1,14 @@
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 
 import { Service, type Endpoint, type Info } from "@opencode/client/service";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../config/opencode";
 import { assertLoopbackOrigin, canonicalizeOpenCodeOrigin } from "./connectionState";
-import {
-  isStableReleaseVersion,
-  isSupportedOpenCodeVersion,
-  parseOpenCodeVersion,
-} from "./runtime";
+import { isSupportedOpenCodeVersion } from "./runtime";
 
 /**
- * The registration read (§2.2–§2.7, P3).
+ * The registration read (§2.2–§2.7, P3; managed profile, P4 Option B).
  *
  * Adopted discovery goes through the official `Service.discover()` (D1,
  * reversing B1): the installed client is the only authority for endpoint,
@@ -25,6 +20,16 @@ import {
  * to `discover()`, and post-discovery checks on the returned endpoint
  * (canonical loopback origin, non-blank credential). No error message
  * contains the password.
+ *
+ * The managed profile follows the same rule since P4 Option B: TBAi spawns
+ * the child itself (Windows job ownership — see `serverManager.ts`) but in
+ * official `--service` mode, so the SERVER writes the registration file
+ * (url, pid, its own generated password, version, id) into a TBAi-exclusive
+ * profile state home (`managedProfileStateHomeDir`), never the shared
+ * default file. TBAi no longer writes a registration record at all; it
+ * reads the server-written identity back through the gate below
+ * (`readManagedRegistrationIdentity`) purely to prove the file names the
+ * child it spawned before trusting `Service.discover()`'s endpoint.
  *
  * The gate is a security gate, not a second parse authority: it reads the
  * file once under the size cap and extracts only `url` (plus raw `pid`/`id`
@@ -73,29 +78,6 @@ export class OpenCodeRegistrationRefusalError extends Error {
     this.name = "OpenCodeRegistrationRefusalError";
   }
 }
-
-/**
- * The managed publish record, derived from the official `Info` shape
- * (`@opencode/client/service`, P2) instead of a parallel ad-hoc shape.
- *
- * `origin` is the canonical form of `Info.url` (`scheme://host:port`, §8.1);
- * the raw `url` is not retained, so nothing downstream can send a credential
- * to an uncanonicalized destination. TBAi policy narrows the official
- * optional fields: `password` and `version` are required here (a record
- * without a usable credential or a parseable stable version is refused
- * before publication), while `id` stays optional exactly as in `Info`.
- * Adopted discovery returns {@link OpenCodeAdoptedRegistrationRecord}
- * instead; this shape is what TBAi itself writes and reads back through
- * the publish path.
- */
-export type OpenCodeRegistrationRecord = Readonly<{
-  readonly path: string;
-  readonly origin: Info["url"];
-  readonly pid: Info["pid"];
-  readonly password: NonNullable<Info["password"]>;
-  readonly version: NonNullable<Info["version"]>;
-  readonly id?: NonNullable<Info["id"]>;
-}>;
 
 /**
  * What adopted discovery returns (P3). Derived from the official `Endpoint`
@@ -162,6 +144,29 @@ export function resolveRegistrationPath(
     stateRoot,
     config.registrationStateDirName,
     registrationFilenameForChannel(options.channel, config),
+  );
+}
+
+/**
+ * The TBAi-exclusive state home of the managed profile (P4 Option B).
+ *
+ * The managed child is spawned with `XDG_STATE_HOME` pointing here, so the
+ * `--service` server writes its registration file under this directory and
+ * never under the shared default (`resolveRegistrationPath`). The directory
+ * lives inside the manager's neutral server home, so one config value
+ * (`serverHomeDir`) roots the whole profile and tests isolate it by
+ * overriding that one field.
+ */
+export function managedProfileStateHomeDir(config: OpenCodeConfig = OPENCODE_CONFIG): string {
+  return path.join(config.serverHomeDir, "state");
+}
+
+/** The managed profile's registration file: `<profile state home>/opencode/service.json`. */
+export function managedRegistrationFilePath(config: OpenCodeConfig = OPENCODE_CONFIG): string {
+  return path.join(
+    managedProfileStateHomeDir(config),
+    config.registrationStateDirName,
+    config.registrationDefaultFilename,
   );
 }
 
@@ -460,104 +465,36 @@ export function parseRegistrationOrigin(raw: string): string {
   return origin;
 }
 
-/**
- * The record a TBAi-managed server publishes for discovery by other
- * instances. Field types derive from the official `Info` shape (P2);
- * `origin` is the value written as `Info.url`, and TBAi policy requires
- * `password` and `version` to be present and usable.
- */
-export type OpenCodeRegistrationPublishRecord = Readonly<{
-  readonly origin: Info["url"];
-  readonly pid: Info["pid"];
-  readonly password: NonNullable<Info["password"]>;
-  readonly version: NonNullable<Info["version"]>;
-  readonly id?: NonNullable<Info["id"]>;
-}>;
-
-export interface OpenCodeRegistrationWriteOptions {
-  readonly path?: string;
-  readonly channel?: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly homeDir?: string;
-  readonly config?: OpenCodeConfig;
+/** Identity of the server-written managed registration, for ownership checks. */
+export interface OpenCodeManagedRegistrationIdentity {
+  readonly pid: number;
+  /** Canonical loopback origin (`Info.url` canonicalized). */
+  readonly origin: string;
+  readonly id?: string;
 }
 
-function validatePublishRecord(
-  record: OpenCodeRegistrationPublishRecord,
-  config: OpenCodeConfig,
-): Omit<OpenCodeRegistrationRecord, "path"> {
-  const origin = parseRegistrationOrigin(record.origin);
-  if (!Number.isInteger(record.pid) || record.pid <= 0) {
+/**
+ * Reads the identity (pid, canonical origin, optional id) of the
+ * server-written managed registration through the narrow gate.
+ *
+ * This is an ownership check, not a second parse authority: it extracts
+ * only the fields the manager needs to prove the file names the child it
+ * spawned. Endpoint, readiness, and version semantics remain
+ * `Service.discover()`'s. The password is never read here.
+ *
+ * @throws {OpenCodeRegistrationRefusalError} for every refusal.
+ */
+export async function readManagedRegistrationIdentity(
+  file: string,
+  config: OpenCodeConfig = OPENCODE_CONFIG,
+): Promise<OpenCodeManagedRegistrationIdentity> {
+  const gate = await readRegistrationGate(file, config, undefined);
+  const origin = parseRegistrationOrigin(gate.url);
+  if (typeof gate.pid !== "number" || !Number.isInteger(gate.pid) || gate.pid <= 0) {
     refuse("registration_invalid_pid", "the OpenCode registration has no usable pid");
   }
-  if (typeof record.password !== "string" || record.password.trim() === "") {
-    refuse("missing_credential", "the OpenCode registration carries no usable credential");
-  }
-  if (
-    typeof record.version !== "string" ||
-    parseOpenCodeVersion(record.version) === null ||
-    !isStableReleaseVersion(record.version)
-  ) {
-    refuse(
-      "registration_unsupported_version",
-      "the OpenCode registration does not carry a parseable stable version",
-    );
-  }
-  const id =
-    typeof record.id === "string" && record.id.trim().length > 0 ? record.id.trim() : undefined;
-  const info: Info & { readonly password: string; readonly version: string } = {
-    url: origin,
-    pid: record.pid,
-    password: record.password,
-    version: record.version,
-    ...(id ? { id } : {}),
-  };
-  const validated = {
-    origin: info.url,
-    pid: info.pid,
-    password: info.password,
-    version: info.version,
-    ...(info.id ? { id: info.id } : {}),
-  };
-  const serialized = JSON.stringify(info);
-  if (Buffer.byteLength(serialized, "utf8") > config.registrationFileMaxBytes) {
-    refuse("registration_too_large", "the OpenCode registration exceeds the size limit");
-  }
-  return validated;
-}
-
-/**
- * Atomically publishes a validated registration record for a TBAi-managed server.
- *
- * The record is written to a temp file in the same directory and renamed into
- * place so readers never observe a partial file. The password is never logged.
- */
-export async function writeOpenCodeRegistration(
-  record: OpenCodeRegistrationPublishRecord,
-  options: OpenCodeRegistrationWriteOptions = {},
-): Promise<OpenCodeRegistrationRecord> {
-  const config = options.config ?? OPENCODE_CONFIG;
-  const file = options.path ?? resolveRegistrationPath(options);
-  const validated = validatePublishRecord(record, config);
-  const dir = path.dirname(file);
-  await fs.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
-  const info: Info = {
-    url: validated.origin,
-    pid: validated.pid,
-    password: validated.password,
-    version: validated.version,
-    ...(validated.id ? { id: validated.id } : {}),
-  };
-  const payload = JSON.stringify(info);
-  try {
-    await fs.writeFile(tmp, payload, { encoding: "utf8", mode: 0o600 });
-    await fs.rename(tmp, file);
-  } catch (error) {
-    await fs.rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
-  return Object.freeze({ path: file, ...validated });
+  const id = typeof gate.id === "string" && gate.id.trim().length > 0 ? gate.id.trim() : undefined;
+  return Object.freeze({ pid: gate.pid, origin, ...(id ? { id } : {}) });
 }
 
 /** Identity of a registration this process published and may safely remove. */

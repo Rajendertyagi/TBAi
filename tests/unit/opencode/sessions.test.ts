@@ -257,6 +257,11 @@ let clients: Array<{ baseUrl: string; directory?: string | null; hasTransport: b
     ensureBaseUrlCalls += 1;
     return "http://127.0.0.1:0";
   };
+// The stubbed manager is "running", so it reports its discovered credential
+// for fallback transports (P4 Option B).
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => "test-managed-password";
 
 /** Client from the mocked factory; its `session.*` behaviour is the *Impl vars. */
 const stubClient = createOpenCodeClient("http://127.0.0.1:0", { transport: globalThis.fetch });

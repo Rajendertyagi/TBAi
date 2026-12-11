@@ -191,27 +191,21 @@ approval. OpenCode permissions remain owned by the separate OpenCode boundary.
   by the server; what the browser cannot do is read the response. What a
   request may *do* is decided by the route allowlist and the server-side
   workspace authorization above, which hold regardless of the origin.
-- **The operator's auth password is read from the environment, in upstream's
-  order.** Upstream V2 reads `OPENCODE_PASSWORD` **first** and honours
-  `OPENCODE_SERVER_PASSWORD` as the legacy fallback — the upstream source is
-  `packages/cli/src/env.ts`, and its own comment reads *"The legacy name is
-  still honored."*:
-
-  ```ts
-  export const password = Config.Redacted("OPENCODE_PASSWORD").pipe(
-    Config.orElse(() => Config.Redacted("OPENCODE_SERVER_PASSWORD")),
-    Config.withDefault(undefined),
-  )
-  ```
-
-  TBAi matches that exactly: `src/config/opencode.ts` names the two
-  (`authPasswordEnvVar` / `authPasswordLegacyEnvVar`), and
-  `src/services/opencode/runtime.ts` reads them in that order and sends **both**
-  to the managed child. The published OpenCode prose that names only
-  `OPENCODE_SERVER_PASSWORD` is the **V1-era** documentation surface and is
-  not the authority for V2 — the same reason it is not used as V2 evidence
-  anywhere else. The precedence is unchanged by the runtime-remediation work;
-  this paragraph records it against the upstream source rather than the prose.
+- **The managed OpenCode password is server-generated and discovered, never
+  passed by TBAi (P4 Option B).** Upstream itself can read
+  `OPENCODE_PASSWORD` (and the legacy `OPENCODE_SERVER_PASSWORD`) from its
+  environment, but TBAi no longer sets or forwards either variable to its
+  managed child. The child runs in official service mode
+  (`opencode serve --service`) with a TBAi-exclusive profile state directory
+  (`<serverHomeDir>/state` via `XDG_STATE_HOME`); the OpenCode server generates
+  the service password itself and writes it to that profile's registration
+  file (`state/opencode/service.json`). TBAi reads the endpoint and password
+  back through the official `Service.discover` (`src/services/opencode/registration.ts`)
+  and fails closed (`OpenCodeNotReadyError`) when no credential is available.
+  For an adopted service TBAi only reads the existing registration; it never
+  writes it, restarts it, or stops it. The registration file carries a
+  plaintext password, so it is treated as a secret: mode-restricted by
+  upstream, never logged, and never returned to the browser.
 
 ## Logging / redaction
 - Keys are never logged. Error messages that might accidentally include a secret are

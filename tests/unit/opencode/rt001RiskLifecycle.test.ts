@@ -103,6 +103,11 @@ const { runOrphanReconciliationOnce, startOrphanReconciliation, stopOrphanReconc
 
 (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
   async () => "http://127.0.0.1:0";
+// The stubbed manager is "running", so it reports its discovered credential
+// for fallback transports (P4 Option B).
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => "test-managed-password";
 
 /** The real journal over the file-backed test database. */
 const reconcilerDeps = {

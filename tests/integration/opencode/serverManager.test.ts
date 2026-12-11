@@ -1,5 +1,8 @@
 ﻿import { describe, it, expect, afterEach } from "bun:test";
 import type { Subprocess } from "bun";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   buildOpenCodeServeArgs,
   stripOpenCodeProxyPrefix,
@@ -9,11 +12,15 @@ import {
   OpenCodeProcessExitedError,
   OpenCodeReadinessTimeoutError,
   OpenCodeReadinessCancelledError,
-  OpenCodeListeningTimeoutError,
+  OpenCodeDiscoveryTimeoutError,
   OpenCodeServerManager,
+  type OpenCodeManagedDiscovery,
 } from "@/services/opencode/serverManager.ts";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "@/config/opencode.ts";
-import { getOpenCodeAuthHeaders, isSupportedOpenCodeVersion } from "@/services/opencode/runtime.ts";
+import {
+  buildOpenCodeBasicAuthHeader,
+  isSupportedOpenCodeVersion,
+} from "@/services/opencode/runtime.ts";
 import {
   OpenCodeCapabilityRefusedError,
   OPENCODE_CAPABILITY_PROBES,
@@ -22,7 +29,6 @@ import {
   OpenCodeDatabasePathError,
   type OpenCodeDatabaseLease,
 } from "@/services/opencode/ownership.ts";
-import { OpenCodeListeningMissingError } from "@/services/opencode/listening.ts";
 import { allocateTestLoopbackPort } from "../../harness/opencodeRuntimeHarness";
 
 const SUPPORTED_VERSION = "2.2.6";
@@ -41,6 +47,8 @@ const AUTHENTICATED_READINESS = {
   isSupportedVersion: isSupportedOpenCodeVersion,
 } as const;
 const FAKE_MANAGED_BINARY = "/fake/opencode-v2";
+/** The credential the fake child's discovery seam reports (P4 Option B). */
+const FAKE_MANAGED_PASSWORD = "fake-managed-service-password";
 
 /** No database ownership in the fake-child suite; the real policy is tested separately. */
 const NO_DATABASE_LEASE: OpenCodeDatabaseLease = {
@@ -52,11 +60,13 @@ const NO_DATABASE_LEASE: OpenCodeDatabaseLease = {
 describe("buildOpenCodeServeArgs", () => {
   it("asks the kernel for a port and binds loopback only", () => {
     // `--port 0` removes the allocate-then-release race: the child binds the
-    // port and announces it. `--hostname 127.0.0.1` keeps the server off every
-    // non-loopback interface.
+    // port and registers it. `--service` makes the server write its own
+    // registration (with its generated password). `--hostname 127.0.0.1`
+    // keeps the server off every non-loopback interface.
     expect(buildOpenCodeServeArgs()).toEqual([
       OPENCODE_CONFIG.binaryName,
       "serve",
+      "--service",
       "--port",
       "0",
       "--hostname",
@@ -68,6 +78,7 @@ describe("buildOpenCodeServeArgs", () => {
     expect(buildOpenCodeServeArgs(FAKE_MANAGED_BINARY)).toEqual([
       FAKE_MANAGED_BINARY,
       "serve",
+      "--service",
       "--port",
       "0",
       "--hostname",
@@ -82,6 +93,7 @@ describe("buildOpenCodeServeArgs", () => {
       "/c",
       "opencode.cmd",
       "serve",
+      "--service",
       "--port",
       "0",
       "--hostname",
@@ -93,6 +105,7 @@ describe("buildOpenCodeServeArgs", () => {
       "/c",
       "C:\\path with spaces\\opencode.cmd",
       "serve",
+      "--service",
       "--port",
       "0",
       "--hostname",
@@ -102,6 +115,7 @@ describe("buildOpenCodeServeArgs", () => {
     expect(buildOpenCodeServeArgs("opencode.exe")).toEqual([
       "opencode.exe",
       "serve",
+      "--service",
       "--port",
       "0",
       "--hostname",
@@ -118,6 +132,7 @@ describe("buildOpenCodeServeArgs", () => {
     expect(buildOpenCodeServeArgs(FAKE_MANAGED_BINARY, config)).toEqual([
       FAKE_MANAGED_BINARY,
       "serve",
+      "--service",
       "--port",
       "0",
       "--hostname",
@@ -586,11 +601,13 @@ class StringStream {
 /**
  * How one fake child behaves during startup.
  *
- * - `ready`       binds a loopback server, announces its kernel-assigned port,
- *                 and answers readiness plus the capability routes;
- * - `not-ready`   announces and binds, but `/api/info` never becomes ready;
- * - `stalled`     stays alive without announcing anything (listening timeout);
- * - `missing`     its output ends without an announcement.
+ * - `ready`       binds a loopback server on a kernel-assigned port and
+ *                 answers readiness plus the capability routes;
+ * - `not-ready`   binds, but `/api/info` never becomes ready;
+ * - `stalled`     stays alive without ever registering an endpoint
+ *                 (discovery timeout);
+ * - `missing`     binds nothing and registers nothing (exit-before-discovery
+ *                 tests drive its exit explicitly).
  */
 type FakeStartupMode = "ready" | "not-ready" | "stalled" | "missing";
 
@@ -616,10 +633,12 @@ interface FakeChildOptions {
 /**
  * A controllable fake child.
  *
- * A `ready`/`not-ready` child binds its own ephemeral port and announces it on
- * stdout exactly as the real binary does, which is what the manager now reads.
- * The announcement is built after the bind, so the fake proves the production
- * path follows the child's address instead of a pre-allocated one.
+ * A `ready`/`not-ready` child binds its own ephemeral port; the manager's
+ * discovery seam reports that address, exactly as the real child's
+ * registration file does. The port is built after the bind, so the fake
+ * proves the production path follows the child's address instead of a
+ * pre-allocated one. (The stdout announcement line below is retained only
+ * as diagnostic-tail fodder.)
  */
 class FakeChild {
   public readonly pid: number;
@@ -738,13 +757,24 @@ class FakeOpenCodeServerManager extends OpenCodeServerManager {
     this.testConfig = config;
   }
 
-  protected override async publishManagedRegistration(): Promise<void> {
-    // Tests use fake children and must not publish to the real host registration path.
+  protected override async removeOwnedRegistration(): Promise<boolean> {
+    // No-op: fake manager never touches a real registration file.
+    return false;
   }
 
-  protected override async removeOwnedRegistration(): Promise<boolean> {
-    // No-op: fake manager never publishes a real registration record.
-    return false;
+  protected override async awaitDiscovery(child: Subprocess): Promise<OpenCodeManagedDiscovery> {
+    const fake = child as unknown as FakeChild;
+    if (fake.port === null) {
+      // No endpoint will ever be registered: fall through to the real
+      // bounded discovery wait so timeout/exit semantics stay production.
+      return super.awaitDiscovery(child);
+    }
+    return {
+      baseUrl: `http://127.0.0.1:${fake.port}`,
+      port: fake.port,
+      password: FAKE_MANAGED_PASSWORD,
+      pid: fake.pid,
+    };
   }
 
   protected resolveBinary(): string {
@@ -761,8 +791,11 @@ class FakeOpenCodeServerManager extends OpenCodeServerManager {
       stdoutChunks: this.stdoutChunks,
       stderrChunks: this.stderrChunks,
       serial: this.createChildCalls,
-      expectedAuthorization: getOpenCodeAuthHeaders("http://127.0.0.1:4096", this.testConfig)
-        .Authorization,
+      expectedAuthorization: buildOpenCodeBasicAuthHeader(
+        FAKE_MANAGED_PASSWORD,
+        "http://127.0.0.1:4096",
+        this.testConfig,
+      ).Authorization,
     });
     this.children.push(child);
     return child as unknown as Subprocess;
@@ -812,13 +845,18 @@ class FakeOpenCodeServerManager extends OpenCodeServerManager {
  * they keep each test readable on its own.
  */
 const liveManagers = new Set<FakeOpenCodeServerManager>();
+const liveHomes = new Set<string>();
 
 function newFakeManager(
   config?: OpenCodeConfig,
   lease?: OpenCodeDatabaseLease,
 ): FakeOpenCodeServerManager {
+  // Isolated server home per manager: the managed profile registration
+  // file lives under it, and no test may touch the real data dir.
+  const serverHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), "tbai-fake-opencode-home-"));
+  liveHomes.add(serverHomeDir);
   const manager = new FakeOpenCodeServerManager(
-    { ...OPENCODE_CONFIG, stabilityPeriodMs: 0, ...config },
+    { ...OPENCODE_CONFIG, stabilityPeriodMs: 0, ...config, serverHomeDir },
     lease,
   );
   liveManagers.add(manager);
@@ -828,6 +866,8 @@ function newFakeManager(
 afterEach(() => {
   for (const manager of liveManagers) manager.stopFake();
   liveManagers.clear();
+  for (const home of liveHomes) fs.rmSync(home, { recursive: true, force: true });
+  liveHomes.clear();
 });
 
 /** Polls until `condition` holds or the timeout elapses. */
@@ -862,7 +902,7 @@ describe("OpenCodeServerManager.ensureBaseUrl", () => {
       const baseUrl = await mgr.ensureBaseUrl();
       expect(baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       const response = await fetch(`${baseUrl}${OPENCODE_CONFIG.readinessProbePath}`, {
-        headers: getOpenCodeAuthHeaders(baseUrl),
+        headers: buildOpenCodeBasicAuthHeader(FAKE_MANAGED_PASSWORD, baseUrl),
       });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ version: SUPPORTED_VERSION });
@@ -912,8 +952,8 @@ describe("appendTail", () => {
 });
 
 describe("OpenCodeServerManager managed startup", () => {
-  it("uses the kernel-assigned port the child itself announced", async () => {
-    // `--port 0` plus the child's own announcement is the fix for the
+  it("uses the kernel-assigned port from the child's discovered endpoint", async () => {
+    // `--port 0` plus the child's own registration is the fix for the
     // allocate-then-release race: the manager must use this child's address,
     // never a number it picked before the spawn.
     const mgr = newFakeManager();
@@ -999,7 +1039,7 @@ describe("OpenCodeServerManager lifecycle", () => {
     mgr.stopFake();
   });
 
-  it("kills the child when it never announces a listening URL", async () => {
+  it("kills the child when discovery never returns an endpoint", async () => {
     const mgr = newFakeManager({
       ...OPENCODE_CONFIG,
       startupTimeoutMs: 120,
@@ -1008,24 +1048,28 @@ describe("OpenCodeServerManager lifecycle", () => {
       opencodeChildStopKillMs: 10,
     });
     mgr.mode = "stalled";
-    await expect(mgr.ensureBaseUrl()).rejects.toBeInstanceOf(OpenCodeListeningTimeoutError);
+    await expect(mgr.ensureBaseUrl()).rejects.toBeInstanceOf(OpenCodeDiscoveryTimeoutError);
     await until(() => mgr.lastChild.killCalls.includes("SIGKILL"));
     expect(mgr.createChildCalls).toBe(1);
     mgr.stopFake();
   });
 
-  it("fails when the child's output ends without an announcement", async () => {
+  it("fails fast when the child exits before registering an endpoint", async () => {
     const mgr = newFakeManager({
       ...OPENCODE_CONFIG,
+      maxRestartAttempts: 1,
       startupTimeoutMs: 5_000,
       readyPollMs: 5,
       opencodeChildStopGraceMs: 10,
       opencodeChildStopKillMs: 10,
     });
     mgr.mode = "missing";
-    await expect(mgr.ensureBaseUrl()).rejects.toBeInstanceOf(OpenCodeListeningMissingError);
-    await until(() => mgr.lastChild.killCalls.includes("SIGKILL"));
-    expect(mgr.createChildCalls).toBe(1);
+    const pending = mgr.ensureBaseUrl();
+    await Bun.sleep(20);
+    mgr.exitLastChild(1);
+    await expect(pending).rejects.toBeInstanceOf(OpenCodeProcessExitedError);
+    // Exactly one bounded restart is attempted for the dead child.
+    await until(() => mgr.createChildCalls === 2);
     mgr.stopFake();
   });
 

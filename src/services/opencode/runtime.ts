@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { Service, type Endpoint } from "@opencode/client/service";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../config/opencode";
 import { logger } from "../../lib/logger";
@@ -201,42 +200,13 @@ export function detectOpenCodeVersion(
   return version;
 }
 
-let authPassword: string | null = null;
-let authSource: "environment" | "generated" | null = null;
-let authInitialized = false;
-
 /**
- * Returns the one process-local password used by the managed server and clients.
- *
- * Accepts the current name (`OPENCODE_PASSWORD`) and the legacy in-range one
- * (`OPENCODE_SERVER_PASSWORD`). The current name wins when both are set, so an
- * operator can override a stale legacy value without unsetting it.
+ * The managed password is server-generated (P4 Option B): the `--service`
+ * server ignores password env vars, generates its own credential, and writes
+ * it into its registration file. TBAi therefore has no password generator or
+ * env override to offer — callers pass the discovered endpoint password to
+ * {@link buildOpenCodeBasicAuthHeader}.
  */
-export function getOpenCodeAuthPassword(config: OpenCodeConfig = OPENCODE_CONFIG): string {
-  if (!authInitialized) {
-    const configured =
-      process.env[config.authPasswordEnvVar]?.trim() ||
-      process.env[config.authPasswordLegacyEnvVar]?.trim();
-    if (configured) {
-      authPassword = configured;
-      authSource = "environment";
-    } else {
-      authPassword = randomBytes(32).toString("base64url");
-      authSource = "generated";
-    }
-    authInitialized = true;
-  }
-  return authPassword ?? "";
-}
-
-/** Reports non-secret auth state for lifecycle diagnostics. */
-export function getOpenCodeAuthMetadata(config: OpenCodeConfig = OPENCODE_CONFIG): {
-  source: "environment" | "generated";
-  configured: boolean;
-} {
-  getOpenCodeAuthPassword(config);
-  return { source: authSource ?? "generated", configured: authSource === "environment" };
-}
 
 /**
  * Builds the one OpenCode HTTP Basic header value for a bound endpoint.
@@ -274,20 +244,6 @@ export function buildOpenCodeBasicAuthHeader(
     throw new Error("OpenCode service headers require basic authentication");
   }
   return { Authorization: official.authorization };
-}
-
-/**
- * Builds the backend-only OpenCode HTTP Basic header for the managed password.
- *
- * @param origin - Canonical origin of the managed service the header is for.
- * @param config - Configuration supplying the managed password and username.
- * @returns A single-entry header record.
- */
-export function getOpenCodeAuthHeaders(
-  origin: string,
-  config: OpenCodeConfig = OPENCODE_CONFIG,
-): Record<string, string> {
-  return buildOpenCodeBasicAuthHeader(getOpenCodeAuthPassword(config), origin, config);
 }
 
 /** The header the managed server reads a request's working directory from. */

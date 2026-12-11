@@ -21,7 +21,6 @@
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { OPENCODE_CONFIG } from "@/config/opencode.ts";
 import { REPO_ROOT } from "../../helpers/repo-root";
 
 const fixturePassword = "opencode-status-test-password";
@@ -86,7 +85,7 @@ async function probeInIsolation(baseUrl: string): Promise<Probe> {
     const ids = ${JSON.stringify([MISSING, PRESENT, UNPARSEABLE, NEVER_QUERIED])};
     const baseUrl = ${JSON.stringify(baseUrl)};
     const client = createOpenCodeClient(baseUrl, {
-      transport: createManagedFallbackTransport(baseUrl),
+      transport: createManagedFallbackTransport(baseUrl, ${JSON.stringify(fixturePassword)}),
     });
     const results = {};
     for (const id of ids) {
@@ -104,7 +103,7 @@ async function probeInIsolation(baseUrl: string): Promise<Probe> {
   `;
   const child = Bun.spawn([process.execPath, "-e", script], {
     cwd: process.cwd(),
-    env: { ...process.env, [OPENCODE_CONFIG.authPasswordEnvVar]: fixturePassword },
+    env: { ...process.env },
     stdout: "pipe",
     stderr: "pipe",
   });

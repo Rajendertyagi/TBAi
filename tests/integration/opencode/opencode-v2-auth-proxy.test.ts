@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { getOpenCodeAuthHeaders } from "@/services/opencode/runtime.ts";
+import { buildOpenCodeBasicAuthHeader } from "@/services/opencode/runtime.ts";
 import { openCodeServerManager } from "@/services/opencode/serverManager.ts";
 import { conversationService } from "@/services/storage/conversations.ts";
 import { resolveConversationWorkspace } from "@/services/workspace.ts";
@@ -44,10 +44,19 @@ const fixtureServer = Bun.serve({
 });
 
 const fixtureBaseUrl = `http://127.0.0.1:${fixtureServer.port}`;
-const backendAuthorization = getOpenCodeAuthHeaders(fixtureBaseUrl).Authorization;
+/** The credential the stubbed manager reports as its discovered password. */
+const fixtureManagedPassword = "test-managed-password";
+const backendAuthorization = buildOpenCodeBasicAuthHeader(
+  fixtureManagedPassword,
+  fixtureBaseUrl,
+).Authorization;
 const originalEnsureBaseUrl = openCodeServerManager.ensureBaseUrl;
 (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
   async () => fixtureBaseUrl;
+const originalGetManagedPassword = openCodeServerManager.getManagedPassword;
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => fixtureManagedPassword;
 
 const { default: openCodeApp } = await import("@/routes/opencode.ts");
 
@@ -70,6 +79,9 @@ afterAll(() => {
   fixtureServer.stop(true);
   (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
     originalEnsureBaseUrl;
+  (
+    openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+  ).getManagedPassword = originalGetManagedPassword;
 });
 
 describe("OpenCode proxy authentication", () => {

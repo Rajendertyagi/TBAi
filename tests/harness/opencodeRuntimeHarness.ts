@@ -9,7 +9,9 @@
  * That is how the `OPENCODE_SERVER_PASSWORD` vs `OPENCODE_PASSWORD` mismatch
  * shipped: the whole suite was green, every fixture agreed with the production
  * constant, and the managed server still could not become ready against a real
- * build.
+ * build. Since P4 Option B the harness mirrors production exactly: spawn
+ * `--service`, let the server generate its password, and discover the
+ * endpoint from the registration file it writes.
  *
  * ## Gating
  *
@@ -29,6 +31,7 @@ import { spawn, type Subprocess } from "bun";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
+import { Service } from "@opencode/client/service";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../src/config/opencode";
 import {
   detectOpenCodeVersion,
@@ -39,9 +42,6 @@ import {
 
 /** Opt-in switch; absent means the real-server tests are skipped. */
 const RUNTIME_ENV_FLAG = "TBAI_OPENCODE_RUNTIME_TESTS";
-
-/** Password for the real server. Never a production secret; test-local only. */
-const RUNTIME_PASSWORD = "tbai-opencode-runtime-fixture";
 
 /** Why the runtime tests are unavailable, or `undefined` when they can run. */
 export type RuntimeUnavailableReason = "not_opted_in" | "binary_missing" | "unsupported_version";
@@ -90,18 +90,10 @@ export function runtimeUnavailableReason(
   return isSupportedOpenCodeVersion(version, OPENCODE_CONFIG) ? undefined : "unsupported_version";
 }
 
-/** The auth header OpenCode 2.0.22 actually accepts. */
-export function runtimeAuthHeaders(password: string = RUNTIME_PASSWORD): Record<string, string> {
+/** The auth header OpenCode accepts for a given (discovered) password. */
+export function runtimeAuthHeaders(password: string): Record<string, string> {
   const credentials = Buffer.from(`${OPENCODE_CONFIG.authUsername}:${password}`).toString("base64");
   return { Authorization: `Basic ${credentials}` };
-}
-
-/** The exact child environment TBAi's serverManager sends. */
-export function runtimeChildEnv(
-  password: string = RUNTIME_PASSWORD,
-  config: OpenCodeConfig = OPENCODE_CONFIG,
-): Record<string, string> {
-  return Object.fromEntries(config.authPasswordChildEnvVars.map((name) => [name, password]));
 }
 
 /**
@@ -111,13 +103,12 @@ export function runtimeChildEnv(
  * declared this way is genuinely OPENCODE's provider: the turn still crosses real
  * authenticated HTTP through OpenCode's real session path. Nothing about the
  * auth or session boundary is bypassed - only the upstream model is replaced.
+ * No credential is ever added here: in `--service` mode the server generates
+ * its own password and the harness discovers it from the registration file,
+ * exactly like production (P4 Option B).
  */
-export function runtimeChildEnvExtras(
-  extras: Record<string, string> = {},
-  password: string = RUNTIME_PASSWORD,
-  config: OpenCodeConfig = OPENCODE_CONFIG,
-): Record<string, string> {
-  return { ...runtimeChildEnv(password, config), ...extras };
+export function runtimeChildEnvExtras(extras: Record<string, string> = {}): Record<string, string> {
+  return { ...extras };
 }
 
 /**
@@ -376,6 +367,10 @@ export function isolatedChildEnv(isolation: RuntimeIsolation): Record<string, st
     OPENCODE_CONFIG_PROJECT_DISABLE: "1",
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     XDG_DATA_HOME: isolation.xdgDataHome,
+    // The `--service` server writes its registration file under the state
+    // home; pinning it keeps the harness on the isolated profile file,
+    // exactly like production's managed profile (P4 Option B).
+    XDG_STATE_HOME: isolation.xdgStateHome,
   };
 }
 
@@ -456,25 +451,26 @@ export async function startRuntimeOpenCodeServer(
     throw new Error(`Unsupported OpenCode version for runtime tests: ${version}`);
   }
 
-  const port = await allocateRuntimePort();
-  const isolation = options.isolation ?? createRuntimeIsolation(`ephemeral-${port}-${Date.now()}`);
+  const isolation =
+    options.isolation ?? createRuntimeIsolation(`ephemeral-${Date.now()}-${Math.random()}`);
   const workingDirectory = isolation.homeDir;
   fs.mkdirSync(workingDirectory, { recursive: true });
-
-  const password = RUNTIME_PASSWORD;
 
   const childEnv = {
     ...process.env,
     ...isolatedChildEnv(isolation),
-    ...runtimeChildEnvExtras(extras, password, config),
+    ...runtimeChildEnvExtras(extras),
   };
 
   // Automated guard: verify database isolation BEFORE spawning the server
   assertTestDatabaseIsolation(binary, childEnv);
 
-  // Loopback is explicit here too: a test server must never be reachable from
-  // another interface, and this mirrors `buildOpenCodeServeArgs`.
-  const child = spawn([binary, "serve", "--port", String(port), "--hostname", "127.0.0.1"], {
+  // Mirror production (P4 Option B): official `--service` mode, kernel-
+  // assigned loopback port, server-generated password discovered from the
+  // registration file it writes into the isolated state home. Loopback is
+  // explicit here too: a test server must never be reachable from another
+  // interface, and this mirrors `buildOpenCodeServeArgs`.
+  const child = spawn([binary, "serve", "--service", "--port", "0", "--hostname", "127.0.0.1"], {
     cwd: workingDirectory,
     stdout: "pipe",
     stderr: "pipe",
@@ -487,7 +483,15 @@ export async function startRuntimeOpenCodeServer(
   void drain(child.stdout as ReadableStream<Uint8Array>);
   void drain(child.stderr as ReadableStream<Uint8Array>);
 
-  const baseUrl = `http://127.0.0.1:${port}`;
+  const registrationFile = path.join(
+    isolation.xdgStateHome,
+    OPENCODE_CONFIG.registrationStateDirName,
+    OPENCODE_CONFIG.registrationDefaultFilename,
+  );
+  const discovered = await waitForRuntimeDiscovery(registrationFile, config, child);
+  const password = discovered.password;
+  const baseUrl = discovered.baseUrl;
+  const port = Number(new URL(baseUrl).port);
   const headers = runtimeAuthHeaders(password);
   await waitForRuntimeReady({
     baseUrl,
@@ -527,6 +531,36 @@ export async function startRuntimeOpenCodeServer(
   };
 }
 
+/**
+ * Polls official `Service.discover()` until the spawned `--service` server's
+ * registration yields an endpoint, mirroring production discovery. Fails
+ * loudly on child exit or timeout.
+ */
+async function waitForRuntimeDiscovery(
+  file: string,
+  config: OpenCodeConfig,
+  child: Subprocess,
+): Promise<{ baseUrl: string; password: string }> {
+  const deadline = Date.now() + config.startupTimeoutMs;
+  for (;;) {
+    if (child.exitCode !== null) {
+      throw new Error(`OpenCode exited early with code ${child.exitCode}`);
+    }
+    const endpoint = await Service.discover({
+      file,
+      version: (candidate) => isSupportedOpenCodeVersion(candidate, config),
+    });
+    const password = endpoint?.auth?.password;
+    if (endpoint !== undefined && password !== undefined && password.trim() !== "") {
+      return { baseUrl: endpoint.url, password };
+    }
+    if (Date.now() >= deadline) {
+      throw new Error("OpenCode service endpoint was not discovered in time");
+    }
+    await Bun.sleep(config.readyPollMs);
+  }
+}
+
 /** Bounded readiness wait, mirroring `waitForHttpReady`. Fails loudly. */
 async function waitForRuntimeReady(input: {
   baseUrl: string;
@@ -555,8 +589,7 @@ async function waitForRuntimeReady(input: {
       // reported with the credential context rather than as a bare timeout.
       if (res.status === 401) {
         throw new Error(
-          "OpenCode returned 401 to its own readiness probe: the spawned credential was not accepted. " +
-            `Child env names: ${input.config.authPasswordChildEnvVars.join(", ")}.`,
+          "OpenCode returned 401 to its own readiness probe: the discovered credential was not accepted.",
         );
       }
       if (res.ok) return;
@@ -575,11 +608,6 @@ export function allocateTestLoopbackPort(): number {
   server.stop(true);
   if (!port) throw new Error("Failed to allocate a loopback port for the test");
   return port;
-}
-
-/** Bind :0 to learn a free loopback port, then release it. */
-function allocateRuntimePort(): Promise<number> {
-  return Promise.resolve(allocateTestLoopbackPort());
 }
 
 /**

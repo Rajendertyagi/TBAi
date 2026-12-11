@@ -6,11 +6,17 @@ import {
   resetConnectionStateForTests,
   setShutdownStateReaderForTests,
 } from "@/services/opencode/connectionState.ts";
-import { getOpenCodeAuthPassword } from "@/services/opencode/runtime.ts";
 import {
   describeOpenCodeRuntime,
   resolveOpenCodeRuntimeTarget,
 } from "@/services/opencode/runtimeTarget.ts";
+import { openCodeServerManager } from "@/services/opencode/serverManager.ts";
+
+// The ensureManaged seams below simulate a running manager, so it reports
+// its discovered credential for fallback transports (P4 Option B).
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => "test-managed-password";
 
 const MANAGED_URL = "http://127.0.0.1:4096";
 
@@ -51,11 +57,11 @@ describe("resolveOpenCodeRuntimeTarget", () => {
     expect(target.capabilities).toBeNull();
     captureFetch();
     await target.transport(`${MANAGED_URL}/api/info`, { method: "GET" });
-    expect(decodedCredential()).toBe(`opencode:${getOpenCodeAuthPassword()}`);
+    expect(decodedCredential()).toBe(`opencode:${"test-managed-password"}`);
   });
 
   it("uses an installed managed target without starting anything", async () => {
-    installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+    installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
     let starts = 0;
     const target = await resolveOpenCodeRuntimeTarget({
       ensureManaged: async () => {
@@ -73,7 +79,7 @@ describe("resolveOpenCodeRuntimeTarget", () => {
   it("prefers a managed target installed while the managed start was in flight", async () => {
     const target = await resolveOpenCodeRuntimeTarget({
       ensureManaged: async () => {
-        installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+        installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
         return MANAGED_URL;
       },
     });
@@ -103,7 +109,7 @@ describe("describeOpenCodeRuntime", () => {
   it("reports managed", () => {
     const targetId = installManagedTarget({
       baseUrl: MANAGED_URL,
-      password: getOpenCodeAuthPassword(),
+      password: "test-managed-password",
     });
     expect(describeOpenCodeRuntime()).toEqual({
       mode: "managed",
@@ -114,7 +120,7 @@ describe("describeOpenCodeRuntime", () => {
   });
 
   it("reports unresolved after shutdown", () => {
-    installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+    installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
     setShutdownStateReaderForTests(() => ({ shutdownEpoch: 1, shutdownStarted: true }));
     expect(describeOpenCodeRuntime()).toEqual({
       mode: "unresolved",

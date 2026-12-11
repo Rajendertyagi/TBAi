@@ -63,7 +63,7 @@ async function runIsolatedClient(baseUrl: string, directory?: string | null): Pr
     const baseUrl = ${JSON.stringify(baseUrl)};
     const client = createOpenCodeClient(baseUrl, {
       ...${options},
-      transport: createManagedFallbackTransport(baseUrl),
+      transport: createManagedFallbackTransport(baseUrl, ${JSON.stringify(fixturePassword)}),
     });
     await client.server.info();
   `;
@@ -71,7 +71,6 @@ async function runIsolatedClient(baseUrl: string, directory?: string | null): Pr
     cwd: process.cwd(),
     env: {
       ...process.env,
-      [OPENCODE_CONFIG.authPasswordEnvVar]: fixturePassword,
     },
     stdout: "ignore",
     stderr: "pipe",

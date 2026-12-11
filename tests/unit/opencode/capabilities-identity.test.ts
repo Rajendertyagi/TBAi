@@ -30,8 +30,9 @@ mock.module("@/services/opencode/client", () => ({
 const { installManagedTarget, resetConnectionStateForTests } = await import(
   "@/services/opencode/connectionState.ts"
 );
-const { getOpenCodeAuthPassword } = await import("@/services/opencode/runtime.ts");
 const { getOpenCodeCapabilities } = await import("@/services/opencode/capabilities.ts");
+
+const TEST_MANAGED_PASSWORD = "test-managed-password";
 
 afterEach(() => {
   resetConnectionStateForTests();
@@ -41,7 +42,7 @@ describe("getOpenCodeCapabilities target identity consistency", () => {
   it("rejects a read when the runtime target changes during retrieval instead of returning mixed identity", async () => {
     installManagedTarget({
       baseUrl: "http://127.0.0.1:4096",
-      password: getOpenCodeAuthPassword(),
+      password: TEST_MANAGED_PASSWORD,
     });
 
     const pending = getOpenCodeCapabilities();
@@ -51,7 +52,7 @@ describe("getOpenCodeCapabilities target identity consistency", () => {
     // Replace the active target while the catalogue/default reads are in flight.
     installManagedTarget({
       baseUrl: "http://127.0.0.1:4097",
-      password: getOpenCodeAuthPassword(),
+      password: TEST_MANAGED_PASSWORD,
     });
 
     agentList.resolve({ data: [] });

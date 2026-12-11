@@ -34,11 +34,15 @@ function deferred(): { promise: Promise<boolean>; resolve: (value: boolean) => v
 }
 
 mock.module("@/services/opencode/registration", () => ({
-  writeOpenCodeRegistration: async (input: { origin: string; pid: number }) => {
-    const record = { path: `reg-${input.pid}.json`, pid: input.pid, origin: input.origin };
-    published.push(record);
-    return record;
+  // P4 Option B: the server writes the registration; the manager only
+  // adopts its identity. The mock records adoptions so the race below
+  // stays deterministic without real filesystem I/O.
+  managedProfileStateHomeDir: () => "/mock/state",
+  managedRegistrationFilePath: () => "/mock/state/opencode/service.json",
+  readManagedRegistrationIdentity: async () => {
+    throw new Error("not used in this test");
   },
+  parseRegistrationOrigin: (raw: string) => raw,
   removeOpenCodeRegistrationIfOwned: async () => {
     const d = deferred();
     removeDeferred = d;
@@ -53,12 +57,10 @@ class RaceManager extends OpenCodeServerManager {
   constructor() {
     super(OPENCODE_CONFIG, NO_DATABASE_LEASE);
   }
-  publish(pid: number): Promise<void> {
-    return this.publishManagedRegistration({
-      baseUrl: `http://127.0.0.1:${pid}`,
-      pid,
-      version: "2.2.6",
-    });
+  publish(pid: number): void {
+    const identity = { path: `reg-${pid}.json`, pid, origin: `http://127.0.0.1:${pid}` };
+    published.push(identity);
+    this.adoptManagedRegistration(identity);
   }
   remove(): Promise<boolean> {
     return this.removeOwnedRegistration();

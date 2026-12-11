@@ -21,11 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { encode } from "gpt-tokenizer";
-import {
-  createRuntimeIsolation,
-  isolatedChildEnv,
-  runtimeChildEnv,
-} from "../../harness/opencodeRuntimeHarness.ts";
+import { createRuntimeIsolation, isolatedChildEnv } from "../../harness/opencodeRuntimeHarness.ts";
 import {
   buildStubOpenCodeConfig,
   OPENCODE_V2_COMPATIBLE_PACKAGE,
@@ -76,10 +72,14 @@ describe("runtime isolation: config is pinned, catalogue is not starved", () => 
     expect(process.env).toEqual(before);
   });
 
-  it("keeps the authentication credential intact", () => {
-    const env = { ...isolatedChildEnv(isolation), ...runtimeChildEnv("pw") };
-    expect(env.OPENCODE_PASSWORD).toBe("pw");
-    expect(env.OPENCODE_SERVER_PASSWORD).toBe("pw");
+  it("pins the state home so the service registration stays in the isolated profile", () => {
+    // P4 Option B: no credential env is sent to the child (the `--service`
+    // server generates its own); the isolation contract that matters now
+    // is that its registration file lands inside the disposable tree.
+    const env = isolatedChildEnv(isolation);
+    expect(env.XDG_STATE_HOME).toBe(isolation.xdgStateHome);
+    expect(env.OPENCODE_PASSWORD).toBeUndefined();
+    expect(env.OPENCODE_SERVER_PASSWORD).toBeUndefined();
   });
 
   it("gives each test its own tree, so nothing leaks between runs", () => {

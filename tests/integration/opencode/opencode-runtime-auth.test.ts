@@ -2,15 +2,18 @@
  * RUNTIME proof that TBAi can actually authenticate to, and drive, a real
  * OpenCode server.
  *
- * ## The failure this pins
+ * ## The contract this pins (P4 Option B)
  *
- * OpenCode 2.0.22 reads `OPENCODE_PASSWORD` first and only falls back to
- * `OPENCODE_SERVER_PASSWORD`. TBAi's `createChild` inherits `...process.env`, so
- * in any process that already exports its own `OPENCODE_PASSWORD` the child
- * inherited THAT value while TBAi's client sent its own generated one. The
- * server authenticated a different credential than the client presented and
- * answered 401 to everything, including its own readiness probe, so the managed
- * server could never start.
+ * The managed child runs in official `--service` mode: the server ignores
+ * `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD`, generates its own
+ * password, and writes it into its registration file. TBAi discovers the
+ * endpoint and credential from that file — so an ambient password exported
+ * by the parent process (another OpenCode server, a terminal it spawned)
+ * can never become the server's credential while the client sends a
+ * different one. That disagreement was the original 401-everything failure
+ * (OpenCode 2.0.22 read `OPENCODE_PASSWORD` first; TBAi's client sent its
+ * own generated value); the env-var mechanism behind it is deleted, and
+ * these tests now pin the discovery contract against the real binary.
  *
  * Every pre-existing test injected a FAKE binary and asserted against the same
  * production constant, so the whole suite passed while the feature was broken
@@ -23,7 +26,6 @@ import { describe, expect, it, afterAll, beforeAll } from "bun:test";
 import { OPENCODE_CONFIG } from "@/config/opencode.ts";
 import {
   runtimeAuthHeaders,
-  runtimeChildEnv,
   runtimeTestsRequested,
   runtimeUnavailableReason,
   startRuntimeOpenCodeServer,
@@ -100,61 +102,11 @@ describeRuntime("real OpenCode: the spawned credential is accepted", () => {
   });
 });
 
-describe("OpenCode auth env: both names are sent to the child", () => {
-  it("includes the name 2.0.22 reads", () => {
-    const env = runtimeChildEnv("pw");
-    expect(env.OPENCODE_PASSWORD).toBe("pw");
-  });
-
-  it("still includes the legacy name for in-range 2.0.x builds", () => {
-    // TBAi pins a version RANGE, so a 2.0.15-2.0.21 install must keep working.
-    const env = runtimeChildEnv("pw");
-    expect(env.OPENCODE_SERVER_PASSWORD).toBe("pw");
-  });
-
-  it("sends the same credential under both names", () => {
-    const env = runtimeChildEnv("shared-secret");
-    expect(env.OPENCODE_PASSWORD).toBe(env.OPENCODE_SERVER_PASSWORD);
-  });
-
-  it("names exactly the configured vars, so the list cannot drift from config", () => {
-    expect(runtimeChildEnv("pw")).toEqual(
-      Object.fromEntries(OPENCODE_CONFIG.authPasswordChildEnvVars.map((n) => [n, "pw"])),
-    );
-  });
-
-  it("sends the name OpenCode reads FIRST, so an inherited ambient value cannot win", () => {
-    // This is the whole bug in one assertion. `createChild` spreads
-    // `...process.env` before the auth vars, so if the name OpenCode consults
-    // first were missing from the overlay, an ambient value from the parent
-    // process would authenticate the server while TBAi's client sent a
-    // different credential - a 401 on every request including the readiness
-    // probe. Measured against 2.0.22: the current name wins over the legacy one.
-    expect(runtimeChildEnv("pw")[OPENCODE_CONFIG.authPasswordEnvVar]).toBe("pw");
-  });
-
-  it("the legacy name is still honoured as an override source", async () => {
-    // An operator on an older build may have the old var set; dropping it would
-    // break them silently.
-    const { getOpenCodeAuthPassword } = await import("@/services/opencode/runtime.ts");
-    const saved = {
-      current: process.env.OPENCODE_PASSWORD,
-      legacy: process.env.OPENCODE_SERVER_PASSWORD,
-    };
-    try {
-      delete process.env.OPENCODE_PASSWORD;
-      process.env.OPENCODE_SERVER_PASSWORD = "legacy-only-value";
-      const module = await import(`@/services/opencode/runtime?legacy=${Date.now()}`);
-      expect(module.getOpenCodeAuthPassword(OPENCODE_CONFIG)).toBe("legacy-only-value");
-    } finally {
-      if (saved.current === undefined) delete process.env.OPENCODE_PASSWORD;
-      else process.env.OPENCODE_PASSWORD = saved.current;
-      if (saved.legacy === undefined) delete process.env.OPENCODE_SERVER_PASSWORD;
-      else process.env.OPENCODE_SERVER_PASSWORD = saved.legacy;
-      void getOpenCodeAuthPassword;
-    }
-  });
-});
+// P4 Option B deleted the env-credential mechanism (both names sent to the
+// child, legacy override source): the `--service` server ignores those vars
+// and generates its own password, discovered from its registration file.
+// The former describes pinning that mechanism are deleted with it; the
+// ambient-collision proof below pins the replacement contract.
 
 /**
  * The ambient-environment collision, against the real binary.
@@ -177,13 +129,14 @@ describeRuntime("real OpenCode: an inherited ambient credential cannot win", () 
       else process.env.OPENCODE_PASSWORD = saved;
     }
     try {
-      // The spawned server must accept what TBAi's client sends. Before the fix
-      // this was a 401 and startup never completed.
+      // The spawned server must accept the discovered registration
+      // credential. (Under the deleted env mechanism this was a 401 and
+      // startup never completed.)
       const info = await server.json<{ version: string }>("/api/info");
       expect(typeof info.version).toBe("string");
 
-      // And it must NOT accept the ambient value, proving the overlay replaced
-      // the inherited one rather than the child simply having no auth at all.
+      // And it must NOT accept the ambient value, proving the server
+      // generated its own credential rather than inheriting the parent's.
       const res = await fetch(`${server.baseUrl}/api/info`, {
         headers: runtimeAuthHeaders(ambient),
         signal: AbortSignal.timeout(5000),
@@ -194,28 +147,23 @@ describeRuntime("real OpenCode: an inherited ambient credential cannot win", () 
     }
   }, 120_000);
 
-  it("reads OPENCODE_PASSWORD ahead of the legacy name", async () => {
-    // Documents the precedence rule the fix depends on, and pins WHY the two
-    // names must be set to one value: when they disagree, the server follows
-    // the current name. Reproducing the disagreement is exactly what the old
-    // code did by accident, so this asserts the resulting 401 directly.
-    const server = await startRuntimeOpenCodeServer(
-      OPENCODE_CONFIG,
-      { OPENCODE_PASSWORD: "someone-elses-password" },
-      { requireAuthenticated: false },
-    );
+  it("ignores a password env var handed to the child", async () => {
+    // P4 Option B: in `--service` mode the server ignores
+    // `OPENCODE_PASSWORD` entirely (measured against 2.5.1) and generates
+    // its own, so a credential planted in the child env authenticates
+    // nothing — only the discovered registration password works.
+    const server = await startRuntimeOpenCodeServer(OPENCODE_CONFIG, {
+      OPENCODE_PASSWORD: "someone-elses-password",
+    });
     try {
-      const res = await fetch(`${server.baseUrl}/api/info`, {
-        headers: runtimeAuthHeaders("tbai-opencode-runtime-fixture"),
-        signal: AbortSignal.timeout(5000),
-      });
-      expect(res.status).toBe(401);
-
-      const winner = await fetch(`${server.baseUrl}/api/info`, {
+      const planted = await fetch(`${server.baseUrl}/api/info`, {
         headers: runtimeAuthHeaders("someone-elses-password"),
         signal: AbortSignal.timeout(5000),
       });
-      expect(winner.status).toBe(200);
+      expect(planted.status).toBe(401);
+
+      const info = await server.json<{ version: string }>("/api/info");
+      expect(typeof info.version).toBe("string");
     } finally {
       await server.stop();
     }

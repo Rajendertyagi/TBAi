@@ -47,6 +47,7 @@ let activeAnswer: Record<string, { readonly type: string }> | Error;
 let activeCalls: number;
 
 const originalEnsureBaseUrl = openCodeServerManager.ensureBaseUrl;
+const originalGetManagedPassword = openCodeServerManager.getManagedPassword;
 
 function installFakes(): void {
   mock.module("@/services/opencode/client", () => ({
@@ -70,10 +71,15 @@ beforeEach(() => {
   // Process ownership is not under test here; answering with a stub URL keeps
   // the read from spawning (or connecting to) a real OpenCode server.
   (openCodeServerManager as OpenCodeServerManager).ensureBaseUrl = async () => "http://127.0.0.1:0";
+  // The stubbed manager is "running", so it reports its discovered credential
+  // for fallback transports (P4 Option B).
+  (openCodeServerManager as OpenCodeServerManager).getManagedPassword = () =>
+    "test-managed-password";
 });
 
 afterEach(async () => {
   (openCodeServerManager as OpenCodeServerManager).ensureBaseUrl = originalEnsureBaseUrl;
+  (openCodeServerManager as OpenCodeServerManager).getManagedPassword = originalGetManagedPassword;
   mock.restore();
   const { threads } = await conversationService.list();
   for (const row of threads) {

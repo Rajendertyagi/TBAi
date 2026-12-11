@@ -5,7 +5,7 @@ import {
   type OpenCodeTransport,
   type TransportCredential,
 } from "./http";
-import { buildOpenCodeBasicAuthHeader, getOpenCodeAuthPassword } from "./runtime";
+import { buildOpenCodeBasicAuthHeader } from "./runtime";
 
 /**
  * The single owner of the OpenCode connection target, the counters that
@@ -428,14 +428,18 @@ export function createBoundedTransport(binding: BoundedTransportBinding): OpenCo
 
 /**
  * Binds a transport to the managed origin for a start that resolved a URL but
- * published no target.
+ * published no target. The caller supplies the current child's discovered
+ * endpoint password (P4 Option B) — this module invents no credential.
  */
-export function createManagedFallbackTransport(baseUrl: string): OpenCodeTransport {
+export function createManagedFallbackTransport(
+  baseUrl: string,
+  password: string,
+): OpenCodeTransport {
   const origin = canonicalizeOpenCodeOrigin(baseUrl);
   if (connectionState.shutdownStarted) throw new OpenCodeNotReadyError();
   const credential: OpenCodeManagedCredential = Object.freeze({
     kind: "managed",
-    password: requirePassword(getOpenCodeAuthPassword()),
+    password: requirePassword(password),
   });
   return createBoundedTransport({
     origin,

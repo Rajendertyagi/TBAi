@@ -467,6 +467,9 @@ describe("positive paths — direct/legacy rows still pass both guards", () => {
     type EnsureBaseUrl = () => Promise<string>;
     const realEnsureBaseUrl = (openCodeServerManager as unknown as { ensureBaseUrl: EnsureBaseUrl })
       .ensureBaseUrl;
+    const realGetManagedPassword = (
+      openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+    ).getManagedPassword;
 
     // The V2 `create` returns the session object directly under `data.data`
     // (a bare object, not the nested `data.data.id` the guard reads). The
@@ -497,6 +500,11 @@ describe("positive paths — direct/legacy rows still pass both guards", () => {
     fake.unref();
     (openCodeServerManager as unknown as { ensureBaseUrl: EnsureBaseUrl }).ensureBaseUrl = () =>
       Promise.resolve(`http://127.0.0.1:${fake.port}`);
+    // The stubbed manager is "running", so it reports its discovered credential
+    // for fallback transports (P4 Option B).
+    (
+      openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+    ).getManagedPassword = () => "test-managed-password";
 
     const conv = await conversationService.create(
       conversationInput({
@@ -535,6 +543,9 @@ describe("positive paths — direct/legacy rows still pass both guards", () => {
     } finally {
       (openCodeServerManager as unknown as { ensureBaseUrl: EnsureBaseUrl }).ensureBaseUrl =
         realEnsureBaseUrl;
+      (
+        openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+      ).getManagedPassword = realGetManagedPassword;
       fake.stop(true);
       await conversationService.delete(conv.id);
     }

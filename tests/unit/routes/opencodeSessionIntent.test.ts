@@ -70,6 +70,11 @@ mock.module("@/services/opencode/client", () => ({
 const { openCodeServerManager } = await import("@/services/opencode/serverManager.ts");
 (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
   async () => "http://127.0.0.1:0";
+// The stubbed manager is "running", so it reports its discovered credential
+// for fallback transports (P4 Option B).
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => "test-managed-password";
 
 const app = (await import("@/routes/opencode.ts")).default;
 

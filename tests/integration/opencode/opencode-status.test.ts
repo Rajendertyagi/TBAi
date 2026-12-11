@@ -4,7 +4,6 @@ import {
   readBackendInstanceId,
   resetConnectionStateForTests,
 } from "@/services/opencode/connectionState.ts";
-import { getOpenCodeAuthPassword } from "@/services/opencode/runtime.ts";
 
 const { default: openCodeApp } = await import("@/routes/opencode.ts");
 
@@ -31,7 +30,7 @@ describe("GET /api/opencode/status", () => {
   it("reports a managed service without internals", async () => {
     const targetId = installManagedTarget({
       baseUrl: "http://127.0.0.1:4096",
-      password: getOpenCodeAuthPassword(),
+      password: "test-managed-password",
     });
     const response = await readStatus();
     expect(await response.json()).toEqual({

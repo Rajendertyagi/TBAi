@@ -28,20 +28,15 @@ export const OPENCODE_CONFIG = {
    * The `--port` value that asks the kernel for a free ephemeral port.
    *
    * Kernel assignment removes the allocate-then-release race: the child binds
-   * the port itself and reports the address it actually got. Measured across
-   * every build in the matrix on `minimumVersion`: `--port 0` binds a free
-   * loopback port and prints `server listening on http://127.0.0.1:<port>`.
+   * the port itself and reports the address it actually got in its service
+   * registration file (official `--service` mode, P4 Option B). The manager
+   * reads that address back through `Service.discover()` — never a number it
+   * picked before the spawn.
    */
   kernelAssignedPort: "0",
   /**
-   * Phrase the managed child prints immediately before the URL it is listening
-   * on. Measured identical across every build in the `minimumVersion` matrix:
-   * `server listening on http://127.0.0.1:<port>`.
-   */
-  listeningAnnouncementPrefix: "server listening on",
-  /**
-   * Bound for one pending stdout line inspected for that announcement. A line
-   * longer than this is not an announcement and is dropped rather than split,
+   * Bound for one pending stdout/stderr line retained in the bounded
+   * diagnostic tail. A line longer than this is dropped rather than split,
    * so a secret printed inside it is never retained as a truncated fragment.
    */
   listeningLineMaxBytes: 4_096,
@@ -86,34 +81,18 @@ export const OPENCODE_CONFIG = {
    * rejected. There is no upper version limit for stable releases.
    */
   minimumVersion: "2.2.6",
-  /** Default HTTP Basic username expected by OpenCode V2. */
-  authUsername: "opencode",
   /**
-   * Optional explicit password override; generated credentials are process-local.
+   * Default HTTP Basic username expected by OpenCode V2.
    *
-   * MEASURED AGAINST opencode 2.0.22, both by reading the binary's own source
-   * and by spawning it: the server reads `OPENCODE_PASSWORD` FIRST and only
-   * falls back to `OPENCODE_SERVER_PASSWORD`. Both names work on their own;
-   * when both are set the current name wins. With neither set the server
-   * generates an unrecoverable random password and answers 401 to everything,
-   * including its own readiness probe.
-   *
-   * So the failure is never "the wrong name is unread" - it is the two sides
-   * disagreeing. `createChild` inherits `...process.env`, so when TBAi runs
-   * inside a process that already exports `OPENCODE_PASSWORD` (another OpenCode
-   * server, a terminal it spawned, a test runner), the child inherits THAT
-   * value while TBAi's client sends its own generated one. The managed server
-   * then 401s every request and can never become ready.
-   *
-   * The credential is therefore sent under BOTH names so the server cannot
-   * read a different one than the client sends, and the current name is read
-   * first when honouring an operator override.
+   * The managed password is server-generated (P4 Option B): in official
+   * `--service` mode the server ignores `OPENCODE_PASSWORD` /
+   * `OPENCODE_SERVER_PASSWORD` (measured against 2.5.1: env password → 401,
+   * registration password → 200), generates its own password, and writes it
+   * into its registration file. TBAi generates no credential and sends none
+   * to the child; the endpoint password from `Service.discover()` is the
+   * only managed credential, so client and server cannot disagree.
    */
-  authPasswordEnvVar: "OPENCODE_PASSWORD",
-  /** Legacy in-range name, still honoured as an override source. */
-  authPasswordLegacyEnvVar: "OPENCODE_SERVER_PASSWORD",
-  /** Both names are set to one value so server and client can never disagree. */
-  authPasswordChildEnvVars: ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD"] as const,
+  authUsername: "opencode",
   /** Obsolete external runtime URL; ignored for TBAi runtime selection. */
   serverUrlEnvVar: "OPENCODE_URL",
   /** Obsolete external runtime host; ignored for TBAi runtime selection. */
@@ -187,7 +166,6 @@ export type OpenCodeConfig = {
   readonly readyPollMs: number;
   readonly managedBindHostname: string;
   readonly kernelAssignedPort: string;
-  readonly listeningAnnouncementPrefix: string;
   readonly listeningLineMaxBytes: number;
   readonly readinessProbePath: string;
   readonly databasePathTimeoutMs: number;
@@ -195,9 +173,6 @@ export type OpenCodeConfig = {
   readonly configReadTimeoutMs: number;
   readonly minimumVersion: string;
   readonly authUsername: string;
-  readonly authPasswordEnvVar: string;
-  readonly authPasswordLegacyEnvVar: string;
-  readonly authPasswordChildEnvVars: readonly string[];
   readonly serverUrlEnvVar: string;
   readonly serverHostEnvVar: string;
   readonly serverPortEnvVar: string;

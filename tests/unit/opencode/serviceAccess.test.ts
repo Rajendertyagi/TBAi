@@ -10,9 +10,13 @@ import { OpenCodeOriginMismatchError } from "@/services/opencode/http.ts";
 import { openCodeServerManager } from "@/services/opencode/serverManager.ts";
 import { resolveOpenCodeServiceAccess } from "@/services/opencode/serviceAccess.ts";
 
-type ManagerSeam = { ensureBaseUrl: () => Promise<string> };
+type ManagerSeam = {
+  ensureBaseUrl: () => Promise<string>;
+  getManagedPassword: () => string | null;
+};
 const manager = openCodeServerManager as unknown as ManagerSeam;
 const originalEnsureBaseUrl = manager.ensureBaseUrl;
+const originalGetManagedPassword = manager.getManagedPassword;
 
 let ensureBaseUrlCalls = 0;
 let ensureBaseUrlImpl: () => Promise<string>;
@@ -25,10 +29,14 @@ beforeEach(() => {
     ensureBaseUrlCalls += 1;
     return ensureBaseUrlImpl();
   };
+  // The stubbed manager is "running", so it reports its discovered credential
+  // for fallback transports (P4 Option B).
+  manager.getManagedPassword = () => "test-managed-password";
 });
 
 afterAll(() => {
   manager.ensureBaseUrl = originalEnsureBaseUrl;
+  manager.getManagedPassword = originalGetManagedPassword;
   resetConnectionStateForTests();
 });
 

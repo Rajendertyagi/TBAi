@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { Subprocess } from "bun";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "@/config/opencode.ts";
 import {
   beginShutdown,
@@ -11,9 +14,9 @@ import {
   OpenCodeReadinessCancelledError,
   OpenCodeReadinessTimeoutError,
   OpenCodeServerManager,
+  type OpenCodeManagedDiscovery,
   type ReadinessDeps,
 } from "@/services/opencode/serverManager.ts";
-import type { OpenCodeListeningTarget } from "@/services/opencode/listening.ts";
 import type { OpenCodeCompatibilityAssessment } from "@/services/opencode/compatibility.ts";
 import type { OpenCodeShutdownResult } from "@/services/opencode/connectionState.ts";
 
@@ -23,8 +26,14 @@ const NO_DATABASE_LEASE: OpenCodeDatabaseLease = {
   release: () => undefined,
 };
 
+/** Isolated server home: the managed profile registration lives under it. */
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "tbai-managed-lifecycle-home-"));
+/** The credential the fake discovery seam reports (P4 Option B). */
+const TEST_MANAGED_PASSWORD = "test-managed-password";
+
 const TEST_CONFIG: OpenCodeConfig = {
   ...OPENCODE_CONFIG,
+  serverHomeDir: TEST_HOME,
   startupTimeoutMs: 100,
   readyPollMs: 5,
   opencodeChildStopGraceMs: 10,
@@ -138,7 +147,6 @@ class TestManager extends OpenCodeServerManager {
     return "/fake/opencode";
   }
 
-  protected override async publishManagedRegistration(): Promise<void> {}
   protected override async removeOwnedRegistration(): Promise<boolean> {
     return false;
   }
@@ -150,12 +158,14 @@ class TestManager extends OpenCodeServerManager {
     return child as unknown as Subprocess;
   }
 
-  protected override async awaitListening(
-    _discovery: unknown,
-    child: Subprocess,
-  ): Promise<OpenCodeListeningTarget> {
+  protected override async awaitDiscovery(child: Subprocess): Promise<OpenCodeManagedDiscovery> {
     const fake = child as unknown as FakeChild;
-    return { baseUrl: `http://127.0.0.1:${fake.port}`, port: fake.port };
+    return {
+      baseUrl: `http://127.0.0.1:${fake.port}`,
+      port: fake.port,
+      password: TEST_MANAGED_PASSWORD,
+      pid: fake.pid,
+    };
   }
 
   protected override async awaitManagedCapabilities(): Promise<OpenCodeCompatibilityAssessment> {
@@ -233,6 +243,7 @@ afterEach(async () => {
     }
     m.stopAll();
   }
+  fs.rmSync(TEST_HOME, { recursive: true, force: true });
   resetConnectionStateForTests();
 });
 

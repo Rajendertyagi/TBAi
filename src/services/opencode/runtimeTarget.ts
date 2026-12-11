@@ -83,11 +83,13 @@ export async function resolveOpenCodeRuntimeTarget(
   const published = publishedState.target;
   if (published.mode === "managed") return captureInstalled(published);
 
+  const password = openCodeServerManager.getManagedPassword();
+  if (password === null) throw new OpenCodeNotReadyError();
   return Object.freeze<OpenCodeRuntimeTarget>({
     mode: "managed",
     targetRevision: publishedState.revision,
     baseUrl,
-    transport: createManagedFallbackTransport(baseUrl),
+    transport: createManagedFallbackTransport(baseUrl, password),
     capabilities: null,
     profileId: DEFAULT_PROFILE_ID,
   });

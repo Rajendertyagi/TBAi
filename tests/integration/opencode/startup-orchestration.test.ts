@@ -6,7 +6,6 @@ import {
   readConnectionState,
   resetConnectionStateForTests,
 } from "@/services/opencode/connectionState.ts";
-import { getOpenCodeAuthPassword } from "@/services/opencode/runtime.ts";
 import {
   resetOpenCodeRuntimeStartupForTests,
   startOpenCodeRuntime,
@@ -32,7 +31,7 @@ describe("managed-only startup", () => {
       disabled: false,
       startManaged: async () => {
         starts += 1;
-        installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+        installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
         return MANAGED_URL;
       },
     });
@@ -81,7 +80,7 @@ describe("managed-only startup", () => {
       },
       startManaged: async () => {
         starts += 1;
-        installManagedTarget({ baseUrl: MANAGED_URL, password: getOpenCodeAuthPassword() });
+        installManagedTarget({ baseUrl: MANAGED_URL, password: "test-managed-password" });
         return MANAGED_URL;
       },
     });

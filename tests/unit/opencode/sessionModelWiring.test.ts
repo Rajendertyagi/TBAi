@@ -51,7 +51,10 @@ function install() {
     }),
   }));
   mock.module("@/services/opencode/serverManager", () => ({
-    openCodeServerManager: { ensureBaseUrl: async () => "http://127.0.0.1:0" },
+    openCodeServerManager: {
+      ensureBaseUrl: async () => "http://127.0.0.1:0",
+      getManagedPassword: () => "test-managed-password",
+    },
   }));
   mock.module("@/services/opencode/capabilities", () => ({
     getOpenCodeCapabilities: async () => ({

@@ -68,6 +68,7 @@ function install() {
   mock.module("@/services/opencode/serverManager", () => ({
     openCodeServerManager: {
       ensureBaseUrl: async () => "http://127.0.0.1:0",
+      getManagedPassword: () => "test-managed-password",
       msSinceReady: () => sinceReadyMs,
     },
   }));

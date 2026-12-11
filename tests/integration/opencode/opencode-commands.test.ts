@@ -40,8 +40,14 @@ const fixtureServer = Bun.serve({
 
 const fixtureBaseUrl = `http://127.0.0.1:${fixtureServer.port}`;
 const originalEnsureBaseUrl = openCodeServerManager.ensureBaseUrl;
+const originalGetManagedPassword = openCodeServerManager.getManagedPassword;
 (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
   async () => fixtureBaseUrl;
+// The stubbed manager is "running", so it reports its discovered credential
+// for fallback transports (P4 Option B).
+(
+  openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+).getManagedPassword = () => "test-managed-password";
 
 const { default: openCodeApp } = await import("@/routes/opencode.ts");
 
@@ -53,6 +59,9 @@ afterAll(() => {
   fixtureServer.stop(true);
   (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
     originalEnsureBaseUrl;
+  (
+    openCodeServerManager as unknown as { getManagedPassword: () => string | null }
+  ).getManagedPassword = originalGetManagedPassword;
 });
 
 describe("GET /api/opencode/commands", () => {

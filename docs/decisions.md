@@ -9136,3 +9136,80 @@ ordering only.
 - **Alternatives rejected:** exact pin `5.0.1` (diverges from the prior caret style and freezes patch fixes); `c.req.json<T>()` type assertions at the raw sites (asserts instead of validating); adopting Hono 5 features (`defineHandler`, JSX signals) in a migration phase.
 - **Consequences:** No-key `c.req.query()` (`src/routes/chat/index.ts` stream-status) needed no schema change - `streamStatusQuerySchema` fields are already optional strings and Zod accepts the widened record. No unguarded `c.json(undefined)` site exists: every dynamic `c.json(var)` is preceded by a not-found guard or returns a by-construction defined value. No non-Error throws exist in routes; `app.onError` already classifies via `normalizeError`, which records `err.cause` type. No mixed body reads (`json()` + `text()` in one handler) and no `cloneRawRequest` usage. No runtime-adapter imports (`Bun.serve` direct; only `hono/cors` subpath). Wildcard catch-alls (`app.get("*")` SPA fallback, OpenCode proxy `app.all("*")`) verified by the full suite and live smoke. Two audit minors were closed/recorded: `src/routes/tools.ts` maps an `undefined` tool output to JSON `null` (Hono 5 throws on `c.json(undefined)`) with unit tests proving the guard; and the `folders.ts` guards turn a JSON literal `null` body into a clean 4xx (or empty preview) instead of v4's 500 - an intentional improvement for a degenerate input, not a regression for real clients.
 - **Verification:** `bun run typecheck` exit 0 (5 projects), `bun run lint` exit 0, `bun run format:check` exit 0, `bun run build:backend` exit 0 (Tauri sidecar compile), `bun run test` 6189 pass / 88 skip / 0 fail (488 files), plus live route smoke under Hono 5. `bun run verify` exit 0 (orchestrator; 897 DOM tests pass, 0 fail).
+
+## 2026-12-11 - OpenCode official-API alignment P4: Service.discover for the managed profile, TBAi keeps the spawn (B1 reversal, D6, O1 Option B)
+
+**Context.** P1-P3 aligned `@opencode/client` to 2.5.1, moved auth headers to
+official `Service.headers`, and moved adopted-service discovery to official
+`Service.discover` (reversing B1 for the read path). P4 was to move managed
+start/stop to `Service.ensure`/`stop`. D6 required proving the official
+spawn's Windows process-ownership semantics first, from the installed
+2.5.1 package (`dist/promise/service.js` and its chunks):
+
+- `ensure` spawns via `node:child_process` with `detached: true`,
+  `windowsHide: true`, `stdio: ["ignore", "ignore", "pipe"]`, no `cwd`
+  option, then `child.unref()` (`service-timing-ap5h3tdn.js:7-12,34`).
+  Empirically under Bun, such a child **breaks away from a kill-on-close
+  job and survives its parent's death** (attached control dies; detached
+  official-style child survives). There is also no suspended-create or
+  job-assignment hook, so TBAi's per-instance job and fail-closed
+  escape check cannot be applied to an official spawn at all.
+- `stop` re-reads the registration file, requires id+version+url+pid
+  equality, SIGTERMs then SIGKILLs the file's pid, and removes the file
+  (`promise/service.js:116-176`). The client never writes the Info file;
+  the server writes it in `--service` mode. In that mode the server
+  **ignores `OPENCODE_PASSWORD`/`OPENCODE_SERVER_PASSWORD`** (measured:
+  env password -> 401, registration password -> 200), generates its own
+  password, and writes url/pid/password/version/id to the registration
+  file under its `XDG_STATE_HOME`.
+
+**Decision (O1 = Option B).** TBAi keeps owning the managed child process
+itself — suspended-into-job spawn on Windows, `cwd = serverHomeDir`, DB
+lease, capability gate, bounded restart — but starts it in official
+`--service` mode with a TBAi-exclusive profile `XDG_STATE_HOME`, so the
+server writes its registration to a TBAi-owned profile file
+(`<serverHomeDir>/state/opencode/service.json`), never the shared default
+other clients use. The endpoint and its server-generated password come
+from official `Service.discover({file, version})`, gated first by a
+pid-identity read of the profile file: discovery is only probed when the
+file names the exact child TBAi spawned. `Service.ensure`/`Service.stop`
+are never called for the managed profile (a source guard test pins this);
+adopted services remain read-only `discover` (R3).
+
+Stop/cleanup semantics: termination is via the owned child handle/job
+(SIGTERM, bounded wait, SIGKILL — unchanged), never via a pid read from a
+file. The server-written registration is removed afterwards only when it
+still names the owned pid+origin (`removeOpenCodeRegistrationIfOwned`):
+owned alive -> stop then remove; owned dead -> remove the stale file;
+foreign file -> never stopped, never removed.
+
+Password migration: TBAi no longer generates a managed credential.
+`getOpenCodeAuthPassword`/`getOpenCodeAuthMetadata`/
+`getOpenCodeAuthHeaders` and the `authPassword*` config are deleted. The
+discovered endpoint password flows through the start record to
+`installManagedTarget`, the readiness probe, and the capability gate;
+fallback transports take it from `openCodeServerManager.getManagedPassword()`
+and fail closed (`OpenCodeNotReadyError`) when no child is running. The
+origin binding and gated transport are unchanged.
+
+Deleted as truly replaced: the stdout listening-announcement machinery
+(`listening.ts` discovery/validation; the redaction/line-split helpers
+moved into `serverManager.ts` for diagnostics), the hand-written
+registration publish path (`writeOpenCodeRegistration` and its record
+types — the server owns the write now), and the dead config
+(`listeningAnnouncementPrefix`, `authPassword*`). What remains
+hand-rolled, deliberately: process ownership (job object, suspended
+spawn, escape check) because the official spawn defeats kill-on-close
+(D6 evidence above), plus TBAi policy (profile selection, version floor,
+loopback gate, DB lease, restart budget).
+
+**Evidence.** `bun test --isolate tests/unit/opencode
+tests/integration/opencode --timeout=30000`: 857 pass / 86 skip / 0 fail
+(943 tests, 78 files); `bun run typecheck`, `bun run lint`,
+`bun run format:check` exit 0. Live smoke against the real 2.5.1 binary
+(isolated DATA_DIR/XDG): start -> discovered endpoint + password,
+registration pid/url/password match, wrong password 401; external kill ->
+manager auto-restart on a new pid/port serving 200; grandchild manager
+hard-killed -> its OpenCode child died with it (kill-on-close preserved);
+clean shutdown -> child dead, owned registration removed, shared default
+registration untouched.

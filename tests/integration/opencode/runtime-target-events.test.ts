@@ -8,7 +8,6 @@ import {
   subscribeRuntimeTargetChanges,
   type OpenCodeRuntimeTargetChange,
 } from "@/services/opencode/connectionState.ts";
-import { getOpenCodeAuthPassword } from "@/services/opencode/runtime.ts";
 
 const { default: openCodeApp } = await import("@/routes/opencode.ts");
 
@@ -64,7 +63,7 @@ describe("OpenCode runtime target lifecycle notifications", () => {
     try {
       const managedId = installManagedTarget({
         baseUrl: "http://127.0.0.1:4096",
-        password: getOpenCodeAuthPassword(),
+        password: "test-managed-password",
       });
       expect(seen.at(-1)).toEqual({
         backendInstanceId,
@@ -83,7 +82,7 @@ describe("OpenCode runtime target lifecycle notifications", () => {
 
       const restoredId = installManagedTarget({
         baseUrl: "http://127.0.0.1:4097",
-        password: getOpenCodeAuthPassword(),
+        password: "test-managed-password",
       });
       expect(seen.at(-1)).toEqual({
         backendInstanceId,
@@ -124,12 +123,12 @@ describe("OpenCode runtime target lifecycle notifications", () => {
 
       const managedId = installManagedTarget({
         baseUrl: "http://127.0.0.1:4096",
-        password: getOpenCodeAuthPassword(),
+        password: "test-managed-password",
       });
       clearTarget();
       const restoredId = installManagedTarget({
         baseUrl: "http://127.0.0.1:4097",
-        password: getOpenCodeAuthPassword(),
+        password: "test-managed-password",
       });
 
       const changes = await readSseEvents(reader, 3, state);
@@ -188,7 +187,7 @@ describe("OpenCode runtime target lifecycle notifications", () => {
 
         const managedId = installManagedTarget({
           baseUrl: `http://127.0.0.1:${4100 + i}`,
-          password: getOpenCodeAuthPassword(),
+          password: "test-managed-password",
         });
         clearTarget();
 
@@ -203,7 +202,7 @@ describe("OpenCode runtime target lifecycle notifications", () => {
           expect(initialData.backendInstanceId).toBe(readBackendInstanceId());
           const nextId = installManagedTarget({
             baseUrl: `http://127.0.0.1:${4200 + i}`,
-            password: getOpenCodeAuthPassword(),
+            password: "test-managed-password",
           });
           const changes = await readSseEvents(reader, 1, state);
           expect(parseSseData(changes, "opencode.runtime_target")[0]).toEqual({
@@ -308,7 +307,7 @@ describe("OpenCode runtime target lifecycle notifications", () => {
           const snapData = parseSseData(snap, "opencode.runtime_target")[0] as any;
           const nextId = installManagedTarget({
             baseUrl: `http://127.0.0.1:${4400 + i}`,
-            password: getOpenCodeAuthPassword(),
+            password: "test-managed-password",
           });
           const changes = await readSseEvents(reader2, 1, state2);
           const changeData = parseSseData(changes, "opencode.runtime_target");
@@ -356,7 +355,7 @@ describe("OpenCode runtime target lifecycle notifications", () => {
 
     const managedId = installManagedTarget({
       baseUrl: "http://127.0.0.1:4300",
-      password: getOpenCodeAuthPassword(),
+      password: "test-managed-password",
     });
     const followup = await openCodeApp.request("http://localhost/runtime/events");
     if (!followup.body) throw new Error("missing SSE body");

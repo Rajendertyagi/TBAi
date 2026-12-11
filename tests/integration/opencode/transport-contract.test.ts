@@ -10,14 +10,13 @@ import {
   installManagedTarget,
   resetConnectionStateForTests,
 } from "@/services/opencode/connectionState.ts";
-import { getOpenCodeAuthPassword } from "@/services/opencode/runtime.ts";
 import { openCodeServerManager } from "@/services/opencode/serverManager.ts";
 
 /**
  * Managed-only transport contract: captured context is what reaches the wire.
  */
 
-const MANAGED_PASSWORD = getOpenCodeAuthPassword();
+const MANAGED_PASSWORD = "test-managed-password";
 const MANAGED_AUTHORIZATION = `Basic ${Buffer.from(
   `${OPENCODE_CONFIG.authUsername}:${MANAGED_PASSWORD}`,
 ).toString("base64")}`;

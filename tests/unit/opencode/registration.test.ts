@@ -17,11 +17,13 @@ import { REPO_ROOT } from "../../helpers/repo-root";
 import { stripComments } from "../../helpers/web/source-scope";
 import {
   OpenCodeRegistrationRefusalError,
+  managedProfileStateHomeDir,
+  managedRegistrationFilePath,
+  readManagedRegistrationIdentity,
   readOpenCodeRegistration,
   registrationFilenameForChannel,
   removeOpenCodeRegistrationIfOwned,
   resolveRegistrationPath,
-  writeOpenCodeRegistration,
   type OpenCodeRegistrationReadOptions,
   type OpenCodeRegistrationRefusalCode,
 } from "@/services/opencode/registration.ts";
@@ -580,7 +582,7 @@ describe("BT10 — non-regular files", () => {
   });
 });
 
-describe("BT11 — official discovery only, managed publication unchanged", () => {
+describe("BT11 — official discovery only, server-written managed registration", () => {
   it("uses Service.discover behind the narrow gate, never ensure/stop, and no full validator", () => {
     const source = stripComments(
       readFileSync(path.join(REPO_ROOT, "src/services/opencode/registration.ts"), "utf8"),
@@ -592,10 +594,25 @@ describe("BT11 — official discovery only, managed publication unchanged", () =
     expect(source).not.toContain("Service.ensure");
     expect(source).not.toContain("Service.stop");
     expect(source).not.toContain("validateRegistration");
-    // Managed publication is atomic (temp file + rename) and cleanup is ownership-guarded.
-    expect(source).toContain("writeOpenCodeRegistration");
+    // P4 Option B: TBAi never writes a registration record — the `--service`
+    // server writes its own into the TBAi profile file. Cleanup stays
+    // ownership-guarded, and the managed identity is read back via the gate.
+    expect(source).not.toContain("writeOpenCodeRegistration");
     expect(source).toContain("removeOpenCodeRegistrationIfOwned");
-    expect(source).toContain("fs.rename(tmp, file)");
+    expect(source).toContain("readManagedRegistrationIdentity");
+  });
+
+  it("keeps TBAi's own spawn: the manager discovers but never ensures/stops", () => {
+    // D6/O1 (Option B): official `Service.ensure` spawns detached+unref,
+    // which breaks the Windows kill-on-close job guarantee, so the manager
+    // must spawn the child itself and use Service only for discovery.
+    const source = stripComments(
+      readFileSync(path.join(REPO_ROOT, "src/services/opencode/serverManager.ts"), "utf8"),
+    );
+    expect(source).toContain("Service.discover");
+    expect(source).not.toContain("Service.ensure");
+    expect(source).not.toContain("Service.stop");
+    expect(source).toContain("spawnSuspendedIntoJob");
   });
 });
 
@@ -665,75 +682,46 @@ describe("gate deadline and handle lifecycle", () => {
   });
 });
 
-describe("writeOpenCodeRegistration", () => {
-  it("writes valid JSON atomically with 0600 mode", async () => {
-    const file = path.join(root, "state", "opencode", "service.json");
-    const written = await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: PID, password: PASSWORD, version: VERSION, id: "svc-1" },
-      { path: file },
+describe("managed profile identity (P4 Option B)", () => {
+  it("derives the profile file from serverHomeDir, never the shared default", () => {
+    const config = { ...OPENCODE_CONFIG, serverHomeDir: path.join(root, "home") };
+    expect(managedProfileStateHomeDir(config)).toBe(path.join(root, "home", "state"));
+    expect(managedRegistrationFilePath(config)).toBe(
+      path.join(root, "home", "state", "opencode", "service.json"),
     );
+    expect(managedRegistrationFilePath(config)).not.toBe(resolveRegistrationPath({ config }));
+  });
 
-    expect(written).toEqual({
-      path: file,
-      origin: ORIGIN,
-      pid: PID,
-      password: PASSWORD,
-      version: VERSION,
-      id: "svc-1",
-    });
-    const raw = readFileSync(file, "utf8");
-    expect(JSON.parse(raw)).toEqual({
+  it("reads pid, canonical origin, and id from a server-written record", async () => {
+    const file = writeRecord("identity.json", {
       url: ORIGIN,
       pid: PID,
       password: PASSWORD,
       version: VERSION,
       id: "svc-1",
     });
-    if (process.platform !== "win32") {
-      const mode = lstatSync(file).mode & 0o777;
-      expect(mode).toBe(0o600);
-    }
-    // No temp files left behind in the target directory.
-    const entries = await fs.readdir(path.dirname(file));
-    expect(entries).toEqual(["service.json"]);
+    const identity = await readManagedRegistrationIdentity(file);
+    expect(identity).toEqual({ pid: PID, origin: ORIGIN, id: "svc-1" });
   });
 
-  it("enforces valid positive PID, loopback origin, non-empty password, and stable version", async () => {
-    const file = path.join(root, "bad.json");
-    const cases: Array<[Record<string, unknown>, OpenCodeRegistrationRefusalCode]> = [
-      [
-        { origin: ORIGIN, pid: 0, password: PASSWORD, version: VERSION },
-        "registration_invalid_pid",
-      ],
-      [
-        { origin: ORIGIN, pid: -1, password: PASSWORD, version: VERSION },
-        "registration_invalid_pid",
-      ],
-      [
-        { origin: ORIGIN, pid: 1.5, password: PASSWORD, version: VERSION },
-        "registration_invalid_pid",
-      ],
-      [
-        { origin: "http://10.0.0.5:4096", pid: PID, password: PASSWORD, version: VERSION },
-        "registration_non_loopback",
-      ],
-      [{ origin: ORIGIN, pid: PID, password: "", version: VERSION }, "missing_credential"],
-      [{ origin: ORIGIN, pid: PID, password: "   ", version: VERSION }, "missing_credential"],
-      [
-        { origin: ORIGIN, pid: PID, password: PASSWORD, version: "latest" },
-        "registration_unsupported_version",
-      ],
-      [
-        { origin: ORIGIN, pid: PID, password: PASSWORD, version: "2.2.6-beta.1" },
-        "registration_unsupported_version",
-      ],
-    ];
+  it("refuses an unusable pid and a non-loopback origin", async () => {
+    const badPid = writeRecord("identity-bad-pid.json", {
+      url: ORIGIN,
+      pid: 0,
+      password: PASSWORD,
+      version: VERSION,
+    });
+    const pidError = await refusalOf(readManagedRegistrationIdentity(badPid));
+    expect(pidError.refusal).toBe("registration_invalid_pid");
 
-    for (const [input, expected] of cases) {
-      const error = await refusalOf(writeOpenCodeRegistration(input as never, { path: file }));
-      expect(error).toBeInstanceOf(OpenCodeRegistrationRefusalError);
-      expect(error.refusal).toBe(expected);
-    }
+    const nonLoopback = writeRecord("identity-non-loopback.json", {
+      url: "http://10.0.0.5:4096",
+      pid: PID,
+      password: PASSWORD,
+      version: VERSION,
+    });
+    const originError = await refusalOf(readManagedRegistrationIdentity(nonLoopback));
+    expect(originError.refusal).toBe("registration_non_loopback");
   });
 });
 
@@ -748,10 +736,13 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
 
   it("owned alive: removes when the file pid equals the owned live pid and the origin matches", async () => {
     const file = path.join(root, "owned-alive.json");
-    await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: process.pid, password: PASSWORD, version: VERSION, id: "svc-1" },
-      { path: file },
-    );
+    writeRecord("owned-alive.json", {
+      url: ORIGIN,
+      pid: process.pid,
+      password: PASSWORD,
+      version: VERSION,
+      id: "svc-1",
+    });
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,
@@ -766,10 +757,12 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
   it("owned dead: removes when the file pid equals the owned pid and that child has already exited", async () => {
     const pid = await deadPid();
     const file = path.join(root, "owned-dead.json");
-    await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid, password: PASSWORD, version: VERSION },
-      { path: file },
-    );
+    writeRecord("owned-dead.json", {
+      url: ORIGIN,
+      pid,
+      password: PASSWORD,
+      version: VERSION,
+    });
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,
@@ -783,10 +776,12 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
   it("foreign alive: leaves the file when it names a live pid TBAi does not own, even at the same origin", async () => {
     const owned = await deadPid();
     const file = path.join(root, "foreign-alive.json");
-    await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: process.pid, password: PASSWORD, version: VERSION },
-      { path: file },
-    );
+    writeRecord("foreign-alive.json", {
+      url: ORIGIN,
+      pid: process.pid,
+      password: PASSWORD,
+      version: VERSION,
+    });
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,
@@ -802,10 +797,12 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
     let foreign = await deadPid();
     while (foreign === owned) foreign = await deadPid();
     const file = path.join(root, "foreign-dead.json");
-    await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: foreign, password: PASSWORD, version: VERSION },
-      { path: file },
-    );
+    writeRecord("foreign-dead.json", {
+      url: ORIGIN,
+      pid: foreign,
+      password: PASSWORD,
+      version: VERSION,
+    });
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,
@@ -818,10 +815,13 @@ describe("removeOpenCodeRegistrationIfOwned", () => {
 
   it("leaves the file untouched when the origin does not match", async () => {
     const file = path.join(root, "foreign-origin.json");
-    await writeOpenCodeRegistration(
-      { origin: ORIGIN, pid: PID, password: PASSWORD, version: VERSION, id: "svc-1" },
-      { path: file },
-    );
+    writeRecord("foreign-origin.json", {
+      url: ORIGIN,
+      pid: PID,
+      password: PASSWORD,
+      version: VERSION,
+      id: "svc-1",
+    });
 
     const removed = await removeOpenCodeRegistrationIfOwned({
       path: file,

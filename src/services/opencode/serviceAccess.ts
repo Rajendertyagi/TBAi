@@ -76,9 +76,11 @@ export async function resolveOpenCodeServiceAccess(
     return captureInstalledAccess(LOCAL_OWNER);
   }
 
+  const password = openCodeServerManager.getManagedPassword();
+  if (password === null) throw new OpenCodeNotReadyError();
   return Object.freeze({
     owner: LOCAL_OWNER,
     baseUrl,
-    transport: createManagedFallbackTransport(baseUrl),
+    transport: createManagedFallbackTransport(baseUrl, password),
   });
 }

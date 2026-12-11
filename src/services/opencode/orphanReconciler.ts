@@ -6,7 +6,7 @@ import {
   type OpenCodeOrphanRecord,
 } from "../storage/opencodeSessionOrphans";
 import { createOpenCodeClient, type OpenCodeClient } from "./client";
-import { createManagedFallbackTransport } from "./connectionState";
+import { createManagedFallbackTransport, OpenCodeNotReadyError } from "./connectionState";
 import { canonicalizeServiceOwner, LOCAL_HISTORY_OWNER } from "./historyBoundary";
 import type { OpenCodeTransport } from "./http";
 import { openCodeServerManager } from "./serverManager";
@@ -734,9 +734,13 @@ export const openCodeOrphanReconcilerDeps: OpenCodeOrphanReconcilerDeps = {
   // raw header record is never handed to it.
   defer: (conversationId, sessionId, untilMs) =>
     opencodeOrphanService.deferOrphanedSession(conversationId, sessionId, untilMs),
-  createClient: (baseUrl, directory, transport) =>
-    createOpenCodeClient(baseUrl, {
+  createClient: (baseUrl, directory, transport) => {
+    if (transport !== undefined) return createOpenCodeClient(baseUrl, { directory, transport });
+    const password = openCodeServerManager.getManagedPassword();
+    if (password === null) throw new OpenCodeNotReadyError();
+    return createOpenCodeClient(baseUrl, {
       directory,
-      transport: transport ?? createManagedFallbackTransport(baseUrl),
-    }),
+      transport: createManagedFallbackTransport(baseUrl, password),
+    });
+  },
 };

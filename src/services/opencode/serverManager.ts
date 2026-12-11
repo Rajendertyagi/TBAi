@@ -1,10 +1,10 @@
 ﻿import { spawn, type Subprocess } from "bun";
 import fs from "node:fs";
+import path from "node:path";
+import { Service } from "@opencode/client/service";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../config/opencode";
 import {
-  getOpenCodeAuthHeaders,
-  getOpenCodeAuthMetadata,
-  getOpenCodeAuthPassword,
+  buildOpenCodeBasicAuthHeader,
   isSupportedOpenCodeVersion,
   resolveAndValidateManagedBinary,
 } from "./runtime";
@@ -23,12 +23,13 @@ import {
   type NativeHandle,
 } from "../process-ownership";
 import {
-  createOpenCodeListeningDiscovery,
-  redactServerAnnouncementLine,
-  splitCompleteLines,
-  type OpenCodeListeningDiscovery,
-  type OpenCodeListeningTarget,
-} from "./listening";
+  managedProfileStateHomeDir,
+  managedRegistrationFilePath,
+  parseRegistrationOrigin,
+  readManagedRegistrationIdentity,
+  removeOpenCodeRegistrationIfOwned,
+  type OpenCodeRegistrationOwnership,
+} from "./registration";
 import {
   OpenCodeCapabilityRefusedError,
   lazyCapabilityRegistry,
@@ -44,16 +45,32 @@ import {
   type ManagedChildStopProvider,
   type OpenCodeShutdownResult,
 } from "./connectionState";
-import {
-  removeOpenCodeRegistrationIfOwned,
-  writeOpenCodeRegistration,
-  type OpenCodeRegistrationOwnership,
-} from "./registration";
-
 /** Appends a chunk to a bounded tail buffer, keeping only the last `maxBytes`. Pure. */
 export function appendTail(tail: string, chunk: string, maxBytes: number): string {
   const next = tail + chunk;
   return next.length <= maxBytes ? next : next.slice(next.length - maxBytes);
+}
+
+const SERVER_PASSWORD_ANNOUNCEMENT = /\bserver password\b.*$/i;
+const REDACTED_PASSWORD_ANNOUNCEMENT = "server password [redacted]";
+
+/**
+ * Removes a server-generated password from one captured stdout/stderr line.
+ *
+ * `opencode serve` may print `server password <token>` on its output stream,
+ * and the stream lands in the bounded diagnostic tail. The line is retained
+ * for exit diagnostics, so the value is replaced rather than the whole line
+ * dropped: its presence is useful, the secret is not. Pure.
+ */
+export function redactServerAnnouncementLine(line: string): string {
+  return line.replace(SERVER_PASSWORD_ANNOUNCEMENT, REDACTED_PASSWORD_ANNOUNCEMENT);
+}
+
+/** Splits accumulated text into complete lines, returning the unterminated rest. Pure. */
+export function splitCompleteLines(buffer: string): { lines: string[]; rest: string } {
+  const lines = buffer.split("\n");
+  const rest = lines.pop() ?? "";
+  return { lines: lines.map((line) => line.replace(/\r$/, "")), rest };
 }
 
 /** Waits for a child to exit, bounded, without throwing on an already-closed pipe. */
@@ -72,11 +89,17 @@ async function waitForExit(child: Subprocess, timeoutMs: number): Promise<void> 
 /**
  * Builds the argv for `opencode serve`. Pure.
  *
- * The child is told to bind loopback only, and to ask the kernel for a free
- * port (`--port 0`) instead of accepting a port this process allocated and
- * released. The port the server actually bound is read back from the child's
- * own announcement (see `listening.ts`), so no other process can win the port
- * between selection and bind.
+ * The child runs in official service mode (`--service`, P4 Option B): it
+ * binds loopback only, asks the kernel for a free port (`--port 0`) instead
+ * of accepting a port this process allocated and released, generates its
+ * own password, and writes its registration file (url, pid, password,
+ * version) into the TBAi profile state home named by its environment. The
+ * manager reads the address it actually bound back through
+ * `Service.discover()`, so no other process can win the port between
+ * selection and bind. TBAi still spawns and owns the child itself
+ * (suspended-into-job on Windows) — `Service.ensure` is never called,
+ * because its detached spawn would break the kill-on-close guarantee
+ * (D6 evidence in `docs/decisions.md`).
  */
 export function buildOpenCodeServeArgs(
   binary: string = OPENCODE_CONFIG.binaryName,
@@ -85,6 +108,7 @@ export function buildOpenCodeServeArgs(
   const args = [
     binary,
     "serve",
+    "--service",
     "--port",
     config.kernelAssignedPort,
     "--hostname",
@@ -129,61 +153,99 @@ export class OpenCodeReadinessCancelledError extends Error {
   }
 }
 
-/** Thrown when the child never announces the loopback address it bound. */
-export class OpenCodeListeningTimeoutError extends Error {
+/** Thrown when no usable managed endpoint is discovered within the budget. */
+export class OpenCodeDiscoveryTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
-    super(`OpenCode did not announce a listening URL within ${timeoutMs}ms`);
-    this.name = "OpenCodeListeningTimeoutError";
+    super(`OpenCode service endpoint was not discovered within ${timeoutMs}ms`);
+    this.name = "OpenCodeDiscoveryTimeoutError";
   }
 }
 
-/** Inputs for {@link waitForListening}. */
-export interface ListeningDeps {
-  readonly discovery: OpenCodeListeningDiscovery;
-  readonly timeoutMs: number;
+/** The endpoint the managed child registered for itself, proven to be ours. */
+export interface OpenCodeManagedDiscovery {
+  readonly baseUrl: string;
+  readonly port: number;
+  /** The server-generated credential from its registration file. Never logged. */
+  readonly password: string;
+  /** Registration pid, verified equal to the spawned child's pid. */
+  readonly pid: number;
+  readonly registrationId?: string;
+}
+
+/** Inputs for {@link waitForManagedDiscovery}. */
+export interface ManagedDiscoveryDeps {
+  /** The TBAi-profile registration file the child writes. */
+  readonly file: string;
+  readonly config: OpenCodeConfig;
+  /** Pid of the child this manager spawned; the file must name it. */
+  readonly expectedPid: number;
   readonly getStopping: () => boolean;
   /** Resolves with the process exit code when the child exits first. */
   readonly exited: Promise<number>;
 }
 
 /**
- * Waits for the spawned child to announce its listening URL, bounded.
+ * Waits until the managed child's own registration proves its endpoint.
  *
- * The announcement is the only source of the address; nothing here guesses a
- * port. The wait races three outcomes: the validated announcement, early
- * process exit, and the startup budget. Shutdown during the wait is reported
- * as cancellation rather than as a missing announcement, because the manager,
- * not the child, ended the attempt.
+ * The registration file is the only source of the address; nothing here
+ * guesses a port. Each round first reads the file identity through the
+ * narrow gate and only probes with `Service.discover()` when the file
+ * names the exact child this manager spawned (`expectedPid`) — a stale or
+ * foreign file is never probed, so no credential is ever sent to an
+ * endpoint TBAi did not start. The discovered endpoint must still match
+ * the gated identity's canonical origin and carry a usable credential.
+ * The wait races early process exit and shutdown against the startup
+ * budget; shutdown is reported as cancellation, because the manager, not
+ * the child, ended the attempt.
  *
- * @throws {OpenCodeProcessExitedError} when the child exits before announcing.
- * @throws {OpenCodeListeningTimeoutError} when the budget elapses first.
+ * @throws {OpenCodeProcessExitedError} when the child exits first.
+ * @throws {OpenCodeDiscoveryTimeoutError} when the budget elapses first.
  * @throws {OpenCodeReadinessCancelledError} when shutdown begins.
- * @throws {OpenCodeListeningUrlError | OpenCodeListeningConflictError |
- *   OpenCodeListeningMissingError} from the discovery itself.
  */
-export async function waitForListening(deps: ListeningDeps): Promise<OpenCodeListeningTarget> {
+export async function waitForManagedDiscovery(
+  deps: ManagedDiscoveryDeps,
+): Promise<OpenCodeManagedDiscovery> {
+  const { config } = deps;
+  const deadline = Date.now() + config.startupTimeoutMs;
   const exitRejection = deps.exited.then((code) => {
     throw new OpenCodeProcessExitedError(code ?? -1);
   });
-  // The announcement usually wins the race; the exit promise still settles
-  // later, so its rejection is marked handled here.
+  // Discovery usually wins the race; the exit promise still settles later,
+  // so its rejection is marked handled here.
   void exitRejection.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new OpenCodeListeningTimeoutError(deps.timeoutMs)),
-      deps.timeoutMs,
-    );
-  });
-  try {
-    const target = await Promise.race([deps.discovery.promise, exitRejection, timeout]);
+  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  for (;;) {
     if (deps.getStopping()) throw new OpenCodeReadinessCancelledError();
-    return target;
-  } catch (error) {
+    const identity = await readManagedRegistrationIdentity(deps.file, config).catch(() => null);
+    if (identity !== null && identity.pid === deps.expectedPid) {
+      const endpoint = await Promise.race([
+        Service.discover({
+          file: deps.file,
+          version: (candidate) => isSupportedOpenCodeVersion(candidate, config),
+        }),
+        exitRejection,
+      ]);
+      const password = endpoint?.auth?.password;
+      if (endpoint !== undefined && password !== undefined && password.trim() !== "") {
+        const origin = parseRegistrationOrigin(endpoint.url);
+        const port = Number(new URL(origin).port);
+        if (origin === identity.origin && Number.isInteger(port) && port > 0) {
+          return Object.freeze({
+            baseUrl: origin,
+            port,
+            password,
+            pid: identity.pid,
+            ...(identity.id ? { registrationId: identity.id } : {}),
+          });
+        }
+      }
+    }
     if (deps.getStopping()) throw new OpenCodeReadinessCancelledError();
-    throw error;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    if (Date.now() >= deadline) {
+      throw new OpenCodeDiscoveryTimeoutError(config.startupTimeoutMs);
+    }
+    await Promise.race([sleep(config.readyPollMs), exitRejection]);
   }
 }
 
@@ -353,6 +415,8 @@ export interface ManagedStartHandle {
   readonly startId: number;
   readonly promise: Promise<string>;
   child(): Subprocess | null;
+  /** The discovered endpoint password for this start, once fulfilled. */
+  password(): string | null;
   deliverable(): boolean;
   release(): void;
 }
@@ -412,6 +476,8 @@ interface StartRecord {
   state: ManagedStartState;
   withdrawn: boolean;
   baseUrl: string | null;
+  /** Server-generated endpoint password, set before fulfilment. Never logged. */
+  password: string | null;
   outcome: unknown;
 }
 
@@ -465,6 +531,12 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   private readonly databaseLease: OpenCodeDatabaseLease;
   /** Registration published by this manager for its current managed child, if any. */
   private publishedRegistration: OpenCodeRegistrationOwnership | null = null;
+  /**
+   * The current child's discovered endpoint credential, paired with the
+   * child it belongs to so a stale password can never be handed out for a
+   * newer child. Read only through {@link getManagedPassword}.
+   */
+  private managedEndpoint: { readonly child: Subprocess; readonly password: string } | null = null;
 
   /** All starts this manager has allocated, keyed by start id. */
   private readonly startRecords = new Map<number, StartRecord>();
@@ -559,6 +631,17 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
+   * The current managed child's discovered endpoint password, or null when
+   * no child is running. This is the only managed credential source since
+   * P4 Option B (the server generates it); fallback transports bind to it
+   * instead of inventing a credential of their own.
+   */
+  getManagedPassword(): string | null {
+    if (this.managedEndpoint === null || this.managedEndpoint.child !== this.child) return null;
+    return this.managedEndpoint.password;
+  }
+
+  /**
    * Returns the base URL of a running, ready server, starting one if needed.
    *
    * The started child is published as the connection state's managed target
@@ -580,12 +663,17 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const handle = this.acquireManagedStart();
     const baseUrl = await handle.promise;
     if (handle.deliverable() && this.publishedChild !== handle.child()) {
-      this.publishedTargetId = installManagedTarget({
-        baseUrl,
-        password: getOpenCodeAuthPassword(this.config),
-      });
-      lazyCapabilityRegistry.bindToService(baseUrl);
-      this.publishedChild = handle.child();
+      // The credential is the server-generated password from this child's
+      // own registration (P4 Option B), carried on the start record so it
+      // can never be a different child's. A fulfilled deliverable start
+      // always has one; the null guard keeps a raced withdrawal from
+      // installing a target with no credential.
+      const password = handle.password();
+      if (password !== null) {
+        this.publishedTargetId = installManagedTarget({ baseUrl, password });
+        lazyCapabilityRegistry.bindToService(baseUrl);
+        this.publishedChild = handle.child();
+      }
     }
     return baseUrl;
   }
@@ -633,6 +721,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       state: "pending",
       withdrawn: false,
       baseUrl: null,
+      password: null,
       outcome: undefined,
     };
     this.startRecords.set(startId, record);
@@ -651,6 +740,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       startId: record.startId,
       promise: record.deferred.promise,
       child: () => record.child,
+      password: () => record.password,
       deliverable: () => this.isDeliverable(record),
       release: () => {
         // Managed-only: callers share the start; no per-caller waiter ownership.
@@ -682,10 +772,14 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       throw new OpenCodeLauncherUnsupportedError(launcher.reason);
     }
     const resolvedBinary = launcher.path;
-    const password = getOpenCodeAuthPassword(this.config);
-    const authEnv = Object.fromEntries(
-      this.config.authPasswordChildEnvVars.map((name) => [name, password]),
-    );
+    // P4 Option B: the `--service` server generates its own password and
+    // writes it to its registration file, so no credential is sent to the
+    // child. The one env override is the profile state home, which makes
+    // the server write its registration into TBAi's exclusive profile file
+    // instead of the shared default other clients (Paseo, OpenChamber) use.
+    const profileEnv = {
+      [this.config.registrationStateHomeEnvVar]: managedProfileStateHomeDir(this.config),
+    };
     const argv = buildOpenCodeServeArgs(resolvedBinary, this.config);
     const commandLine = argv.map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" ");
 
@@ -695,7 +789,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
         cwd: this.config.serverHomeDir,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, ...authEnv },
+        env: { ...process.env, ...profileEnv },
         detached: true,
       });
       return child;
@@ -704,7 +798,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const result = spawnSuspendedIntoJob({
       commandLine,
       cwd: this.config.serverHomeDir,
-      env: { ...process.env, ...authEnv } as Record<string, string>,
+      env: { ...process.env, ...profileEnv } as Record<string, string>,
     });
 
     // Adapt to Subprocess-like shape.
@@ -732,14 +826,12 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     return child;
   }
 
-  /** Resolves the child's announced loopback target. Extracted for test seams. */
-  protected awaitListening(
-    discovery: OpenCodeListeningDiscovery,
-    child: Subprocess,
-  ): Promise<OpenCodeListeningTarget> {
-    return waitForListening({
-      discovery,
-      timeoutMs: this.config.startupTimeoutMs,
+  /** Resolves the child's registered endpoint. Extracted for test seams. */
+  protected awaitDiscovery(child: Subprocess): Promise<OpenCodeManagedDiscovery> {
+    return waitForManagedDiscovery({
+      file: managedRegistrationFilePath(this.config),
+      config: this.config,
+      expectedPid: child.pid,
       getStopping: () => this.shutdownBegun(),
       exited: child.exited,
     });
@@ -749,10 +841,11 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   protected awaitManagedCapabilities(
     baseUrl: string,
     port: number,
+    password: string,
   ): Promise<OpenCodeCompatibilityAssessment> {
     return readManagedCapabilities({
       origin: baseUrl,
-      password: getOpenCodeAuthPassword(this.config),
+      password,
       timeoutMs: this.config.discoveryProbeTimeoutMs,
     }).then((assessment) => {
       if (assessment.status === "degraded") {
@@ -793,26 +886,15 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     return this.stopping || readShutdownState().shutdownStarted;
   }
 
-  protected async publishManagedRegistration(input: {
-    readonly baseUrl: string;
-    readonly pid: number;
-    readonly version: string;
-  }): Promise<void> {
-    const record = await writeOpenCodeRegistration(
-      {
-        origin: input.baseUrl,
-        pid: input.pid,
-        password: getOpenCodeAuthPassword(this.config),
-        version: input.version,
-      },
-      { config: this.config },
-    );
-    this.publishedRegistration = {
-      path: record.path,
-      pid: record.pid,
-      origin: record.origin,
-      ...(record.id ? { id: record.id } : {}),
-    };
+  /**
+   * Records ownership of the registration the managed server wrote itself
+   * (P4 Option B). No file is written here — the server owns the write;
+   * this only remembers which file/pid/origin this manager may later
+   * remove, and only while the file still names them
+   * ({@link removeOpenCodeRegistrationIfOwned}).
+   */
+  protected adoptManagedRegistration(identity: OpenCodeRegistrationOwnership): void {
+    this.publishedRegistration = identity;
   }
 
   protected async removeOwnedRegistration(): Promise<boolean> {
@@ -860,7 +942,23 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       this.databaseLease.release();
       throw new OpenCodeReadinessCancelledError();
     }
-    const discovery = createOpenCodeListeningDiscovery(this.config);
+    // The managed profile is TBAi-exclusive: prepare its registration
+    // directory and clear any stale file from a previous run before the
+    // spawn, so discovery can only ever observe THIS child's registration
+    // (the pid check in `waitForManagedDiscovery` is the second lock).
+    // The clear is deliberately unconditional — no ownership check first.
+    // Only TBAi's own child ever writes this path (the shared default file
+    // other clients use is a different path), so any file present here is
+    // stale TBAi residue by construction and no foreign writer can race
+    // the unlink. An ownership-checked clear would leave the stale file
+    // in place during startup, where discovery's pid gate would skip it —
+    // except in the pid-reuse window where the stale pid coincides with
+    // the new child's pid, letting discovery adopt the stale endpoint and
+    // credential before the server overwrites the file. Clearing first
+    // closes that window entirely.
+    const managedFile = managedRegistrationFilePath(this.config);
+    fs.mkdirSync(path.dirname(managedFile), { recursive: true });
+    fs.rmSync(managedFile, { force: true });
     const child = this.createChild(binary);
 
     // Spawn attribution: one synchronous block, before the first await, before
@@ -879,9 +977,10 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     }
 
     // Drain the child's pipes so a verbose server can never block on a full
-    // stdout/stderr buffer. The same reader feeds the listening discovery, so
-    // the announcement is captured from this child's own pipe only.
-    this.drainStreams(child, discovery);
+    // stdout/stderr buffer; the bounded tails are retained for exit
+    // diagnostics. The endpoint itself comes from the child's registration
+    // file, never from its output.
+    this.drainStreams(child);
     child.exited
       .then((code) => this.onExit(child, record.startId, code ?? -1))
       .catch(() => undefined);
@@ -893,7 +992,8 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     }
 
     const startMs = Date.now();
-    const target = await this.awaitListening(discovery, child);
+    const discovered = await this.awaitDiscovery(child);
+    const target = discovered;
     if (this.currentStartId !== record.startId || record.withdrawn) {
       throw new OpenCodeReadinessCancelledError();
     }
@@ -910,7 +1010,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       pid: child.pid,
       reused: false,
       baseUrl,
-      managedMode: getOpenCodeAuthMetadata(this.config).source,
+      authSource: "service-registration",
     });
 
     // Readiness shares the startup budget with the announcement wait, so the
@@ -920,7 +1020,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       baseUrl,
       port: target.port,
       probePath: this.config.readinessProbePath,
-      authHeaders: getOpenCodeAuthHeaders(baseUrl, this.config),
+      authHeaders: buildOpenCodeBasicAuthHeader(discovered.password, baseUrl, this.config),
       isSupportedVersion: (version) => isSupportedOpenCodeVersion(version, this.config),
       timeoutMs: readinessBudgetMs,
       pollMs: this.config.readyPollMs,
@@ -968,7 +1068,11 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     // B7: the numeric gate says the build is a plausible stable release; this
     // proves it serves the API TBAi calls. An essential route answering 404/405
     // refuses the start instead of handing out a URL that cannot work.
-    const capabilities = await this.awaitManagedCapabilities(baseUrl, target.port);
+    const capabilities = await this.awaitManagedCapabilities(
+      baseUrl,
+      target.port,
+      discovered.password,
+    );
     if (this.currentStartId !== record.startId || record.withdrawn || this.shutdownBegun()) {
       throw new OpenCodeReadinessCancelledError();
     }
@@ -1000,10 +1104,16 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
         }
       }, stabilityMs);
     }
-    await this.publishManagedRegistration({
-      baseUrl,
+    // The server wrote the registration; adopt its identity for owned
+    // cleanup and carry its credential on the record before fulfilment,
+    // so `ensureBaseUrl` installs the target with this child's password.
+    record.password = discovered.password;
+    this.managedEndpoint = { child, password: discovered.password };
+    this.adoptManagedRegistration({
+      path: managedFile,
       pid: servicePid,
-      version: capabilities.capabilities.version,
+      origin: baseUrl,
+      ...(discovered.registrationId ? { id: discovered.registrationId } : {}),
     });
     logger.info("opencode", "opencode.spawn", { port: target.port, pid: child.pid });
     this.settleFulfilled(record, baseUrl);
@@ -1062,27 +1172,21 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
-   * Reads child stdout/stderr into a bounded tail buffer (never blocks the pipe)
-   * and feeds stdout to the listening discovery.
+   * Reads child stdout/stderr into a bounded tail buffer (never blocks the
+   * pipe), retained only for exit diagnostics.
    *
    * Lines are assembled before the tail is retained so `server password <token>`
    * is redacted as a whole; a line longer than `listeningLineMaxBytes` is
-   * dropped up to its newline rather than truncated, so neither a URL nor a
-   * secret can be matched or retained as a fragment. The discovery sees the raw
-   * chunks and applies its own bound; it never stores text.
+   * dropped up to its newline rather than truncated, so a secret can never
+   * be retained as a fragment. Nothing in the output is interpreted — the
+   * endpoint comes from the child's registration file.
    */
-  private drainStreams(child: Subprocess, discovery: OpenCodeListeningDiscovery): void {
+  private drainStreams(child: Subprocess): void {
     const record = { stdout: "", stderr: "" };
     this.childDiagnostics.set(child, record);
 
-    const drain = (
-      stream: unknown,
-      append: (line: string) => void,
-      onEnd: () => void,
-      feedDiscovery: ((text: string) => void) | null,
-    ): void => {
+    const drain = (stream: unknown, append: (line: string) => void): void => {
       if (!stream || typeof stream === "number") {
-        onEnd();
         return;
       }
       const reader = (stream as ReadableStream<Uint8Array>).getReader();
@@ -1103,7 +1207,6 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
             if (done) break;
             const text = decoder.decode(value, { stream: true });
             if (!text) continue;
-            feedDiscovery?.(text);
             pending += text;
             const split = splitCompleteLines(pending);
             pending = split.rest;
@@ -1117,7 +1220,6 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
           /* stream closed */
         } finally {
           if (pending && !discarding) append(redactServerAnnouncementLine(pending));
-          onEnd();
         }
       })();
     };
@@ -1125,18 +1227,8 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const appendLine = (key: "stdout" | "stderr", line: string): void => {
       record[key] = appendTail(record[key], `${line}\n`, this.config.diagnosticTailBytes);
     };
-    drain(
-      child.stdout,
-      (line) => appendLine("stdout", line),
-      () => discovery.end(),
-      (text) => discovery.push(text),
-    );
-    drain(
-      child.stderr,
-      (line) => appendLine("stderr", line),
-      () => undefined,
-      null,
-    );
+    drain(child.stdout, (line) => appendLine("stdout", line));
+    drain(child.stderr, (line) => appendLine("stderr", line));
   }
 
   /** Bounded stdout/stderr tail captured for a child (diagnostics seam). */
@@ -1153,6 +1245,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const record = this.startRecords.get(startId);
     const servicePid = this.servicePids.get(child) ?? child.pid;
     this.liveChildren.delete(child);
+    if (this.managedEndpoint?.child === child) this.managedEndpoint = null;
     // Reap the per-instance job if the child exited on its own.
     const job = this.managedJobs.get(child);
     if (job !== undefined) {
@@ -1502,6 +1595,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     this.stopping = true;
     const stops = this.stopAllChildrenForShutdown();
     await Promise.allSettled(stops);
+    this.managedEndpoint = null;
     await this.removeOwnedRegistration();
     this.child = null;
     this.port = null;
