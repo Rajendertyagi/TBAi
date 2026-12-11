@@ -112,16 +112,17 @@ describe("warmup listener sharing (refcounted)", () => {
   });
 });
 
-describe("mermaid import-rejection recovery", () => {
-  // NOTE: bun's mock.module cannot simulate a fail-then-succeed dynamic
-  // import (failed factories cache an empty namespace; throwing getters
-  // escape synchronously during linking — both verified empirically in
-  // this fix round). The cache-clearing line in `loadMermaidPlugin` is
-  // therefore covered at the behavior level instead: a failing first
-  // engine access surfaces as an error, and the next attempt succeeds
-  // rather than replaying the failure. The renderer's Retry button
-  // exercises the same recovery end-to-end (streamdown-mermaid.test.tsx).
-  it("does not replay a failure: next attempt succeeds", async () => {
+describe("mermaid engine-access recovery (behavior level)", () => {
+  // HONEST SCOPE: this proves a failing first `getMermaid()` access
+  // surfaces as an error and the NEXT attempt succeeds — it does NOT
+  // prove the `loadMermaidPlugin` promise-cache clearing line. Bun's
+  // mock.module cannot simulate a fail-then-succeed dynamic import
+  // (failed factories cache an empty namespace; throwing getters escape
+  // synchronously during linking — both verified empirically), so true
+  // import-rejection recovery has no automated proof here; the clearing
+  // line is covered by inspection and the renderer's Retry path
+  // (streamdown-mermaid.test.tsx) exercises recovery end-to-end.
+  it("does not replay a failure: next engine access succeeds", async () => {
     const plugin = await loadMermaidPlugin();
     expect(plugin).toBe(fakeMermaidPlugin);
 

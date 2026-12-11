@@ -72,6 +72,11 @@ Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
 - Phase 5 still owns: `shiki-highlighter.tsx` deletion (after
   TypographyPage preview migration), `.aui-shiki-base` CSS selectors,
   remaining e2e selector updates beyond the two specs touched here.
+  Note (Phase 3 carry-over): `appearance-scaling.spec.ts` selectors were
+  reverted to `.aui-shiki-base pre.shiki` — TypographyPage still renders
+  the old highlighter until Phase 5, so the Phase 2 `.aui-code-block pre`
+  change was wrong for that spec. `code-fence-budget.spec.ts` keeps its
+  `.aui-code-block .line` update (chat fences moved in Phase 2).
 - Historical docs mentioning `code-budget.tsx`/`HighlightingSyntax`
   (typography plans, performance baseline, tool-ui-tracker) are dated
   records; inventory updates belong to Phase 5/7 doc work.
