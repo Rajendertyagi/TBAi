@@ -240,34 +240,37 @@ Phase 0 starts from this state.
   proof). Safelist syntax for arbitrary utilities (`!`, brackets) is
   documented in principle (brace expansion + variants) but not shown
   exactly — verified against generated CSS in Phase 0, not assumed.
-- Native Mermaid under adapter in a real browser; `graph TD;` acceptance
-  (decides normaliser deletion).
+- Mermaid via the CUSTOM renderer (the plan's architecture; the plugin
+  never runs under the code adapter): `componentsByLanguage.mermaid` with
+  a lazily imported `@streamdown/mermaid` singleton renders an `<svg>`, and
+  `graph TD;` is accepted (decides normaliser deletion). Harness
+  (happy-dom or Playwright) recorded with the evidence.
 - Shiki theme visual diff (`github-light` vs current
   `github-light-default`); record which theme wins in the spike notes
   (decision recorded, not left open).
 - Record baselines **before wiring** (deps installed but unused):
   entry-chunk gzip size (absolute KB) + chunk list from
-  `build:web:profile`, CPU-profile numbers. Post-wiring numbers measured
-  on the spike branch.
+  `build:web:profile`, CPU-profile numbers. Post-wiring numbers are a
+  Phase 1 acceptance item (see gate).
 - Go/no-go gate (all required, evidence recorded): build green;
   single `@assistant-ui/react-markdown` instance in resolved tree after
   clean install; highlighted spans (incl. dark tokens + copy fidelity)
   under final adapter wiring in real browser; constructed-math KaTeX
-  render proven; mermaid renders (incl. `graph TD;`); link/security
-  matrix verified — https/mailto open via `openUrl` in Tauri webview
-  (`bunx tauri dev`; `beforeDevCommand` runs `dev:shell`), `window.open`
-  fallback synchronous in browser, `http`/`blob`/relative blocked by
-  custom `a`, `vscode:` blocked by harden, data image blocked, `#`
-  plain anchor; bundle budget: entry-chunk gzip growth ≤ 10% vs
-  pre-wiring baseline (absolute KB recorded alongside; threshold
-  revisited with the recorded numbers at gate review) **and** each
-  heavy engine (shiki/katex/mermaid) in a separate async chunk (build
-  manifest check). Also check `build.modulePreload` polyfill: disabling
-  it (`{polyfill: false}`) is a startup win **only if** Phase 0 verifies
-  the minimum Tauri webview matrix supports native modulepreload
-  (WebView2 does; WKWebView needs Safari 17+, and older macOS is still
-  supported — Vite's default target includes older Safari). Any failure
-  stops implementation phases.
+  render proven; mermaid custom renderer renders (incl. `graph TD;`);
+  link/security: capability + harden facts verified and the browser-level
+  matrix proven with a minimal spike `a` (`window.open` fallback
+  synchronous, `http`/`blob`/relative blocked, `#` not prevented,
+  `vscode:` blocked by harden, data image blocked) — the Tauri-webview
+  runtime `openUrl` row moves to Phase 1 acceptance because the GUI
+  cannot be driven in this environment (plan amendment, 2026-12-12).
+  Bundle budget is a Phase 1 acceptance item, not Phase 0: Phase 0 owns
+  the verified BASELINE (entry gzip absolute KB + chunk list), and the
+  ≤10% growth + heavy-engine-async-chunk manifest check runs after
+  wiring exists (amendment, 2026-12-12). `build.modulePreload` polyfill
+  decision also moves to Phase 1 (build config is touched there; needs
+  the minimum Tauri webview matrix). Any failure of the Phase 0 items
+  stops implementation phases; Phase 1 acceptance items must pass
+  before Phase 2.
 
 ### Phase 1 — Lazy loader + primitive swap
 
