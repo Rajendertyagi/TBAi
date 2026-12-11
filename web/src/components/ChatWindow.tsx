@@ -8,10 +8,6 @@ import {
   ThreadPrimitive,
   useAuiState,
 } from "@assistant-ui/react";
-import type {
-  StreamdownTextComponents,
-  SyntaxHighlighterProps,
-} from "@assistant-ui/react-streamdown";
 import { cn } from "@/lib/utils";
 import { messageErrorText } from "@/lib/assistant-message-error";
 import { AlertCircle, RefreshCw, Loader2 } from "lucide-react";
@@ -31,10 +27,6 @@ import {
   ToolGroupRoot,
   ToolGroupTrigger,
 } from "./assistant-ui/elements/tool-group";
-import { BoundedSyntaxHighlighter } from "./assistant-ui/elements/code-budget";
-import { CodeDiff } from "./assistant-ui/elements/code-diff";
-import { patchToCodeDiffs } from "../lib/patch-to-diffs";
-import { toolsConfig } from "../config/tools";
 import { prettyToolName } from "./assistant-ui/rendering-glue";
 import { MessageActions, MessageCopyAction } from "./assistant-ui/elements/message-actions";
 import { messageActionsConfig } from "../config/messageActions";
@@ -920,15 +912,9 @@ function AssistantPart({
         </AutoOpenToolGroup>
       );
     case "text":
-      return (
-        <MarkdownText
-          // Diff ownership stays here until Phase 2 (componentsByLanguage.diff).
-          // Link routing (`a`) is module-scope in markdown-text.tsx (D6).
-          // The assertion bridges the upstream StreamdownTextComponents
-          // index-signature intersection (see markdown-text.tsx).
-          components={{ SyntaxHighlighter: HighlightingSyntax } as StreamdownTextComponents}
-        />
-      );
+      // All rendering ownership (highlighting, diff, mermaid, links) lives
+      // in markdown-text.tsx defaults since Phase 2.
+      return <MarkdownText />;
     case "reasoning":
       return <Reasoning {...part} />;
     case "tool-call":
@@ -1001,52 +987,6 @@ function ThinkingIndicator() {
       <span className="size-1.5 animate-pulse rounded-full bg-current [animation-delay:300ms]" />
     </div>
   );
-}
-
-function HighlightingSyntax(props: SyntaxHighlighterProps) {
-  if (props.language === "diff") {
-    const files = patchToCodeDiffs(props.code);
-    // The legacy viewer's empty state, preserved verbatim: a fence that carries
-    // no parseable diff still says so rather than rendering nothing at all.
-    if (files.length === 0) {
-      return (
-        <pre
-          data-slot="code-diff-empty"
-          className="border-foreground/10 bg-foreground/[0.025] dark:bg-foreground/[0.04] text-muted-foreground border px-3.5 py-3 font-mono text-xs"
-        >
-          {toolsConfig.copy.status.noDiffContent}
-        </pre>
-      );
-    }
-    // One official `CodeDiff` per file — a multi-file patch renders as a stack,
-    // matching how the legacy viewer rendered one block per file.
-    return (
-      <div data-slot="code-diff-list" className="w-full space-y-2">
-        {files.map((file) => (
-          <CodeDiff
-            key={file.filename}
-            filename={file.filename}
-            additions={file.additions}
-            deletions={file.deletions}
-            lines={file.lines}
-            cycle={0}
-          />
-        ))}
-      </div>
-    );
-  }
-  // Bounded before highlighting. This is the registration the Direct chat
-  // surface actually uses, and it OVERRIDES the `SyntaxHighlighter` entry in
-  // `markdown-text.tsx`'s `defaultComponents` - a caller's `components` prop is
-  // spread last - so the budget has to be applied here as well, or this branch
-  // would remain the one unbounded path in the app.
-  //
-  // The `diff` branch above deliberately does NOT go through the code-fence
-  // budget: `patchToCodeDiffs` applies `diffPreviewMaxLines` /
-  // `diffPreviewMaxChars` and renders its own `diffRowsOmitted` marker, so
-  // bounding it twice would produce two markers and cut a payload that was
-  // already cut.
-  return <BoundedSyntaxHighlighter code={props.code} language={props.language} />;
 }
 
 function AssistantError() {

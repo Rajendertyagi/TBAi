@@ -25,7 +25,7 @@ import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
 import type { CodeHighlighterPlugin, HighlightResult } from "@streamdown/code";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { toolsConfig } from "@/config/tools";
-import { boundCodeFence } from "@/components/assistant-ui/elements/code-budget";
+import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { SHIKI_THEME, useCodePlugin } from "@/components/assistant-ui/elements/streamdownEngines";
 
 /**

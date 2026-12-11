@@ -25,6 +25,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { StreamdownSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownSyntaxHighlighter";
 import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
+import { DiffSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownDiff";
 import {
   SHIKI_THEME,
   useEngineWarmup,
@@ -124,11 +125,12 @@ const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
 
 /**
  * Language-specific renderers (module scope, stable identity). Mermaid goes
- * through the custom renderer (the adapter bypasses core mermaid). Diff
- * ownership stays with ChatWindow's `HighlightingSyntax` until Phase 2.
+ * through the custom renderer (the adapter bypasses core mermaid); diff
+ * fences go through the existing CodeDiff stack (Phase 2 ownership move).
  */
 const componentsByLanguage: ComponentsByLanguage = {
   mermaid: { SyntaxHighlighter: StreamdownMermaidRenderer },
+  diff: { SyntaxHighlighter: DiffSyntaxHighlighter },
 };
 
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
