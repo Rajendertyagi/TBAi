@@ -8,6 +8,10 @@ import {
   ThreadPrimitive,
   useAuiState,
 } from "@assistant-ui/react";
+import type {
+  StreamdownTextComponents,
+  SyntaxHighlighterProps,
+} from "@assistant-ui/react-streamdown";
 import { cn } from "@/lib/utils";
 import { messageErrorText } from "@/lib/assistant-message-error";
 import { AlertCircle, RefreshCw, Loader2 } from "lucide-react";
@@ -918,12 +922,11 @@ function AssistantPart({
     case "text":
       return (
         <MarkdownText
-          components={{
-            SyntaxHighlighter: HighlightingSyntax,
-            a: ({ className, ...props }) => (
-              <a {...props} className={className} target="_blank" rel="noreferrer" />
-            ),
-          }}
+          // Diff ownership stays here until Phase 2 (componentsByLanguage.diff).
+          // Link routing (`a`) is module-scope in markdown-text.tsx (D6).
+          // The assertion bridges the upstream StreamdownTextComponents
+          // index-signature intersection (see markdown-text.tsx).
+          components={{ SyntaxHighlighter: HighlightingSyntax } as StreamdownTextComponents}
         />
       );
     case "reasoning":
@@ -1000,12 +1003,7 @@ function ThinkingIndicator() {
   );
 }
 
-function HighlightingSyntax(props: {
-  code: string;
-  language: string;
-  node?: unknown;
-  components?: unknown;
-}) {
+function HighlightingSyntax(props: SyntaxHighlighterProps) {
   if (props.language === "diff") {
     const files = patchToCodeDiffs(props.code);
     // The legacy viewer's empty state, preserved verbatim: a fence that carries
