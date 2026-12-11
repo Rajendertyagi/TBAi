@@ -34,14 +34,25 @@
  * ## THE INVARIANT THIS RULE RESTS ON
  *
  * "The snapshot carries text for a part" is read as "the snapshot carries that
- * part COMPLETE". That is true of the server TBAi pins (OpenCode 2.0.22, and
- * the same shape at 2.0.32): `session.text.started` stores the part empty and
- * `session.text.ended` stores the finished text, and the updater has no delta
- * handler at all, so a persisted text part is either `""` or the whole text.
- * The durable `session.message.content.updated` event replaces an assistant's
- * whole content array and IS projected into the database, so it could in
- * principle persist a PARTIAL part - but nothing in the upstream tree
- * publishes it, and TBAi ignores it as replay-only.
+ * part COMPLETE". That is true of the server TBAi pinned when this rule was
+ * written (OpenCode 2.0.22, and the same shape at 2.0.32):
+ * `session.text.started` stores the part empty and `session.text.ended`
+ * stores the finished text, and the updater has no delta handler at all, so a
+ * persisted text part is either `""` or the whole text. The durable
+ * `session.message.content.updated` event replaces an assistant's whole
+ * content array and IS projected into the database, so it could in principle
+ * persist a PARTIAL part - but nothing in the upstream tree publishes it, and
+ * TBAi ignores it as replay-only.
+ *
+ * Re-checked against the installed `@opencode/client` 2.5.1 types: the shape
+ * is unchanged there - `SessionTextStarted` still carries no text,
+ * `SessionTextEnded` still carries the finished `text`, the delta events
+ * still carry no `durable` marker, and `SessionMessageContentUpdated` is
+ * still durable with a whole content array. The server-side persistence code
+ * itself (the `packages/core/src/bus.ts` projectors and the database
+ * updater) is not part of the installed client package, so the storage claim
+ * above is NOT re-verified at 2.5.1 from installed artifacts; it rests on
+ * the 2.0.22/2.0.32 server sources cited here.
  *
  * So the failure mode of that assumption is **truncation, not doubling**: a
  * partial part in a snapshot would make the rule drop the delta that completes
