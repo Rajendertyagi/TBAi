@@ -275,7 +275,7 @@ describe("globals.css — ownership rules (source-text guards)", () => {
   it("maps code surfaces to the code font variables", () => {
     expect(globalsCss).toContain('[data-slot="code-diff"]');
     expect(globalsCss).toContain(".aui-md-pre");
-    expect(globalsCss).toContain(".aui-shiki-base pre");
+    expect(globalsCss).toContain(".aui-code-block pre");
     expect(globalsCss).toContain(".aui-md-inline-code");
     expect(globalsCss).toContain("var(--code-font-family)");
     expect(globalsCss).toContain("var(--code-font-size)");
@@ -310,7 +310,7 @@ describe("globals.css — ownership rules (source-text guards)", () => {
 
   it("scopes code word wrap to code surfaces only (never diffs)", () => {
     expect(globalsCss).toContain('[data-code-wrap="on"] .aui-md-pre');
-    expect(globalsCss).toContain('[data-code-wrap="on"] .aui-shiki-base pre');
+    expect(globalsCss).toContain('[data-code-wrap="on"] .aui-code-block pre');
     expect(globalsCss).toContain("white-space: pre-wrap");
     expect(globalsCss).toContain("overflow-wrap: anywhere");
     // Diffs must never be wrapped by the code-wrap rule.

@@ -106,7 +106,7 @@ ai-chat-app/
 │  │  │  │                  #   in composer/DirectChips.tsx)
  │  │  │  ├─ SettingsPanel.tsx, Sidebar.tsx, ui.tsx
  │  │  │  └─ assistant-ui/elements/
- │  │  │     ├─ markdown-text.tsx, reasoning.aui.tsx, shiki-highlighter.*
+ │  │  │     ├─ markdown-text.tsx, reasoning.aui.tsx, streamdown* (engines/highlighter/mermaid/diff/math)
  │  │  │     ├─ tool-group.tsx, tooltip-icon-button.tsx
  │  │  │     └─ todo-list.tsx     # tbai-progress data renderer (agent stages)
 │  │  ├─ features/<name>/    # each feature owns its UI, state/ and config:
@@ -603,12 +603,14 @@ MessagePrimitive.GroupedParts (official groupPartByType)
 - Components come from the official assistant-ui registry
   (r.assistant-ui.com/base/{name}.json) copied into
   web/src/components/assistant-ui/elements/ + web/src/components/ui/,
-  rendering through @assistant-ui/react-markdown and react-shiki.
-- Streaming-safe: markdown parses incrementally; Shiki skips tokenization
-  while a code block is still arriving.
-- Security: markdown renders through react-markdown (no
-  dangerouslySetInnerHTML for model output); external links use
-  target="_blank" rel="noreferrer" via the official components.a override.
+  rendering through Streamdown (@assistant-ui/react-streamdown) with
+  lazily loaded Shiki/KaTeX/Mermaid engines.
+- Streaming-safe: markdown parses incrementally (block memoization);
+  incomplete fences render plain until settled, then highlight.
+- Security: markdown renders through Streamdown's hardened pipeline;
+  external links route through the module-scope `a` override (D6: no
+  target/rel rendered; https/mailto open externally, other schemes and
+  relative URLs blocked).
 - Tool names: MCP tools exposed as mcp__<serverId>__<toolName> render as
   "server - tool" (rendering-glue.ts).
 - Native tools (11) follow the assistant-ui Toolkit architecture

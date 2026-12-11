@@ -746,18 +746,19 @@ direction.
 
 ### The available element set — 23 modules
 
-**Vendored (18)** — keep byte-identical to upstream; wrap, never fork:
+**Vendored (16)** — keep byte-identical to upstream; wrap, never fork:
 `code-diff`, `terminal-block`, `tool-fallback`, `tool-group`, `tool-timeline`,
 `web-search`, `approval-card`, `context-display` (+`.aui`), `reasoning`
-(+`.aui`), `shiki-highlighter` (+`.aui`), `markdown-text`, `mermaid-diagram`
 (+`.aui`), `tooltip-icon-button`, `surfaces`.
+(`shiki-highlighter`, `mermaid-diagram` and their `.aui` wrappers were
+removed by the Streamdown migration, Phases 2/4.)
 
 **App-owned (5)** — these exist *because* something could not be done upstream:
 
 | Module | Why it exists |
 |---|---|
-| `code-budget` | Bounding a fence before Shiki tokenises it; no upstream option |
-| `mermaid-source` | Repairs the `graph TD;` header models emit, without forking |
+| `codeFenceBudget` | Bounding a fence before Shiki tokenises it; no upstream option |
+| `streamdownMermaid` | Native-engine renderer (queued, gated, width-zoom); the adapter bypasses core mermaid |
 | `session-timeline` | Maps all 29 tool names to verb+icon for `ToolTimeline`. A **second** name-keyed lookup alongside `appToolkit`, and nothing enforces that the two agree — see the row below |
 | `progress-stages` | Renders TBAi's own `data-tbai-progress` contract. **Was `todo-list` / `TodoList`, and the old name was wrong** — see *Three todo renderers* below. |
 | `thread-boot-skeleton` | Shared history-pending placeholder, both surfaces |

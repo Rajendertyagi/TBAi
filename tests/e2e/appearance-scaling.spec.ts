@@ -381,7 +381,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
     await page.goto("/#/typography");
     await page.waitForLoadState("domcontentloaded");
 
-    const codePre = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePre = page.locator(".aui-code-block pre").first();
     const terminalBlock = page.locator('[data-slot="terminal-block"]').first();
     await expect(codePre).toBeVisible();
     await expect(terminalBlock).toBeVisible();
@@ -402,7 +402,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
       request,
     );
 
-    const codePreAfter = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePreAfter = page.locator(".aui-code-block pre").first();
     const terminalBlockAfter = page.locator('[data-slot="terminal-block"]').first();
     await expect(codePreAfter).toBeVisible();
     await expect(terminalBlockAfter).toBeVisible();
@@ -456,7 +456,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
       request,
     );
 
-    const codePre = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePre = page.locator(".aui-code-block pre").first();
     const terminalBlockAfter = page.locator('[data-slot="terminal-block"]').first();
     await expect(codePre).toBeVisible();
     await expect(terminalBlockAfter).toBeVisible();
@@ -484,7 +484,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
     await page.goto("/#/typography");
     await page.waitForLoadState("domcontentloaded");
 
-    const codePre = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePre = page.locator(".aui-code-block pre").first();
     await expect(codePre).toBeVisible();
 
     const before = {
@@ -506,7 +506,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
     );
 
     const terminalBlock = page.locator('[data-slot="terminal-block"]').first();
-    const codePreAfter = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePreAfter = page.locator(".aui-code-block pre").first();
     await expect(terminalBlock).toBeVisible();
     await expect(codePreAfter).toBeVisible();
 
@@ -537,14 +537,14 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
     await page.goto("/#/typography");
     await page.waitForLoadState("domcontentloaded");
 
-    const codePre = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePre = page.locator(".aui-code-block pre").first();
     await expect(codePre).toBeVisible();
     const textBefore = await codePre.evaluate((el) => el.textContent);
 
     // Enable code word wrap.
     await seedTypography(page, { ...V3_DEFAULTS, codeWordWrap: true }, request);
 
-    const codePreAfter = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePreAfter = page.locator(".aui-code-block pre").first();
     await expect(codePreAfter).toBeVisible();
     const textAfter = await codePreAfter.evaluate((el) => el.textContent);
     const whiteSpace = await codePreAfter.evaluate((el) => getComputedStyle(el).whiteSpace);
@@ -558,14 +558,14 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
     await page.goto("/#/typography");
     await page.waitForLoadState("domcontentloaded");
 
-    const codePre = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePre = page.locator(".aui-code-block pre").first();
     await expect(codePre).toBeVisible();
     const codeWhiteSpaceBefore = await codePre.evaluate((el) => getComputedStyle(el).whiteSpace);
 
     // Toggle terminal wrapping off; code wrapping must be untouched.
     await seedTypography(page, { ...V3_DEFAULTS, terminalWrap: false }, request);
 
-    const codePreAfter = page.locator(".aui-shiki-base pre.shiki").first();
+    const codePreAfter = page.locator(".aui-code-block pre").first();
     await expect(codePreAfter).toBeVisible();
     expect(await codePreAfter.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe(
       codeWhiteSpaceBefore,

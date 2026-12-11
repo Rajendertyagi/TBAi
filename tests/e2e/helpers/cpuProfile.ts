@@ -227,7 +227,7 @@ const MAX_CALL_PATH_DEPTH = 8;
  * Self time alone answers "which function was hot", which is useless when the
  * hot function is `() => {`. The caller almost always is not: an anonymous
  * callback reached from a named subsystem is attributable even though its own
- * name is empty. Walking up is what turns a bare position into "react-shiki
+ * name is empty. Walking up is what turns a bare position into "Streamdown
  * tokenizer", the same way a human reads a flame chart.
  *
  * The walk needs `parents`, because a CDP `Profile` node carries `children` but

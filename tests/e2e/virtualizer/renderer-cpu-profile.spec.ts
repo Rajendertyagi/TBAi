@@ -119,24 +119,23 @@ function proseOnlyReply(paragraphs: number): string {
  * "highlights too often" and "each highlight is genuinely expensive".
  *
  * Counting the highlight events answers it directly. A rendered fence is
- * `<pre class="shiki">` whose contents are Shiki's generated `<span>` tokens,
- * while unhighlighted code is plain text - so a mutation on a fence that
- * ALREADY contains spans is a repeat highlight of already-tokenized code, which
- * is precisely the waste under investigation.
+ * a `<pre>` inside `.aui-code-block` whose contents are Shiki's generated
+ * `<span>` tokens, while unhighlighted code is plain text - so a mutation
+ * on a fence that ALREADY contains spans is a repeat highlight of
+ * already-tokenized code, which is precisely the waste under investigation.
  *
  * ## Why the first version of this detector measured zero
  *
  * It walked UP from the mutation target looking for a `<pre>`. That is wrong:
- * react-shiki mounts a finished fence by inserting the whole `<pre>` into its
- * container, so the mutation fires ON the container DIV and the `<pre>` is a
- * DESCENDANT of the target, never an ancestor. Every fence insertion was
- * invisible to it, and it reported 0 re-highlights on a reply that demonstrably
- * rendered 4 fences and 48 token spans.
+ * the highlighter mounts a finished fence by inserting the whole `<pre>`
+ * into its container, so the mutation fires ON the container DIV and the
+ * `<pre>` is a DESCENDANT of the target, never an ancestor. Every fence
+ * insertion was invisible to it, and it reported 0 re-highlights on a reply
+ * that demonstrably rendered 4 fences and 48 token spans.
  *
- * That was caught by inspecting the real DOM - `<pre class="shiki">`, 4 fences,
- * 48 spans, mutation targets `DIV=42 SPAN=5` - rather than by reasoning about
- * it, and it is why both directions are now checked: the target inside a fence,
- * and the target containing one.
+ * That was caught by inspecting the real DOM rather than by reasoning
+ * about it, and it is why both directions are now checked: the target
+ * inside a fence, and the target containing one.
  */
 async function installFenceHighlightCounter(page: import("@playwright/test").Page) {
   await page.evaluate(() => {
@@ -153,11 +152,11 @@ async function installFenceHighlightCounter(page: import("@playwright/test").Pag
     const fencesFor = (target: Node): Element[] => {
       const el = target instanceof Element ? target : target.parentElement;
       if (!el) return [];
-      const enclosing = el.closest("pre.shiki");
+      const enclosing = el.closest(".aui-code-block pre");
       if (enclosing) return [enclosing];
       // The fence may have been inserted INTO this target rather than mutated
       // within one, so descendants count too.
-      return Array.from(el.querySelectorAll("pre.shiki"));
+      return Array.from(el.querySelectorAll(".aui-code-block pre"));
     };
 
     new MutationObserver((records) => {
@@ -246,7 +245,7 @@ async function waitForHighlightingToSettle(page: import("@playwright/test").Page
     .waitForFunction(
       ({ stable }) => {
         const w = window as unknown as { __fence: FenceCounts };
-        const count = document.querySelectorAll("pre.shiki").length;
+        const count = document.querySelectorAll(".aui-code-block pre").length;
         const state = (w as unknown as { __settle?: { last: number; stable: number } }).__settle;
         if (!state) {
           (w as unknown as { __settle: { last: number; stable: number } }).__settle = {
