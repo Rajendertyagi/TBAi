@@ -1,27 +1,63 @@
 "use client";
 
 /**
- * Custom mermaid renderer for Streamdown adapter wiring (Phase 1, minimal).
+ * Custom mermaid renderer for Streamdown adapter wiring (Phase 4, full).
  *
  * The wrapper adapter bypasses core's mermaid rendering, so a ```mermaid
- * fence needs this `componentsByLanguage.mermaid` renderer (Phase 0 proved
- * the fence otherwise renders as code). The engine is the lazily imported
- * `@streamdown/mermaid` singleton — never a `plugins.mermaid` entry, and
- * never a second direct `mermaid` dependency (plan locked decision).
+ * fence needs this `componentsByLanguage.mermaid` renderer. The engine is
+ * the lazily imported `@streamdown/mermaid` singleton — never a
+ * `plugins.mermaid` entry, never a second direct `mermaid` dependency.
  *
- * Renders are serialized through a promise queue (the engine is not
- * abortable; a rejected render resumes the queue, never poisons it, and
- * stale results are dropped by lineage guard). `getMermaid()` is called
- * inside the queued task. Zoom/pan and theme subscription are Phase 4;
- * this renderer is deliberately minimal: skeleton while incomplete or
- * loading, SVG when ready, error card with retry + source on failure.
+ * Behaviour:
+ *  - renders are serialized through a promise queue with the config
+ *    captured per render; `getMermaid(config)` is called inside the
+ *    queued task; a rejected render resumes the queue (never poisons
+ *    it); stale results are dropped by lineage guard;
+ *  - near-viewport gating (IntersectionObserver, `MERMAID_VIEWPORT_MARGIN_PX`)
+ *    so off-screen diagrams cost nothing until approached;
+ *  - skeleton while the fence is incomplete (streaming) or loading;
+ *    stale SVG retained when a theme-switch re-render fails;
+ *  - theme/font via subscription (`.dark` class + palette attribute
+ *    observer, interface-font store); pinned engine defaults
+ *    (`securityLevel: "strict"`, `suppressErrorRendering: true`,
+ *    `startOnLoad: false`, `fontFamily` from computed `--font-sans`);
+ *  - width-based zoom overlay (content width scales — never
+ *    `transform: scale()` on the SVG, which rasterizes blurry), wheel
+ *    zoom around the pointer (non-passive listener), drag pan, copy
+ *    source. Download is deliberately not offered: no existing download
+ *    UX/precedent in chat, and SVG blob download is a new surface —
+ *    recorded in the Phase 4 evidence.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type FC } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FC,
+} from "react";
+import { createPortal } from "react-dom";
+import { CheckIcon, CopyIcon, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
-import type { DiagramPlugin } from "@streamdown/mermaid";
+import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownEngines";
+import {
+  contentWidthForScale,
+  panBy,
+  zoomAroundPoint,
+  type ViewportSize,
+  type ZoomState,
+} from "@/components/assistant-ui/elements/mermaidZoomMath";
+import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { readTypography, subscribeInterfaceFont } from "@/features/appearance/typography";
+import { THEME_ATTRIBUTE } from "@/features/appearance/theme-dom";
+
+/** How far ahead of the viewport a diagram may start rendering (px). */
+export const MERMAID_VIEWPORT_MARGIN_PX = 600;
 
 /** Serializes engine renders; a rejection never poisons the queue. */
 let renderQueue: Promise<unknown> = Promise.resolve();
@@ -35,36 +71,108 @@ function enqueueRender(task: () => Promise<string>): Promise<string> {
 /** Monotonic render ids (sanitized — no `useId` colons in DOM ids). */
 let mermaidCounter = 0;
 
-type MermaidState =
-  | { status: "loading" }
-  | { status: "ready"; svg: string }
-  | { status: "error"; message: string };
-
 /** Sentinel: a queued task superseded before it ran (dropped, not an error). */
 const STALE_RENDER = Symbol("stale-mermaid-render");
+
+/**
+ * Builds the pinned mermaid config for the current effective theme.
+ * `readVar` reads a CSS custom property from the document root (computed
+ * values, so palette switches are reflected exactly).
+ */
+export function buildMermaidConfig(
+  effectiveDark: boolean,
+  readVar: (name: string) => string,
+): MermaidConfig {
+  const themeVariables: Record<string, string> = {};
+  const mappings: Array<[string, string]> = [
+    ["background", "--background"],
+    ["primaryColor", "--muted"],
+    ["primaryTextColor", "--foreground"],
+    ["lineColor", "--muted-foreground"],
+    ["tertiaryColor", "--card"],
+  ];
+  for (const [key, varName] of mappings) {
+    const value = readVar(varName).trim();
+    if (value) themeVariables[key] = value;
+  }
+  return {
+    startOnLoad: false,
+    securityLevel: "strict",
+    suppressErrorRendering: true,
+    theme: effectiveDark ? "dark" : "default",
+    fontFamily: readVar("--font-sans").trim() || "monospace",
+    themeVariables,
+  };
+}
+
+/**
+ * Subscribes to theme-relevant DOM state (`.dark` class, palette
+ * attribute) and interface-font changes; returns the current config.
+ * Recompute is keyed by a tick + font id so `getMermaid(config)` inside
+ * the queued task always sees the config captured for that render.
+ */
+function subscribeThemeAndFont(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class", THEME_ATTRIBUTE],
+  });
+  const unsubscribeFont = subscribeInterfaceFont(onChange);
+  return () => {
+    observer.disconnect();
+    unsubscribeFont();
+  };
+}
+
+function themeSnapshot(): string {
+  if (typeof document === "undefined") return "light||inter";
+  const root = document.documentElement;
+  const dark = root.classList.contains("dark") ? "dark" : "light";
+  const palette = root.getAttribute(THEME_ATTRIBUTE) ?? "";
+  return `${dark}|${palette}|${readTypography().interfaceFontFamily}`;
+}
+
+function useMermaidConfig(): MermaidConfig {
+  const snapshot = useSyncExternalStore(subscribeThemeAndFont, themeSnapshot, () => "light||inter");
+
+  return useMemo(() => {
+    const readVar = (name: string) =>
+      typeof document === "undefined"
+        ? ""
+        : getComputedStyle(document.documentElement).getPropertyValue(name);
+    return buildMermaidConfig(snapshot.startsWith("dark"), readVar);
+  }, [snapshot]);
+}
 
 interface MermaidInnerProps extends SyntaxHighlighterProps {
   /** Authoritative incomplete flag (production: `useIsCodeFenceIncomplete`). */
   readonly isIncomplete: boolean;
   /** Test seam: inject a fake plugin loader. */
   readonly loadPlugin?: (() => Promise<DiagramPlugin>) | undefined;
+  /** Test seam: force near-viewport state (undefined = IO-driven). */
+  readonly viewportNear?: boolean | undefined;
 }
 
 /**
  * Renderer core with injectable incomplete flag + plugin loader (tests).
- * While the fence is incomplete (streaming) this NEVER enqueues a render —
- * the skeleton shows plain source. Once settled, renders are queued and
- * each task re-checks lineage (latest source) before calling the engine,
- * so superseded deltas are dropped instead of rendered.
+ * While the fence is incomplete (streaming) or off-screen this NEVER
+ * enqueues a render — the skeleton shows plain source.
  */
 export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   code,
   components: { Pre, Code },
   isIncomplete,
   loadPlugin = loadMermaidPlugin,
+  viewportNear,
 }) => {
-  const [state, setState] = useState<MermaidState>({ status: "loading" });
+  const config = useMermaidConfig();
+  const [svg, setSvg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [staleError, setStaleError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [nearFromObserver, setNearFromObserver] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<string | null>(null);
   const latestCodeRef = useRef(code);
   // Layout effect (not render): a discarded concurrent render must not
   // poison the lineage guard with source that never committed.
@@ -72,56 +180,91 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
     latestCodeRef.current = code;
   }, [code]);
 
+  const near = viewportNear ?? nearFromObserver;
+
   useEffect(() => {
-    if (isIncomplete) {
-      setState({ status: "loading" });
+    if (viewportNear !== undefined) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNearFromObserver(true);
+      return;
+    }
+    const host = hostRef.current;
+    if (!host) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearFromObserver(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: `${MERMAID_VIEWPORT_MARGIN_PX}px` },
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [viewportNear]);
+
+  useEffect(() => {
+    if (isIncomplete || !near) {
       return;
     }
     let alive = true;
     const captured = code;
-    setState({ status: "loading" });
+    const capturedConfig = config;
     enqueueRender(async () => {
       if (latestCodeRef.current !== captured) throw STALE_RENDER;
       const plugin = await loadPlugin();
       if (latestCodeRef.current !== captured) throw STALE_RENDER;
-      const instance = plugin.getMermaid();
+      const instance = plugin.getMermaid(capturedConfig);
       const rendered = await instance.render(
         `tbai-mermaid-${attempt}-${++mermaidCounter}`,
         captured,
       );
       return rendered.svg;
     })
-      .then((svg) => {
-        if (alive && latestCodeRef.current === captured) setState({ status: "ready", svg });
+      .then((nextSvg) => {
+        if (!alive || latestCodeRef.current !== captured) return;
+        svgRef.current = nextSvg;
+        setSvg(nextSvg);
+        setError(null);
+        setStaleError(false);
       })
       .catch((cause: unknown) => {
         if (!alive || cause === STALE_RENDER || latestCodeRef.current !== captured) return;
-        setState({
-          status: "error",
-          message: cause instanceof Error ? cause.message : String(cause),
-        });
+        if (svgRef.current) {
+          // Theme-switch (or source-change) failure with a good diagram
+          // already on screen: retain the stale SVG, note the failure.
+          setStaleError(true);
+          return;
+        }
+        setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => {
       alive = false;
     };
-  }, [code, attempt, isIncomplete, loadPlugin]);
+  }, [code, attempt, isIncomplete, near, config, loadPlugin]);
 
-  if (state.status === "ready") {
+  if (svg) {
     return (
-      <div
-        className="aui-mermaid overflow-x-auto"
-        data-testid="streamdown-mermaid"
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
-        dangerouslySetInnerHTML={{ __html: state.svg }}
-      />
+      <div ref={hostRef}>
+        <MermaidZoomOverlay svg={svg} sourceCode={code} />
+        {staleError && (
+          <p className="text-muted-foreground px-3.5 py-1.5 text-xs">
+            Diagram could not be updated.
+          </p>
+        )}
+      </div>
     );
   }
 
-  if (state.status === "error") {
+  if (error) {
     return (
-      <div className="aui-mermaid-error border-border/50 bg-muted/30 rounded-b-xl border border-t-0 p-3.5">
+      <div
+        ref={hostRef}
+        data-slot="mermaid-fallback"
+        className="aui-mermaid-error border-border/50 bg-muted/30 rounded-b-xl border border-t-0 p-3.5"
+      >
         <p role="alert" className="text-destructive text-sm">
-          {state.message}
+          {error}
         </p>
         <button
           type="button"
@@ -140,16 +283,283 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
     );
   }
 
-  // Loading / incomplete skeleton: plain source through the adapter
-  // Pre/Code so layout holds while the engine renders (or streams).
-  // aria-busy is true in BOTH sub-states: while incomplete the content is
-  // still arriving, while loading the engine has not produced the diagram
-  // yet. It is removed only when this branch is replaced (ready/error).
+  // Loading / incomplete / off-screen skeleton: plain source through the
+  // adapter Pre/Code so layout holds. aria-busy is true in ALL of these
+  // sub-states (content arriving, off-screen pending, or engine loading);
+  // it disappears only when this branch is replaced (ready/error).
   return (
-    <div aria-busy={true} data-testid="streamdown-mermaid-loading">
+    <div ref={hostRef} aria-busy={true} data-testid="streamdown-mermaid-loading">
       <Pre>
         <Code>{code}</Code>
       </Pre>
+    </div>
+  );
+};
+
+/**
+ * Inline diagram + expand trigger + fullscreen zoom overlay.
+ * Width-based zoom: the content host width scales (rounded px), pan is a
+ * plain translate — no `transform: scale()` on the SVG (blur defect).
+ */
+const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sourceCode }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [transform, setTransform] = useState<ZoomState>({ x: 0, y: 0, scale: 1 });
+  const [fitWidth, setFitWidth] = useState(0);
+  const [contentSize, setContentSize] = useState<ViewportSize>({ width: 0, height: 0 });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(
+    null,
+  );
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const contentSizeRef = useRef(contentSize);
+  contentSizeRef.current = contentSize;
+  const { isCopied, copyToClipboard } = useCopyToClipboard();
+
+  const zoomSvg = useMemo(
+    () =>
+      svg
+        .replace(/id="([^"]+)"/g, 'id="$1-zoom"')
+        .replace(/url\(#([^)]+)\)/g, "url(#$1-zoom)")
+        .replace(/(href|xlink:href)="#([^"]+)"/g, '$1="#$2-zoom"'),
+    [svg],
+  );
+
+  const handleClose = useCallback(() => {
+    setIsOpen(false);
+    setTransform({ x: 0, y: 0, scale: 1 });
+    triggerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusables = overlayRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      const first = focusables?.[0];
+      const last = focusables?.[focusables.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, handleClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen) closeRef.current?.focus();
+  }, [isOpen]);
+
+  // Measure fit width + content size while open.
+  useEffect(() => {
+    if (!isOpen) return;
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (!viewport || !content) return;
+    const measure = () => {
+      setFitWidth(viewport.clientWidth);
+      setContentSize({ width: content.offsetWidth, height: content.offsetHeight });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [isOpen]);
+
+  const zoomBy = useCallback((factor: number, cx?: number, cy?: number) => {
+    const viewport = viewportRef.current;
+    const vp: ViewportSize = {
+      width: viewport?.clientWidth ?? 0,
+      height: viewport?.clientHeight ?? 0,
+    };
+    setTransform((t) =>
+      zoomAroundPoint(
+        t,
+        factor,
+        cx ?? vp.width / 2,
+        cy ?? vp.height / 2,
+        vp,
+        contentSizeRef.current,
+      ),
+    );
+  }, []);
+
+  // Non-passive wheel listener: React's synthetic wheel is passive at the
+  // root, so page scroll cannot be prevented from there.
+  useEffect(() => {
+    if (!isOpen) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
+    };
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", onWheel);
+  }, [isOpen, zoomBy]);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const t = transformRef.current;
+    drag.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: t.x,
+      originY: t.y,
+    };
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const viewport = viewportRef.current;
+    const vp: ViewportSize = {
+      width: viewport?.clientWidth ?? 0,
+      height: viewport?.clientHeight ?? 0,
+    };
+    setTransform((t) =>
+      panBy(
+        t,
+        e.clientX - d.startX - (t.x - d.originX),
+        e.clientY - d.startY - (t.y - d.originY),
+        vp,
+        contentSizeRef.current,
+      ),
+    );
+  };
+
+  const onPointerUp = () => {
+    drag.current = null;
+  };
+
+  const contentWidthPx = fitWidth > 0 ? contentWidthForScale(fitWidth, transform.scale) : undefined;
+
+  return (
+    <div data-slot="mermaid-zoom-wrap" className="aui-mermaid-zoom-wrap group/mermaid relative">
+      <div
+        data-slot="mermaid-diagram"
+        className="aui-mermaid-diagram bg-muted overflow-x-auto rounded-b-lg p-2 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+      <button
+        ref={triggerRef}
+        type="button"
+        data-slot="mermaid-zoom-trigger"
+        aria-label="Expand diagram"
+        onClick={() => setIsOpen(true)}
+        className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground absolute top-2 right-2 cursor-pointer rounded-md border-none p-1.5 opacity-0 transition group-hover/mermaid:opacity-100 focus-visible:opacity-100 glass-surface shadow-floating"
+      >
+        <Maximize2 className="size-3.5" />
+      </button>
+      {isOpen &&
+        createPortal(
+          <div
+            ref={overlayRef}
+            data-slot="mermaid-zoom-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Diagram"
+            className="aui-mermaid-zoom-overlay fade-in animate-in bg-background fixed inset-0 z-50 duration-200"
+          >
+            <div
+              ref={viewportRef}
+              className="aui-mermaid-zoom-viewport h-full w-full cursor-grab touch-none overflow-hidden active:cursor-grabbing"
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+            >
+              <div
+                style={{
+                  transform: `translate(${transform.x}px, ${transform.y}px)`,
+                }}
+              >
+                <div
+                  ref={contentRef}
+                  data-slot="mermaid-zoom-content"
+                  className="aui-mermaid-zoom-content mx-auto [&_svg]:h-auto [&_svg]:w-full"
+                  style={contentWidthPx !== undefined ? { width: contentWidthPx } : undefined}
+                  // biome-ignore lint/security/noDangerouslySetInnerHtml: same strict-engine SVG as the inline diagram above; id-suffixed copy for the overlay viewport.
+                  dangerouslySetInnerHTML={{ __html: zoomSvg }}
+                />
+              </div>
+            </div>
+            <div
+              data-slot="mermaid-zoom-toolbar"
+              className="aui-mermaid-zoom-toolbar absolute top-4 right-4 flex items-center gap-1 rounded-lg border-none p-1 glass-surface shadow-floating"
+            >
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => zoomBy(1.25)}
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
+              >
+                <Plus className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => zoomBy(0.8)}
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
+              >
+                <Minus className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Reset zoom"
+                onClick={() => setTransform({ x: 0, y: 0, scale: 1 })}
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
+              >
+                <RotateCcw className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Copy source"
+                onClick={() => copyToClipboard(sourceCode)}
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
+              >
+                {isCopied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
+              </button>
+              <button
+                ref={closeRef}
+                type="button"
+                aria-label="Close"
+                onClick={handleClose}
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };
