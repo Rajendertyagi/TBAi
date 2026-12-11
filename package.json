@@ -57,10 +57,10 @@
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.83",
-    "@ai-sdk/google": "^4.0.100",
-    "@ai-sdk/openai": "^4.0.97",
-    "@ai-sdk/openai-compatible": "3.0.73",
+    "@ai-sdk/anthropic": "^4.0.119",
+    "@ai-sdk/google": "^4.0.138",
+    "@ai-sdk/openai": "^4.0.133",
+    "@ai-sdk/openai-compatible": "3.0.104",
     "@assistant-ui/ai-sdk": "^0.0.16",
     "@assistant-ui/react": "^0.15.32",
     "@modelcontextprotocol/client": "2.5.0",
@@ -70,7 +70,7 @@
     "@paralleldrive/cuid2": "^3.3.0",
     "@tanstack/react-virtual": "3.14.21",
     "@tanstack/virtual-core": "3.19.6",
-    "ai": "7.0.145",
+    "ai": "7.1.4",
     "assistant-stream": "^0.3.55",
     "hono": "^5.0.0",
     "jsonc-parser": "3.3.1",
