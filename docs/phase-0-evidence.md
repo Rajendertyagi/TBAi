@@ -385,48 +385,8 @@ harness settle race (observer quiescence, not DOM-count stability).
 
 ---
 
-## Phase 1 acceptance (2026-12-12)
+## Phase 1 acceptance — MOVED
 
-Implemented: lazy loader (`streamdownEngines.ts`: trigger cursor,
-version store, boolean-keyed stable plugins, CJK eager, code warmup,
-one-retry state machine, KaTeX CSS with math engine), primitive swap
-(`markdown-text.tsx` on `StreamdownTextPrimitive`: `aui-md` container,
-`defer`, `animated` + `caret="block"`, remend text-only, D6 security
-spec, `dir="auto"`, all `aui-md-*` overrides with `node` stripped,
-module-scope D6 `a` via `platform.openExternalUrl`), custom
-`SyntaxHighlighter` (bounded fence, timeout race, lineage guard,
-merged tokens, dark utilities), minimal mermaid renderer (queued
-singleton renders, error card + retry), `@source` lines + `li`
-text-start in `globals.css`, ChatWindow inline `a` removed
-(`HighlightingSyntax` retained until Phase 2). `katex@0.19.1` added as a
-direct web dependency. Upstream `StreamdownTextComponents` intersection
-defect bridged with two documented assertions (markdown-text,
-ChatWindow).
-
-Verification (real exit codes): `bun run typecheck` **exit 0** (all
-projects; 9 pre-existing spike-test type errors fixed in passing);
-`bun run lint` **exit 0** (1339 files); `bun run build:web` **exit 0**;
-`bun run test:dom` **910 pass / 0 fail, exit 0**; targeted unit
-(markdown-text guard + engines + orphan gate + code-budget)
-**75 pass / 0 fail**.
-
-Carry-over acceptance:
-
-- **Dark utilities in real build CSS — PASS.** Built CSS contains
-  `.dark\:text-\[var\(--shiki-dark\)\]!` and
-  `.dark\:bg-\[var\(--shiki-dark-bg\)\]!` (generated, not hand-written).
-- **Bundle budget — FAIL vs 10% threshold; gate review required.**
-  Entry gzip **891,573 B (870.7 KiB)** vs baseline 763,629 B (745.7 KiB)
-  = **+16.75%** (+127,944 B). Heavy engines ARE in async chunks (KaTeX
-  engine in separate 255,763 B chunk + separate CSS; mermaid per-diagram
-  chunks; Shiki grammars split; entry contains no `renderToString`).
-  Growth is the eager Streamdown core + wrapper in the entry chunk, by
-  Phase 1 design. Threshold revisited at gate review with these numbers.
-- **`modulePreload` — DEFERRED with reason.** Vite default polyfill
-  retained. Disabling it needs the minimum-webview matrix (WebView2 OK;
-  WKWebView Safari 17+ vs older supported macOS unverified here). No
-  config change made; decision recorded for Phase 1 gate review.
-- **Tauri-webview `openUrl` runtime row — UNVERIFIABLE (manual).** Code
-  path wired (`platform.openExternalUrl` → `openUrl` under Tauri,
-  synchronous `window.open` fallback in browser); no GUI webview run
-  performed. Recorded, not faked.
+Phase 1 implementation and acceptance evidence now live in
+`docs/phase-1-evidence.md` (including the fix-round addendum and the
+corrected KaTeX chunk size). This document remains the Phase 0 record.

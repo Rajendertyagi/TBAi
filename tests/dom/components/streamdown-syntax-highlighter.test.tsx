@@ -178,4 +178,88 @@ describe("SyntaxHighlighter timeout fallback", () => {
     // Plain fallback still shows the code through Pre/Code.
     expect(container.querySelector("code")?.textContent).toContain("const x = 1;");
   }, 30000);
+
+  it("accepts a late callback as an upgrade; ignores stale callbacks", async () => {
+    const callbacks: Array<(result: never) => void> = [];
+    const capturingPlugin = {
+      name: "shiki" as const,
+      type: "code-highlighter" as const,
+      getSupportedLanguages: () => [],
+      getThemes: (): ["github-light", "github-dark"] => ["github-light", "github-dark"],
+      supportsLanguage: () => true,
+      highlight: (_options: unknown, callback?: (result: never) => void) => {
+        if (callback) callbacks.push(callback);
+        return null;
+      },
+    };
+    const resultFor = (word: string) => ({
+      tokens: [[{ content: word, color: "#111111", offset: 0 }]],
+      fg: "#111111",
+      bg: "#ffffff",
+    });
+
+    const { root, container } = await mount(
+      <SyntaxHighlighterWithPlugin
+        code="const a = 1;"
+        language="ts"
+        components={{ Pre: PlainPre, Code: PlainCode }}
+        pluginOverride={capturingPlugin}
+        highlightTimeoutMs={60}
+      />,
+    );
+
+    // Timeout fires first (plain fallback), then the late callback lands
+    // and is accepted as an upgrade.
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="timeout"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+    expect(callbacks.length).toBeGreaterThanOrEqual(1);
+    await act(async () => {
+      callbacks[0](resultFor("const") as never);
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="ready"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+
+    // New code: a fresh highlight starts. The STALE callback (for the old
+    // code) must be ignored — still pending/plain for the new code.
+    await act(async () => {
+      root.render(
+        <SyntaxHighlighterWithPlugin
+          code="const b = 2;"
+          language="ts"
+          components={{ Pre: PlainPre, Code: PlainCode }}
+          pluginOverride={capturingPlugin}
+          highlightTimeoutMs={60000}
+        />,
+      );
+    });
+    await waitFor(() => callbacks.length >= 2, 10000);
+    await act(async () => {
+      callbacks[0](resultFor("STALE") as never);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(container.querySelector('[data-highlight-state="ready"]')).toBeNull();
+    expect(container.textContent).not.toContain("STALE");
+
+    // The current callback lands normally.
+    await act(async () => {
+      callbacks[callbacks.length - 1](resultFor("const") as never);
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="ready"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+    expect(container.textContent).toContain("const");
+  }, 30000);
 });
