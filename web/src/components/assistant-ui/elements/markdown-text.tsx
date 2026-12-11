@@ -9,7 +9,11 @@ import {
   type ComponentsByLanguage,
   type StreamdownTextComponents,
 } from "@assistant-ui/react-streamdown";
-import { defaultComponents as streamdownDefaultComponents, type ExtraProps } from "streamdown";
+import {
+  defaultComponents as streamdownDefaultComponents,
+  defaultRemarkPlugins,
+  type ExtraProps,
+} from "streamdown";
 import { useMessagePartText, type TextMessagePartProps } from "@assistant-ui/react";
 import {
   type ComponentPropsWithoutRef,
@@ -26,6 +30,7 @@ import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-ic
 import { StreamdownSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownSyntaxHighlighter";
 import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
 import { DiffSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownDiff";
+import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
 import {
   SHIKI_THEME,
   useEngineWarmup,
@@ -162,6 +167,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
         allowedImagePrefixes: ["*"],
       }}
       dir="auto"
+      remarkPlugins={[...Object.values(defaultRemarkPlugins), mathRewritePlugin]}
       plugins={plugins}
       shikiTheme={[...SHIKI_THEME]}
       components={markdownComponents}
