@@ -1,7 +1,9 @@
 # Plan: Full Streamdown Adoption (Shiki + KaTeX + Native Mermaid)
 
-Status: PLAN ONLY — no implementation until maintainer approval of Phase 0.
-Date: 2026-12-11. Branch context: `ui-foundation-upgrade`.
+Status: IMPLEMENTED (Phases 0-7) on branch `streamdown-migration` in an
+isolated worktree; audited per phase; pending the user's manual acceptance
+(`docs/phase-7-manual-checklist.md`). Date: 2026-12-11 (plan),
+2026-12-12 (implementation). Original branch context: `ui-foundation-upgrade`.
 
 ## Goal
 
