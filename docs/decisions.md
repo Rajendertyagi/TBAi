@@ -9228,9 +9228,11 @@ caret, and D6 link/security routing.
 **Train-freeze exception (retroactive record).** The exact pins
 (`@assistant-ui/react-streamdown` 0.3.24, `streamdown` 2.8.2,
 `@streamdown/code` 2.0.1, `@streamdown/math` 1.1.0, `@streamdown/cjk`
-1.0.6, `@streamdown/mermaid` 1.0.5, `katex` 0.19.1) landed at HEAD via
-commit `b689fbd` without a recorded decision — a pre-existing freeze
-violation this entry records rather than inherits silently. This plan
+1.0.6, `@streamdown/mermaid` 1.0.5) landed at HEAD via commit `b689fbd`
+without a recorded decision — a pre-existing freeze violation this entry
+records rather than inherits silently. (`katex` 0.19.1 was transitive at
+HEAD via `@streamdown/math` and became a direct dependency only in
+Phase 1.) This plan
 removes the direct `@assistant-ui/react-markdown` pin: resolution
 changes **0.14.24 → 0.14.27** (single transitive instance via
 `react-streamdown`, proven in Phase 0 §1). `@assistant-ui/react` and

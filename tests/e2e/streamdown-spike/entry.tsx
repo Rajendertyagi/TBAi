@@ -1,7 +1,10 @@
 /**
- * Phase 0 browser spike page (fix round): the SAME wiring as the DOM spike
- * (`tests/dom/components/streamdown-spike.test.tsx`), bundled standalone so
- * Playwright can prove in real Chromium what happy-dom cannot:
+ * Phase 0 browser spike page (fix round): standalone wiring bundled so
+ * Playwright can prove in real Chromium what happy-dom cannot. Kept as a
+ * documented exception (see docs/phase-0-evidence.md disposition): it is
+ * the only real-browser proof of dark computed token colors and animated
+ * computed styles, and no @web-only import path exists for the plugin
+ * packages from the tests tree.
  *  - a custom mermaid renderer (lazy `@streamdown/mermaid` singleton) turns
  *    a `graph TD;` fence into an `<svg>`;
  *  - the D6 spike `a` contract (https/mailto open via `window.open`

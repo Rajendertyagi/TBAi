@@ -40,10 +40,11 @@ Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
   an extra empty `.line` (small-fence e2e expected 2, got 3). Fixed by
   trimming one trailing newline for highlight + plain fallback
   (legacy highlighter trimmed likewise).
-- **Budget spec scoped locator:** `.aui-code-block .line` inside the
-  block scope can never match (scope root is the block); corrected to
-  `.line` descendants. Large-fence poll extended to 60s for cold-load
-  variance under machine load (assertions unchanged).
+- **Budget spec scoped locator:** `.aui-code-block .line` scoped to the
+  block itself was ambiguous/incorrect (the scope root is the block);
+  replaced with the `.line` descendant selector, which is correct.
+  Large-fence poll extended to 60s for cold-load variance under machine
+  load (assertions unchanged).
 
 ## Decisions recorded (`docs/decisions.md`)
 

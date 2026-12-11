@@ -8,7 +8,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, type FC } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MermaidRendererInner } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
+import {
+  buildMermaidConfig,
+  MermaidRendererInner,
+} from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
 
 const PlainPre: FC<Record<string, unknown>> = (props) => <pre {...props} />;
 const PlainCode: FC<Record<string, unknown>> = (props) => <code {...props} />;
@@ -204,6 +207,25 @@ async function waitFor(predicate: () => boolean, budgetMs = 10000): Promise<bool
   }
   return predicate();
 }
+
+describe("buildMermaidConfig color normalization", () => {
+  it("never passes oklch() through to mermaid (normalized or dropped)", () => {
+    const config = buildMermaidConfig(false, (name) =>
+      name === "--background" ? "oklch(96.74% .0013 286.4)" : "",
+    );
+    const bg = config.themeVariables?.background;
+    // Chromium normalizes to rgb(); engines that cannot must drop the
+    // variable — either way mermaid never sees an oklch() string.
+    expect(bg === undefined || /^rgba?\(/.test(bg)).toBe(true);
+  });
+
+  it("drops unknown color values instead of passing them through", () => {
+    const config = buildMermaidConfig(false, (name) =>
+      name === "--background" ? "not-a-color" : "",
+    );
+    expect(config.themeVariables?.background).toBeUndefined();
+  });
+});
 
 describe("mermaid renderer Phase 4 behavior", () => {
   it("re-renders with the dark theme when .dark is applied (subscription)", async () => {

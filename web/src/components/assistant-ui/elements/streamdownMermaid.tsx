@@ -86,14 +86,25 @@ let colorProbe: HTMLElement | null = null;
  * Normalizes a CSS color to a form mermaid's d3-color accepts. App tokens
  * are `oklch(...)`, which d3-color rejects ("Unsupported color format");
  * a probe element lets the browser's own computed-style normalization
- * convert to `rgb()`/`rgba()`. Unconvertible values (still `oklch(`)
- * are dropped by the caller rather than poisoning the whole render.
+ * convert to `rgb()`/`rgba()`. The probe stays ATTACHED (hidden): some
+ * engines return an empty computed color for detached nodes (possible
+ * on WKWebView), which would silently drop every theme variable.
+ * Invalid values (CSSOM rejects the assignment) and unconvertible
+ * values (still `oklch(`) are dropped by the caller rather than
+ * poisoning the whole render.
  */
 function normalizeColorValue(value: string): string {
   if (typeof document === "undefined") return value;
-  colorProbe ??= document.createElement("span");
+  if (!colorProbe?.isConnected) {
+    colorProbe = document.createElement("span");
+    colorProbe.setAttribute("aria-hidden", "true");
+    colorProbe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;";
+    (document.body ?? document.documentElement).append(colorProbe);
+  }
+  colorProbe.style.color = "";
   colorProbe.style.color = value;
-  return getComputedStyle(colorProbe).color || value;
+  if (!colorProbe.style.color) return "";
+  return getComputedStyle(colorProbe).color || colorProbe.style.color;
 }
 
 export function buildMermaidConfig(

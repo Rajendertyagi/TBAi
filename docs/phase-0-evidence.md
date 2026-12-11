@@ -390,3 +390,27 @@ harness settle race (observer quiescence, not DOM-count stability).
 Phase 1 implementation and acceptance evidence now live in
 `docs/phase-1-evidence.md` (including the fix-round addendum and the
 corrected KaTeX chunk size). This document remains the Phase 0 record.
+
+## Spike file disposition (Phase 7 polish, 2026-12-12)
+
+The Phase 0 spike files used relative `web/node_modules` imports, which
+conflicts with the permanent-test rule (tests import `@web/*` app code
+only). Disposition by unique remaining coverage:
+
+- **DOM spike** (`tests/dom/components/streamdown-spike.test.tsx`):
+  **DELETED**. Every proof it carried is superseded by production-path
+  tests: highlighting/theme → `streamdown-syntax-highlighter.test.tsx`;
+  constructed math → `streamdown-math-rewrite.test.ts` +
+  `streamdown-math.test.tsx`; mermaid routing → `streamdown-mermaid.test.tsx`;
+  link contract → `streamdown-link-handler.test.tsx`. No unique coverage
+  remained.
+- **E2E spike** (`tests/e2e/streamdown-spike.spec.ts` + `entry.tsx`):
+  **KEPT as a documented exception**. It uniquely proves in real
+  Chromium: dark computed token color resolving `--shiki-dark`, animated
+  spans computing a non-`none` `animation-name`, and the standalone
+  mermaid/link wiring — none of which has a production-path e2e
+  equivalent. No `@web`-only import path exists for the plugin packages
+  from the tests tree (bare specifiers do not resolve from root), so the
+  relative imports in the entry are the only way to bundle it. The
+  exception is confined to this spike entry; all permanent tests use
+  `@web/*` imports.
