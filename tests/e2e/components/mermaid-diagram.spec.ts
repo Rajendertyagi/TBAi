@@ -7,9 +7,10 @@ import { expect, test } from "@playwright/test";
  * was structural: typecheck plus a read of the generated source. The assertions
  * that matter here are behavioural and could not be proven any other way:
  *
- * 1. The diagram MOUNTS and produces an actual SVG element. Upstream renders
- *    synchronously via beautiful-mermaid, so a real render is observable in the
- *    DOM. A missing svg means the renderer silently produced nothing.
+ * 1. The diagram MOUNTS and produces an actual SVG element. The native
+ *    engine renders asynchronously (lazy singleton), so a real render is
+ *    observable in the DOM once settled. A missing svg means the renderer
+ *    silently produced nothing.
  * 2. The fence is consumed as a diagram, NOT left as a code block. Both can be
  *    true at once if the language override fails to apply, which would look
  *    like success on assertion 1 alone.
@@ -24,26 +25,18 @@ import { expect, test } from "@playwright/test";
  * NOTE: no backticks in this comment - the spec transform mis-parses them and
  * reports the file as unbuildable.
  *
- * SYNTAX CAVEAT, measured not assumed and now handled: the element renders
- * through beautiful-mermaid, which accepts a SUBSET of mermaid and validates the
- * diagram header strictly. Probed directly against the installed package:
- *
- *   graph TD                     -> renders
- *   graph TD;                    -> Invalid mermaid header
- *   graph TD\n  A --> B;         -> renders (semicolons in the BODY are fine)
- *   sequenceDiagram;             -> renders (only graph/flowchart are strict)
- *
- * mermaid-source.tsx normalises the header before it reaches the renderer, so
- * the semicolon form models commonly emit now renders. The last test is the
- * regression guard for that. The one form still not handled is a body sharing
- * the header line, which the renderer rejects outright.
+ * SYNTAX NOTE (Phase 4): the element now renders through the native
+ * mermaid engine (lazy @streamdown/mermaid singleton), which accepts the
+ * semicolon-terminated header models commonly emit ("graph TD;") with no
+ * normalisation — spike-verified in Phase 0 and pinned by the last test
+ * here. The old beautiful-mermaid subset restrictions no longer apply.
  */
 const FENCE = "```";
 const MERMAID_BLOCK = [`${FENCE}mermaid`, "flowchart TD", "  A[Start] --> B[Done]", FENCE].join(
   "\n",
 );
 
-/** A valid diagram that this renderer REJECTS, to pin the limitation. */
+/** Semicolon-terminated header: rejected by beautiful-mermaid, accepted natively. */
 const SEMICOLON_BLOCK = [`${FENCE}mermaid`, "graph TD;", "  A[Start] --> B[Done];", FENCE].join(
   "\n",
 );
@@ -143,12 +136,13 @@ test("malformed mermaid falls back to the source instead of blanking", async ({
       timeout: 30000,
     });
 
-    // The fallback carries the notice AND the original source, so the reader can
-    // see what failed. The message must not be swallowed.
+    // The fallback carries the engine error AND a Retry affordance (source
+    // behind a disclosure), so the reader can see what failed and retry.
+    // The message must not be swallowed.
     await expect(page.locator('[data-slot="mermaid-fallback"]')).toBeVisible({
       timeout: 30000,
     });
-    await expect(page.getByText("diagram could not be rendered")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
     // The surrounding text still renders, proving the failure was contained.
     await expect(page.getByText("Broken one.")).toBeVisible();
   } finally {
@@ -156,19 +150,14 @@ test("malformed mermaid falls back to the source instead of blanking", async ({
   }
 });
 
-test("a semicolon-terminated header renders (normalised, not rejected)", async ({
-  page,
-  request,
-}) => {
+test("a semicolon-terminated header renders (native engine accepts)", async ({ page, request }) => {
   test.setTimeout(120_000);
 
-  // Previously this asserted the FALLBACK: the renderer rejects a "graph TD;"
-  // header and models emit that form constantly, so the user saw the fallback
-  // panel for a perfectly valid diagram. mermaid-source.tsx now normalises the
-  // header before it reaches the renderer, so the same input must render.
-  //
-  // This is the regression guard for that fix: if the normaliser is removed or
-  // narrowed too far, this goes back to the fallback and fails here.
+  // Previously this asserted the FALLBACK: beautiful-mermaid rejected a
+  // "graph TD;" header and models emit that form constantly, so the user
+  // saw the fallback panel for a perfectly valid diagram. The native
+  // engine accepts the semicolon form directly (no normaliser), so the
+  // same input must render. Regression guard for native acceptance.
   const label = `mermaid semicolon ${Date.now()}`;
   const conversationId = await seedConversation(request, label);
 

@@ -104,7 +104,7 @@ const GUARDED_SITES: ReadonlyArray<{ file: string; helper: string; why: string }
  * file, not assumed — the previous version of this comment asserted all four
  * without opening a single one, and two of the claims were wrong.
  *
- *   mermaid-diagram.tsx  — Escape closes a focus-trapped zoom overlay. Verified:
+ *   streamdownMermaid.tsx — Escape closes a focus-trapped zoom overlay. Verified:
  *                          zero `<input>`, `<textarea>` or `contentEditable` in the
  *                          file, so no composition can be open.
  *   LogsPanel.tsx        — bails when the target is an input/textarea/select, and

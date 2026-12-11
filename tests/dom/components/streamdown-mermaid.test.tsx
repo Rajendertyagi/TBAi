@@ -1,8 +1,8 @@
 /**
- * Phase 1 fix-round DOM proof for the mermaid renderer
- * (`streamdownMermaid.tsx`): incomplete fences never enqueue a render,
- * superseded queued tasks are dropped by the lineage guard before calling
- * the engine, failures surface the error card, and Retry re-renders.
+ * DOM proof for the mermaid renderer (`streamdownMermaid.tsx`):
+ * Phase 1 guards (incomplete fences never enqueue; superseded tasks
+ * dropped; error card + Retry) and Phase 4 behavior (theme subscription
+ * re-render, near-viewport gating, stale-SVG retention).
  * The plugin loader is injected (`loadPlugin` seam) — no real mermaid.
  */
 import { afterEach, describe, expect, it } from "bun:test";
@@ -94,6 +94,7 @@ function renderer(code: string, isIncomplete: boolean, loadPlugin: LoadMermaidPl
       components={{ Pre: PlainPre, Code: PlainCode }}
       isIncomplete={isIncomplete}
       loadPlugin={loadPlugin}
+      viewportNear={true}
     />
   );
 }
@@ -134,7 +135,7 @@ describe("mermaid renderer streaming guards", () => {
 
     fake.pending.get("graph C")?.resolve({ svg: "<svg>C</svg>" });
     await flush();
-    expect(container.querySelector('[data-testid="streamdown-mermaid"]')?.innerHTML).toContain(
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')?.innerHTML).toContain(
       "<svg>C</svg>",
     );
   }, 30000);
@@ -166,6 +167,127 @@ describe("mermaid renderer streaming guards", () => {
 
     fake.pending.get("graph BAD")?.resolve({ svg: "<svg>ok</svg>" });
     await flush();
-    expect(container.querySelector('[data-testid="streamdown-mermaid"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
+  }, 30000);
+});
+
+/** Immediate-resolve fake recording every config handed to getMermaid. */
+function immediatePlugin(options: { failAfterFirst?: boolean } = {}) {
+  const configs: Array<Record<string, unknown>> = [];
+  let renders = 0;
+  const plugin = {
+    name: "mermaid" as const,
+    type: "diagram" as const,
+    language: "mermaid",
+    getMermaid: (config?: Record<string, unknown>) => {
+      configs.push(config ?? {});
+      return {
+        initialize: () => {},
+        render: async (_id: string, source: string) => {
+          renders += 1;
+          if (options.failAfterFirst && renders > 1) throw new Error("theme render boom");
+          return { svg: `<svg data-src="${source}"/>` };
+        },
+      };
+    },
+  };
+  return { plugin, configs, renderCount: () => renders };
+}
+
+async function waitFor(predicate: () => boolean, budgetMs = 10000): Promise<boolean> {
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+  return predicate();
+}
+
+describe("mermaid renderer Phase 4 behavior", () => {
+  it("re-renders with the dark theme when .dark is applied (subscription)", async () => {
+    const fake = immediatePlugin();
+    const loadPlugin = async () => fake.plugin;
+    try {
+      await mount(renderer("graph TD; A-->B;", false, loadPlugin));
+      expect(await waitFor(() => fake.configs.length >= 1)).toBe(true);
+      expect(fake.configs[0]?.theme).toBe("default");
+      expect(fake.configs[0]?.securityLevel).toBe("strict");
+      expect(fake.configs[0]?.suppressErrorRendering).toBe(true);
+      expect(fake.configs[0]?.startOnLoad).toBe(false);
+
+      await act(async () => {
+        document.documentElement.classList.add("dark");
+      });
+      expect(await waitFor(() => fake.configs.some((c) => c.theme === "dark"))).toBe(true);
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  }, 30000);
+
+  it("gates rendering on near-viewport (IntersectionObserver)", async () => {
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const originalIO = globalThis.IntersectionObserver;
+    const callbacks: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
+    class FakeIO {
+      constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        callbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.IntersectionObserver = FakeIO as unknown as typeof IntersectionObserver;
+    try {
+      await mount(
+        <MermaidRendererInner
+          code="graph TD; A-->B;"
+          language="mermaid"
+          components={{ Pre: PlainPre, Code: PlainCode }}
+          isIncomplete={false}
+          loadPlugin={loadPlugin}
+        />,
+      );
+      await flush();
+      expect(fake.calls).toEqual([]);
+
+      await act(async () => {
+        for (const cb of callbacks) cb([{ isIntersecting: true }]);
+      });
+      await flush();
+      expect(fake.calls).toEqual(["graph TD; A-->B;"]);
+      // Drain the shared render queue so later tests are not blocked
+      // behind this deferred (module-level queue persists across tests).
+      fake.pending.get("graph TD; A-->B;")?.resolve({ svg: "<svg/>" });
+      await flush();
+    } finally {
+      globalThis.IntersectionObserver = originalIO;
+    }
+  }, 30000);
+
+  it("retains the stale SVG when a theme-switch re-render fails", async () => {
+    const fake = immediatePlugin({ failAfterFirst: true });
+    const loadPlugin = async () => fake.plugin;
+    try {
+      const { container } = await mount(renderer("graph TD; A-->B;", false, loadPlugin));
+      expect(
+        await waitFor(() => container.querySelector('[data-slot="mermaid-diagram"]') !== null),
+      ).toBe(true);
+
+      await act(async () => {
+        document.documentElement.classList.add("dark");
+      });
+      expect(await waitFor(() => fake.renderCount() >= 2)).toBe(true);
+      await flush();
+
+      // Stale diagram retained (not replaced by the error card).
+      expect(container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
+      expect(container.querySelector(".aui-mermaid-error")).toBeNull();
+      expect(container.textContent).toContain("could not be updated");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
   }, 30000);
 });
