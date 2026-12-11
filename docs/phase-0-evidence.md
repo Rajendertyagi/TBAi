@@ -105,7 +105,10 @@ no `@source inline()` safelist fallback is needed for the caret rule.**
 
 ## 4. Highlighting proof (BLOCKER gate) — PASS
 
-Spike test: `tests/dom/components/streamdown-spike.test.tsx` (6 tests).
+Spike test: `tests/dom/components/streamdown-spike.test.tsx` (10 tests
+after the fix round: 6 highlighting/theme + 2 math + 1 mermaid-routing +
+1 link-contract; full-file run **10 pass, 0 fail, 52 expect() calls,
+exit 0**).
 It renders `StreamdownTextPrimitive` inside an assistant-ui runtime
 (`useExternalStoreRuntime` + `ThreadPrimitive.Messages` +
 `MessagePrimitive.Parts`, the pattern in
@@ -146,6 +149,33 @@ and do not resolve from the root `tests/` tree under bun
 "tests resolve through web junctions (verified)" claim does **not** hold
 for bare specifiers from `tests/` — recorded here as a correction.
 
+### Constructed-math proof (fix round) — PASS
+
+The round-3 BLOCKER fix (hand-constructed `inlineMath`/`math` nodes with
+native `mdast-util-math` shapes) is now proven at two layers:
+
+- **Isolated pipeline:** hand-built mdast (shapes copied from the installed
+  `mdast-util-math@3.0.0` `lib/index.js`: inline `hName:"code"` +
+  `hProperties{language-math, math-inline}`; display `hName:"pre"` +
+  inner `code{language-math, math-display}`, `meta:null`) through
+  `unified().use(remarkRehype).use(rehypeKatex)` from
+  `createMathPlugin({singleDollarTextMath:false})` → hast contains both
+  `katex` and `katex-display`. (Finding: unified v11 rejects a
+  `[plugin, options]` tuple as a single `.use()` argument — "empty
+  preset"; the spread form `.use(fn, opts)` is required.)
+- **End-to-end:** `StreamdownTextPrimitive` with
+  `plugins={{math}}` + `remarkPlugins={[...defaultRemarkPlugins, rewrite]}`
+  where the rewrite constructs the same native-shaped nodes → ≥3 `.katex`
+  elements (constructed inline, constructed display, native `$$…$$`),
+  `.katex-display` present, `$9.99` stays literal and unwrapped.
+
+Recorded limitation (Phase 3 obligation, already designed in the plan): a
+single `\(` in markdown source is an escape micromark resolves before text
+nodes exist (observed text value `(x^2)`), so the spike rewrite matches
+`\(...\)` only from `\\(...\\)` input. Handling single-backslash escapes
+requires the plan's source-offset lockstep walk over `file.value` — the
+spike proves constructed-node → KaTeX, not escape handling.
+
 ## 5. Mermaid under adapter — PASS (determined); native rendering FAIL
 
 Same wiring, ```mermaid fence (`graph TD;\n  A-->B;`), code plugin only,
@@ -160,6 +190,20 @@ renderer via `componentsByLanguage.mermaid` using the lazily loaded
 `@streamdown/mermaid` singleton (`getMermaid().render`) is required.
 `graph TD;` acceptance (normaliser deletion) remains a Phase 4 check
 against that renderer.
+
+### Custom renderer spike (fix round) — PASS in browser; happy-dom hangs
+
+- **happy-dom (DOM spike):** the custom renderer mounts and shows its
+  loading fallback (routing proven), but mermaid's `render()` never
+  settles there — neither SVG nor error within 20s (no layout engine).
+  Recorded as `[spike-mermaid-dom] happy-dom outcome: render hung`.
+- **Real Chromium (Playwright):** `tests/e2e/streamdown-spike.spec.ts`
+  bundles the same wiring standalone (`bun build --target=browser`,
+  single 5.26 MB entry) and serves it via route interception:
+  **3 passed, exit 0**, including `graph TD;` → visible `<svg>` with no
+  error element. **`graph TD;` is accepted** by the mermaid 11 engine
+  behind the singleton — the beautiful-mermaid normaliser can be deleted
+  in Phase 4 (confirm against the production renderer there).
 
 ## 6. Shiki theme visual diff — PASS
 
@@ -205,13 +249,56 @@ via `WEB_DIST_DIR`; Playwright chromium-1255 present):
   timing-sensitive), exit 1. Run 2 (full log capture): **21 passed
   (42.9s), exit 0**. The single failure is recorded as flaky/pre-existing
   (no app code changed between runs); Phase 6 should re-baseline.
+- **Fix-round root cause (AGENTS rule 9):** the failing test was re-run in
+  isolation 3× (`bun ../node_modules/playwright/cli.js test
+  renderer-cpu-profile -g "is highlighting repeated"
+  --project=edge-headless`, `WEB_DIST_DIR=web/dist-profile`): **3/3
+  passed** (~5s each, exit 0) with healthy counters (whole: fences=18,
+  reHighlights 36–53; piecemeal: fences 40–57, reHighlights 181–196).
+  Determination: **harness timing race, not a product defect.** The
+  test's settle condition polls DOM `pre.shiki` count stability
+  (`waitForHighlightingToSettle`, 4×250ms, best-effort) but counters come
+  from an async `MutationObserver`; count-stability does not guarantee
+  observer delivery, and the `>0` sanity assertions
+  (`fences`/`mutations`/`sampleCount`) are load-sensitive. Run 1 executed
+  under full-suite + shared-machine load (the heavy-slot queue was
+  saturated during the fix round as well). The exact failing assertion
+  was not captured (run-1 log kept only the tail) — recorded honestly.
+  Phase 6 fix: await observer quiescence (counter stability across
+  frames), not DOM-count stability alone. Reported as a finding; the
+  test itself was not edited in this spike.
 - Key `[cpu]` numbers (run 2): idle script 2ms/3s window; scroll (12
   turns) script ~9ms; code-heavy stream script 1859–1907ms; prose-only vs
   code-heavy script ratios 2.10x / 0.96x / 0.95x (noisy, no stable
   code-penalty signal); 2×-length script growth 0.58x / 1.27x / 1.26×
   (linear-ish, not quadratic).
 
-## 8. Link / security matrix — UNVERIFIABLE (in-webview rows); capability facts PASS
+## 8. Link / security matrix — browser rows PASS (fix round); Tauri row deferred to Phase 1
+
+### Browser matrix (fix round) — PASS
+
+A minimal D6 spike `a` (no `target`/`rel` rendered — both stripped;
+`#` → no `preventDefault`; https/mailto → `preventDefault` +
+synchronous `window.open` fallback; http/relative → `preventDefault`,
+no open) was proven twice:
+
+- **happy-dom** (`streamdown-spike.test.tsx`): https/mailto opened
+  (stubbed `window.open` recorded), http/relative prevented without
+  opening, `#` unprevented (`dispatchEvent` returned true), no
+  `target`/`rel` attributes. Findings: the adapter injects
+  `target="_blank" rel="noopener noreferrer"` into props (the spike
+  strips both — Phase 1 must too), and **`blob:` never reaches the
+  custom `a`** — rehype-harden replaces it with a `[blocked]` span
+  (observed; harden enforces that row, not the custom component).
+- **Real Chromium** (`tests/e2e/streamdown-spike.spec.ts`, same bundle
+  as §5): **3 passed, exit 0** — https/mailto call stubbed `window.open`,
+  http/relative do not, `#` navigates the hash unprevented, blob anchor
+  absent with blocked span present.
+
+The Tauri-webview runtime row (https/mailto via `openUrl` in the
+webview) is **deferred to Phase 1 acceptance** per the plan amendment
+(orchestrator-owned); it was not attempted here and remains unproven.
+Capability facts below stand.
 
 What was verified headlessly (source facts):
 
@@ -224,20 +311,22 @@ What was verified headlessly (source facts):
   `devUrl: "http://localhost:3000"`. Tauri CLI 2.12.3 is available
   (`bunx tauri --version`).
 
-What could **not** be verified here:
+What remains unverified (deferred, not failed):
 
 - **In-webview rows** (https/mailto via `openUrl` in the Tauri webview,
-  middle-click, popup-blocked handling): **UNVERIFIABLE** — no GUI
-  webview launch/click automation was performed in this environment.
-  `bunx tauri dev` was not launched (it would open an interactive window
-  and require GUI driving to click links).
-- **Browser `window.open` fallback rows**: **UNVERIFIABLE** — the custom
-  `a` component (D6) does not exist yet (Phase 1), so there is no
-  implementation to test. The harness itself works (Playwright ran the
-  CPU-profile suite above), so Phase 1/7 can verify these rows in-browser.
+  middle-click, popup-blocked handling): **deferred to Phase 1
+  acceptance** per the plan amendment. No GUI webview was launched in
+  either round (`bunx tauri dev` would open an interactive window
+  requiring GUI driving).
 
 Capability posture for Phase 1 stands as planned: `opener:default` already
 grants `openUrl`; no `shell.open` needed or permitted.
+
+## 9. `build.modulePreload` polyfill — DEFERRED to Phase 1
+
+Not run in Phase 0 (fix round): the plan amendment re-scopes the
+`modulePreload: {polyfill: false}` minimum-webview-matrix check to
+Phase 1. Recorded here so the gate table does not silently drop it.
 
 ---
 
@@ -249,12 +338,19 @@ grants `openUrl`; no `shell.open` needed or permitted.
 | Build green with pinned deps (no engines warnings) | **PASS** |
 | `@source` utilities land in output CSS | **PASS** |
 | Highlighted spans + copy fidelity + diff routing under final wiring | **PASS** (BLOCKER cleared) |
+| Constructed-math KaTeX (inline + display, isolated + end-to-end) | **PASS** (fix round; single-backslash escape walk is Phase 3) |
 | Mermaid renders natively under adapter | **FAIL** — renders as code; Phase 4 custom renderer required (expected finding, not a spike failure) |
+| Custom mermaid renderer spike (`graph TD;` → SVG) | **PASS** in Chromium (Playwright 3/3); happy-dom hangs (recorded) |
 | Shiki theme decision recorded | **PASS** — `github-light` ≠ `github-light-default` (`#D73A49` vs `#CF222E`) |
-| Baselines recorded (bundle + CPU) | **PASS** |
-| Link/security matrix | **UNVERIFIABLE** in-webview + browser-fallback rows (capability facts PASS) |
+| Baselines recorded (bundle + CPU) | **PASS** (run-1 flake root-caused: harness timing race, isolation 3/3) |
+| Link/security matrix | Browser rows **PASS** (DOM + Playwright); Tauri-webview row **deferred to Phase 1** per plan amendment |
+| `modulePreload` polyfill check | **DEFERRED to Phase 1** per plan amendment |
 
-Recommendation: **GO for Phase 1**, with two carried obligations:
+Recommendation: **GO for Phase 1**, with carried obligations:
 (1) Phase 4 custom mermaid renderer is mandatory (native rendering does
-not occur under the adapter); (2) link/security rows must be verified in
-Phase 1/7 with a real webview/browser run — they remain unproven.
+not occur under the adapter; spike proves the singleton path and
+`graph TD;` acceptance); (2) Tauri-webview link row + `modulePreload`
+matrix are Phase 1 acceptance items per the plan amendment;
+(3) Phase 3 must implement the source-offset escape walk for
+single-backslash math delimiters; (4) Phase 6 should fix the CPU-profile
+harness settle race (observer quiescence, not DOM-count stability).
