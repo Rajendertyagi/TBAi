@@ -82,7 +82,11 @@ const SpikeHighlighter: FC<{
   useEffect(() => {
     let alive = true;
     const sync = codePlugin.highlight(
-      { code, language, themes: ["github-light", "github-dark"] },
+      {
+        code,
+        language: language as Parameters<typeof codePlugin.highlight>[0]["language"],
+        themes: ["github-light", "github-dark"],
+      },
       (r: typeof result) => {
         if (alive) setResult(r);
       },
@@ -301,7 +305,7 @@ function Scene() {
       {
         id: "assistant_browser_spike",
         role: "assistant",
-        status: { type: "complete" },
+        status: { type: "complete", reason: "stop" },
         content: [{ type: "text", text: MESSAGE_TEXT }],
       },
       {

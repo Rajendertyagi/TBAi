@@ -1,0 +1,181 @@
+/**
+ * Phase 1 DOM proof for the production `SyntaxHighlighter`
+ * (`web/src/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx`)
+ * through the real `MarkdownText` surface:
+ *  - token spans render with inline styles + `--shiki-dark` vars and the
+ *    plan's dark utility classes;
+ *  - an oversized fence is bounded BEFORE highlighting (truncation marker,
+ *    rendered code within budget) while the header copy path is untouched;
+ *  - a plugin that never calls back falls back to plain text after
+ *    `HIGHLIGHT_TIMEOUT_MS` (injected short timeout via the test seam).
+ *
+ * Imports are `@web/*` app code only — no `web/node_modules` paths (the
+ * Phase 0 bare-import workaround is gone for permanent tests).
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { act, type FC, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  AssistantRuntimeProvider,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useExternalStoreRuntime,
+  type ThreadMessageLike,
+} from "@assistant-ui/react";
+import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
+import { SyntaxHighlighterWithPlugin } from "@web/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx";
+import { toolsConfig } from "@web/config/tools";
+
+function TextPart() {
+  return <MarkdownText />;
+}
+
+function Message() {
+  return (
+    <MessagePrimitive.Root>
+      <MessagePrimitive.Parts components={{ Text: TextPart }} />
+    </MessagePrimitive.Root>
+  );
+}
+
+function Scene({ text }: { text: string }) {
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages: [
+      {
+        id: "assistant_hl_spike",
+        role: "assistant",
+        status: { type: "complete", reason: "stop" },
+        content: [{ type: "text", text }],
+      },
+    ],
+    isRunning: false,
+    convertMessage: (message) => message,
+    onNew: async () => {},
+  });
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadPrimitive.Root>
+        <ThreadPrimitive.Messages components={{ Message }} />
+      </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
+  );
+}
+
+interface Mounted {
+  readonly root: Root;
+  readonly container: HTMLElement;
+}
+
+const mounted: Mounted[] = [];
+
+afterEach(() => {
+  for (const entry of mounted.splice(0)) {
+    act(() => entry.root.unmount());
+    entry.container.remove();
+  }
+});
+
+async function waitFor(predicate: () => boolean, budgetMs = 15000): Promise<boolean> {
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  }
+  return predicate();
+}
+
+async function mount(node: ReactNode): Promise<Mounted> {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(node);
+  });
+  const entry = { root, container };
+  mounted.push(entry);
+  return entry;
+}
+
+const TS_MESSAGE = "```ts\nconst answer: number = 42;\nconsole.log(answer);\n```";
+
+describe("production SyntaxHighlighter through MarkdownText", () => {
+  it("renders token spans with dark utilities and --shiki-dark vars", async () => {
+    const { container } = await mount(<Scene text={TS_MESSAGE} />);
+
+    const highlighted = await waitFor(
+      () =>
+        Array.from(container.querySelectorAll<HTMLElement>("span[style]")).some(
+          (el) => el.textContent === "const",
+        ),
+      20000,
+    );
+    expect(highlighted).toBe(true);
+
+    const constSpan = Array.from(container.querySelectorAll<HTMLElement>("span[style]")).find(
+      (el) => el.textContent === "const",
+    );
+    expect(constSpan).toBeDefined();
+    // Dual-theme output rides along as CSS variables (dark mode source).
+    expect(constSpan?.getAttribute("style") ?? "").toContain("--shiki-dark");
+    // The plan's dark utilities are on the token span (Tailwind generates
+    // them from @source; generation proven by the build CSS grep).
+    expect(constSpan?.className).toContain("dark:text-[var(--shiki-dark)]!");
+    expect(constSpan?.className).toContain("dark:bg-[var(--shiki-dark-bg)]!");
+    // Wrapper + state contract.
+    expect(container.querySelector(".aui-code-block")).not.toBeNull();
+    expect(container.querySelector('[data-highlight-state="ready"]')).not.toBeNull();
+  }, 30000);
+
+  it("bounds an oversized fence before highlighting (marker + budget)", async () => {
+    const hugeLine = "x".repeat(toolsConfig.limits.codeBlockMaxChars + 4096);
+    const { container } = await mount(<Scene text={`\`\`\`text\n${hugeLine}\n\`\`\``} />);
+
+    const marked = await waitFor(
+      () => container.querySelector(".aui-code-truncated") !== null,
+      20000,
+    );
+    expect(marked).toBe(true);
+
+    const codeEl = container.querySelector(".aui-code-block code");
+    expect(codeEl).not.toBeNull();
+    expect((codeEl?.textContent ?? "").length).toBeLessThanOrEqual(
+      toolsConfig.limits.codeBlockMaxChars,
+    );
+  }, 30000);
+});
+
+describe("SyntaxHighlighter timeout fallback", () => {
+  const PlainPre: FC<Record<string, unknown>> = (props) => <pre {...props} />;
+  const PlainCode: FC<Record<string, unknown>> = (props) => <code {...props} />;
+
+  it("falls back to plain text when the plugin never calls back", async () => {
+    const neverPlugin = {
+      name: "shiki" as const,
+      type: "code-highlighter" as const,
+      getSupportedLanguages: () => [],
+      getThemes: (): ["github-light", "github-dark"] => ["github-light", "github-dark"],
+      supportsLanguage: () => false,
+      highlight: () => null,
+    };
+
+    const { container } = await mount(
+      <SyntaxHighlighterWithPlugin
+        code="const x = 1;"
+        language="ts"
+        components={{ Pre: PlainPre, Code: PlainCode }}
+        pluginOverride={neverPlugin}
+        highlightTimeoutMs={60}
+      />,
+    );
+
+    const timedOut = await waitFor(
+      () => container.querySelector('[data-highlight-state="timeout"]') !== null,
+      10000,
+    );
+    expect(timedOut).toBe(true);
+    // Plain fallback still shows the code through Pre/Code.
+    expect(container.querySelector("code")?.textContent).toContain("const x = 1;");
+  }, 30000);
+});

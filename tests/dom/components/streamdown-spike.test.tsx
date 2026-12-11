@@ -95,7 +95,11 @@ const SpikeSyntaxHighlighter: FC<{
   useEffect(() => {
     let alive = true;
     const sync = codePlugin.highlight(
-      { code, language, themes: [...SHIKI_THEME] },
+      {
+        code,
+        language: language as Parameters<typeof codePlugin.highlight>[0]["language"],
+        themes: [...SHIKI_THEME],
+      },
       (r: typeof result) => {
         if (alive) setResult(r);
       },
@@ -226,7 +230,7 @@ const MESSAGES: ThreadMessageLike[] = [
   {
     id: "assistant_spike",
     role: "assistant",
-    status: { type: "complete" },
+    status: { type: "complete", reason: "stop" },
     content: [{ type: "text", text: MESSAGE_TEXT }],
   },
 ];
@@ -429,7 +433,7 @@ function MathScene() {
       {
         id: "assistant_math_spike",
         role: "assistant",
-        status: { type: "complete" },
+        status: { type: "complete", reason: "stop" },
         content: [{ type: "text", text: MATH_MESSAGE_TEXT }],
       },
     ],
@@ -504,7 +508,7 @@ function MermaidScene() {
       {
         id: "assistant_mermaid_spike",
         role: "assistant",
-        status: { type: "complete" },
+        status: { type: "complete", reason: "stop" },
         content: [{ type: "text", text: `\`\`\`mermaid\n${MERMAID_FENCE_BODY}\n\`\`\`` }],
       },
     ],
@@ -591,7 +595,7 @@ function LinkScene() {
       {
         id: "assistant_link_spike",
         role: "assistant",
-        status: { type: "complete" },
+        status: { type: "complete", reason: "stop" },
         content: [{ type: "text", text: LINK_MESSAGE_TEXT }],
       },
     ],
