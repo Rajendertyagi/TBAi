@@ -101,6 +101,37 @@ const loaders: Record<EngineName, () => Promise<LoadedPlugin>> = {
   mermaid: loadMermaidPlugin,
 };
 
+/**
+ * Common grammars preloaded on engine-ready (Phase 6, measured): a cold
+ * first fence costs ~235ms (grammar load + compile) vs ~65ms warm in the
+ * Phase 6 bench. Warmup loads the module on idle/interaction; this moves
+ * grammar compilation off the first-fence path too. Fire-and-forget —
+ * failures are irrelevant (the real fence retries on demand).
+ */
+const COMMON_GRAMMAR_SNIPPETS: ReadonlyArray<
+  readonly [Parameters<CodeHighlighterPlugin["highlight"]>[0]["language"], string]
+> = [
+  ["ts", "const x: number = 1;"],
+  ["tsx", "export const A = () => <div/>;"],
+  ["js", "const x = 1;"],
+  ["json", '{"a":1}'],
+  ["bash", "echo hi"],
+];
+
+let grammarsPreloaded = false;
+
+function preloadCommonGrammars(plugin: CodeHighlighterPlugin): void {
+  if (grammarsPreloaded) return;
+  grammarsPreloaded = true;
+  for (const [language, snippet] of COMMON_GRAMMAR_SNIPPETS) {
+    try {
+      plugin.highlight({ code: snippet, language, themes: [...SHIKI_THEME] }, () => {});
+    } catch {
+      // Best-effort warmup only.
+    }
+  }
+}
+
 /** Starts (or dedupes) an engine load. One retry after an error. */
 function ensureEngine(name: EngineName): void {
   const record = engines[name];
@@ -114,6 +145,7 @@ function ensureEngine(name: EngineName): void {
       record.plugin = plugin;
       if (name === "code") {
         stablePlugins = { ...stablePlugins, code: plugin as CodeHighlighterPlugin };
+        preloadCommonGrammars(plugin as CodeHighlighterPlugin);
       } else if (name === "math") {
         stablePlugins = { ...stablePlugins, math: plugin as MathPlugin };
       }

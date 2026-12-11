@@ -292,6 +292,9 @@ export function VirtualizedTranscript({
         Math.abs(el.clientHeight - lastClientHeight) <= 1
       ) {
         stickyRef.current = false;
+        // Reader intent wins over in-flight corrections: cancel any
+        // pending virtualizer scroll so it cannot fight the gesture.
+        virtualizer.cancelScroll();
       }
       lastScrollTop = el.scrollTop;
       lastScrollHeight = el.scrollHeight;
@@ -301,11 +304,13 @@ export function VirtualizedTranscript({
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY < 0) {
         stickyRef.current = false;
+        virtualizer.cancelScroll();
       }
     };
 
     const onTouchMove = () => {
       stickyRef.current = false;
+      virtualizer.cancelScroll();
     };
 
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -317,7 +322,7 @@ export function VirtualizedTranscript({
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchmove", onTouchMove);
     };
-  }, []);
+  }, [virtualizer]);
 
   // Content wrapper ResizeObserver: keep pinned to bottom during streaming while stickyRef is true.
   useEffect(() => {
