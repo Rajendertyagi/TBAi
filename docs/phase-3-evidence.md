@@ -42,8 +42,9 @@ Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
 - **KaTeX CSS:** already loads with the math engine via the loader
   (Phase 1); verified no duplicate in `globals.css`.
 - **Fonts verified in packaged build:** `bun run build:web` exit 0;
-  61 KaTeX font assets emitted (woff2/woff/ttf), CSS `url()` rewritten
-  to hashed `/assets/KaTeX_*` paths.
+  59 KaTeX font assets emitted (19 woff2 + 20 woff + 20 ttf; corrected
+  from an initial 61 count that included the katex JS/CSS bundles),
+  CSS `url()` rewritten to hashed `/assets/KaTeX_*` paths.
 
 ## Verification (real exit codes)
 

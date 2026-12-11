@@ -3,12 +3,14 @@
  *  - warmup listeners are shared module-wide (refcounted): two mounted
  *    consumers install ONE pointerdown listener; removing one consumer
  *    keeps it; removing the last removes it;
- *  - `loadMermaidPlugin` clears its cached promise on import failure, so
- *    the next call re-imports and can succeed (rejection not replayed).
+ *  - mermaid engine-access recovery at the behavior level (see the
+ *    describe block for honest scope: bun's mock.module cannot simulate
+ *    fail-then-succeed dynamic imports, so promise-cache clearing has
+ *    no automated proof here).
  *
- * `@streamdown/mermaid` is mocked before the loader import (getter throws
- * on first access, succeeds after). Warmup runs first in this file so the
- * idle timer cannot fire before the refcount assertions.
+ * `@streamdown/mermaid` is mocked before the loader import. Warmup runs
+ * first in this file so the idle timer cannot fire before the refcount
+ * assertions.
  */
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { act } from "react";

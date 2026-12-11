@@ -90,7 +90,7 @@ async function mountText(text: string): Promise<Mounted> {
 }
 
 describe("production math rendering", () => {
-  it("keeps currency and loose dollars literal (no KaTeX)", async () => {
+  it("keeps currency and loose dollars literal (control proves engine alive)", async () => {
     const text = [
       "Price $9.99 today.",
       "",
@@ -107,15 +107,20 @@ describe("production math rendering", () => {
       "Escaped pair \\$x$ end.",
       "",
       "Unbalanced $$x$ end.",
+      "",
+      // Control: a tight construct in the SAME mount must render, so a
+      // dead engine cannot pass the zero-KaTeX assertions vacuously.
+      "Control $x^2$ renders.",
     ].join("\n");
     const { container } = await mountText(text);
-    // Give the math engine its chance to (wrongly) render, then assert none.
-    await waitFor(() => container.textContent !== null, 3000);
+    // Wait for the control to render (engine proven alive), then assert
+    // the literals contributed no further KaTeX elements.
+    expect(await waitFor(() => container.querySelectorAll(".katex").length >= 1)).toBe(true);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await new Promise((resolve) => setTimeout(resolve, 300));
     });
 
-    expect(container.querySelectorAll(".katex").length).toBe(0);
+    expect(container.querySelectorAll(".katex").length).toBe(1);
     expect(container.textContent).toContain("$9.99");
     expect(container.textContent).toContain("$HOME");
     expect(container.textContent).toContain("$5 and $7");
