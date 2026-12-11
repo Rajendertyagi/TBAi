@@ -106,9 +106,9 @@ no `@source inline()` safelist fallback is needed for the caret rule.**
 ## 4. Highlighting proof (BLOCKER gate) — PASS
 
 Spike test: `tests/dom/components/streamdown-spike.test.tsx` (10 tests
-after the fix round: 6 highlighting/theme + 2 math + 1 mermaid-routing +
-1 link-contract; full-file run **10 pass, 0 fail, 52 expect() calls,
-exit 0**).
+after the fix rounds: 6 highlighting/theme + 2 math + 1 mermaid-routing +
+1 link-contract incl. auxclick; full-file run **10 pass, 0 fail,
+58 expect() calls, exit 0**).
 It renders `StreamdownTextPrimitive` inside an assistant-ui runtime
 (`useExternalStoreRuntime` + `ThreadPrimitive.Messages` +
 `MessagePrimitive.Parts`, the pattern in
@@ -124,8 +124,10 @@ It renders `StreamdownTextPrimitive` inside an assistant-ui runtime
 
 Command:
 `bun test --isolate --preload ./tests/setup/dom-preload.ts tests/dom/components/streamdown-spike.test.tsx`
-→ **6 pass, 0 fail, 17 expect() calls, exit 0** (re-run after
-`biome check --write`: still 6 pass; `biome ci --error-on-warnings` clean).
+→ **10 pass, 0 fail, 58 expect() calls, exit 0** (final fix round,
+independently re-run; `biome ci --error-on-warnings` clean). Earlier
+rounds recorded 6 pass / 17 expects (initial spike) and 10 pass /
+52 expects (first fix round, before auxclick).
 
 Assertions proven:
 
@@ -175,6 +177,28 @@ nodes exist (observed text value `(x^2)`), so the spike rewrite matches
 `\(...\)` only from `\\(...\\)` input. Handling single-backslash escapes
 requires the plan's source-offset lockstep walk over `file.value` — the
 spike proves constructed-node → KaTeX, not escape handling.
+
+### Real-browser highlighting + dark tokens (final fix round) — PASS
+
+`tests/e2e/streamdown-spike.spec.ts` now also proves in Chromium
+(**5 passed, exit 0** via `bun run test:e2e streamdown-spike.spec.ts`):
+
+- **TS token spans:** fenced TS block renders Shiki spans with inline
+  `color` styles through the same custom `SyntaxHighlighter`.
+- **Dark computed color:** token spans carry the plan's classes
+  (`dark:text-[var(--shiki-dark)]! dark:bg-[var(--shiki-dark-bg)]!`) and
+  the `--shiki-dark` custom property. With `.dark` on `<html>`, the
+  `const` token's computed `color` equals the `--shiki-dark` value
+  (hex→rgb compared in-test) and differs from its light computed color.
+  Caveat recorded: the spike page has no Tailwind build, so the two
+  `.dark` rules are hand-written equivalents using the plan's exact
+  class names; Tailwind generation of the utilities themselves was
+  proven in §3 (`@source`). Phase 1 must re-prove with real generated
+  utilities.
+- **Animated streaming:** with `streamdown/styles.css` imported (bun
+  emits `entry.css`, served by the spec route) and a running message
+  rendered with `animated`, `[data-sd-animate]` spans compute a
+  non-`none` `animation-name` (`sd-fadeIn` family from `styles.css`).
 
 ## 5. Mermaid under adapter — PASS (determined); native rendering FAIL
 
@@ -291,9 +315,13 @@ no open) was proven twice:
   custom `a`** — rehype-harden replaces it with a `[blocked]` span
   (observed; harden enforces that row, not the custom component).
 - **Real Chromium** (`tests/e2e/streamdown-spike.spec.ts`, same bundle
-  as §5): **3 passed, exit 0** — https/mailto call stubbed `window.open`,
-  http/relative do not, `#` navigates the hash unprevented, blob anchor
-  absent with blocked span present.
+  as §5): **5 passed, exit 0** (final round) — https/mailto call stubbed
+  `window.open`, http/relative do not, `#` navigates the hash
+  unprevented, blob anchor absent with blocked span present.
+- **Middle-click (auxclick, button 1)** — same treatment, proven in both
+  harnesses (final round): https opens via the shared handler, http is
+  prevented without opening. The spike `a` handles `onAuxClick` and
+  ignores button-1 in `onClick` (no double-open if a browser fires both).
 
 The Tauri-webview runtime row (https/mailto via `openUrl` in the
 webview) is **deferred to Phase 1 acceptance** per the plan amendment
@@ -337,13 +365,13 @@ Phase 1. Recorded here so the gate table does not silently drop it.
 | Single `@assistant-ui/react-markdown` (0.14.27) after pin removal | **PASS** |
 | Build green with pinned deps (no engines warnings) | **PASS** |
 | `@source` utilities land in output CSS | **PASS** |
-| Highlighted spans + copy fidelity + diff routing under final wiring | **PASS** (BLOCKER cleared) |
+| Highlighted spans + copy fidelity + diff routing under final wiring | **PASS** (BLOCKER cleared; dark tokens + animated spans proven in Chromium, final round) |
 | Constructed-math KaTeX (inline + display, isolated + end-to-end) | **PASS** (fix round; single-backslash escape walk is Phase 3) |
 | Mermaid renders natively under adapter | **FAIL** — renders as code; Phase 4 custom renderer required (expected finding, not a spike failure) |
 | Custom mermaid renderer spike (`graph TD;` → SVG) | **PASS** in Chromium (Playwright 3/3); happy-dom hangs (recorded) |
 | Shiki theme decision recorded | **PASS** — `github-light` ≠ `github-light-default` (`#D73A49` vs `#CF222E`) |
 | Baselines recorded (bundle + CPU) | **PASS** (run-1 flake root-caused: harness timing race, isolation 3/3) |
-| Link/security matrix | Browser rows **PASS** (DOM + Playwright); Tauri-webview row **deferred to Phase 1** per plan amendment |
+| Link/security matrix | Browser rows **PASS** incl. auxclick (DOM + Playwright); Tauri-webview row **deferred to Phase 1** per plan amendment |
 | `modulePreload` polyfill check | **DEFERRED to Phase 1** per plan amendment |
 
 Recommendation: **GO for Phase 1**, with carried obligations:

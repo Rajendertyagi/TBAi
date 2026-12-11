@@ -39,7 +39,8 @@ test.beforeAll(() => {
 
 const HTML_SHELL = [
   "<!doctype html>",
-  '<html><head><meta charset="utf-8"><title>streamdown spike</title></head>',
+  '<html><head><meta charset="utf-8"><title>streamdown spike</title>',
+  '<link rel="stylesheet" href="/streamdown-spike/entry.css"></head>',
   '<body><div id="root"></div>',
   '<script type="module" src="/streamdown-spike/entry.js"></script>',
   "</body></html>",
@@ -59,7 +60,11 @@ async function openSpikePage(page: import("@playwright/test").Page): Promise<voi
       return;
     }
     await route.fulfill({
-      contentType: base.endsWith(".js") ? "text/javascript" : "application/octet-stream",
+      contentType: base.endsWith(".js")
+        ? "text/javascript"
+        : base.endsWith(".css")
+          ? "text/css"
+          : "application/octet-stream",
       body: fs.readFileSync(filePath),
     });
   });
@@ -89,6 +94,49 @@ test("mermaid graph TD fence renders an SVG via the custom renderer", async ({ p
 
   const error = page.locator('[data-testid="spike-mermaid-error"]');
   await expect(error).toHaveCount(0);
+});
+
+test("TS fence token spans + dark computed color resolves --shiki-dark", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSpikePage(page);
+
+  // Shiki token spans with inline color styles (async grammar load).
+  await page.waitForSelector('span[style*="color"]', { timeout: 30_000 });
+
+  const info = await page.evaluate(() => {
+    const spans = Array.from(document.querySelectorAll<HTMLElement>("span[style]"));
+    const el = spans.find((s) => s.textContent === "const");
+    if (!el) return null;
+    const style = el.getAttribute("style") ?? "";
+    const darkVar = /--shiki-dark:\s*(#[0-9a-f]{6})/i.exec(style)?.[1] ?? "";
+    const before = getComputedStyle(el).color;
+    document.documentElement.classList.add("dark");
+    const after = getComputedStyle(el).color;
+    return { darkVar, before, after };
+  });
+
+  expect(info).not.toBeNull();
+  expect(info!.darkVar).toMatch(/^#[0-9a-f]{6}$/i);
+  const hex = info!.darkVar;
+  const n = parseInt(hex.slice(1), 16);
+  const expectedRgb = `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+  // Under .dark the plan's dark:text-[var(--shiki-dark)]! rule wins over
+  // the inline light color: computed color equals the --shiki-dark value.
+  expect(info!.after).toBe(expectedRgb);
+  expect(info!.before).not.toBe(info!.after);
+});
+
+test("animated span computes a non-none animation-name while streaming", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSpikePage(page);
+
+  await page.waitForSelector("[data-sd-animate]", { timeout: 30_000 });
+  const name = await page.evaluate(() => {
+    const el = document.querySelector("[data-sd-animate]");
+    return el ? getComputedStyle(el).animationName : "";
+  });
+  expect(name).not.toBe("");
+  expect(name).not.toBe("none");
 });
 
 test("constructed math renders KaTeX in a real browser", async ({ page }) => {
@@ -134,4 +182,16 @@ test("D6 link contract: https/mailto open, http/relative blocked, # unprevented,
   await page.click('a[href="#section"]');
   await expect.poll(() => page.url()).toContain("#section");
   expect(await openCalls(page)).toEqual(["https://example.com/page", "mailto:a@b.com"]);
+
+  // Middle-click (auxclick): https opens via the same path; http blocked.
+  await page.click('a[href="https://example.com/page"]', { button: "middle" });
+  await expect
+    .poll(() => openCalls(page))
+    .toEqual(["https://example.com/page", "mailto:a@b.com", "https://example.com/page"]);
+  await page.click('a[href="http://example.com/"]', { button: "middle" });
+  expect(await openCalls(page)).toEqual([
+    "https://example.com/page",
+    "mailto:a@b.com",
+    "https://example.com/page",
+  ]);
 });

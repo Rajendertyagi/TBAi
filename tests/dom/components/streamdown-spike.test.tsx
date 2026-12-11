@@ -538,7 +538,7 @@ const SpikeLink: FC<Record<string, unknown>> = ({
   children,
   ...props
 }) => {
-  const onClick = (event: { preventDefault: () => void }) => {
+  const handle = (event: { preventDefault: () => void }) => {
     const url = typeof href === "string" ? href : "";
     if (url.startsWith("#")) return;
     event.preventDefault();
@@ -547,7 +547,19 @@ const SpikeLink: FC<Record<string, unknown>> = ({
     }
   };
   return (
-    <a href={href as string} onClick={onClick} {...props}>
+    <a
+      href={href as string}
+      onClick={(event) => {
+        // Middle-click arrives as auxclick; ignore it here to avoid a
+        // double open if a browser also fires click for button 1.
+        if (event.button !== 1) handle(event);
+      }}
+      onAuxClick={(event) => {
+        // Middle-click (button 1) gets the same treatment (D6).
+        if (event.button === 1) handle(event);
+      }}
+      {...props}
+    >
       {children as never}
     </a>
   );
@@ -858,6 +870,31 @@ describe("streamdown spike: D6 link contract (browser fallback)", () => {
       // Fragment: NOT prevented (container handler / browser owns it).
       expect(click("#section")).toBe(true);
       expect(openCalls).toEqual(["https://example.com/page", "mailto:a@b.com"]);
+
+      // Middle-click (auxclick, button 1): same treatment — https opens,
+      // http is prevented without opening.
+      const auxclick = (href: string): boolean => {
+        const anchor = anchors.find((el) => el.getAttribute("href") === href);
+        expect(anchor, `anchor for ${href}`).toBeDefined();
+        const event = new MouseEvent("auxclick", {
+          bubbles: true,
+          cancelable: true,
+          button: 1,
+        });
+        return anchor!.dispatchEvent(event);
+      };
+      expect(auxclick("https://example.com/page")).toBe(false);
+      expect(openCalls).toEqual([
+        "https://example.com/page",
+        "mailto:a@b.com",
+        "https://example.com/page",
+      ]);
+      expect(auxclick("http://example.com/")).toBe(false);
+      expect(openCalls).toEqual([
+        "https://example.com/page",
+        "mailto:a@b.com",
+        "https://example.com/page",
+      ]);
     } finally {
       window.open = originalOpen;
       openCalls.length = 0;
