@@ -137,6 +137,8 @@ describe("stable-prefix DOM identity", () => {
       (p.textContent ?? "").includes("First settled"),
     );
     expect(firstPara).toBeDefined();
+    const firstChild = firstPara!.firstChild;
+    expect(firstChild).not.toBeNull();
 
     // Scroll position on the scrollable ancestor survives the append.
     const scroller = container.querySelector<HTMLElement>("[data-aui-thread-root]") ?? container;
@@ -146,6 +148,13 @@ describe("stable-prefix DOM identity", () => {
       setText("First settled paragraph.\n\nSecond block here.\n\nAppended tail block.");
     });
     expect(await waitFor(() => (container.textContent ?? "").includes("Appended tail"))).toBe(true);
+
+    // While still streaming, the settled block AND its child are untouched.
+    const firstParaStreaming = Array.from(container.querySelectorAll("p")).find((p) =>
+      (p.textContent ?? "").includes("First settled"),
+    );
+    expect(firstParaStreaming).toBe(firstPara);
+    expect(firstParaStreaming!.firstChild).toBe(firstChild);
 
     await act(async () => {
       setRunning(false);
@@ -157,7 +166,12 @@ describe("stable-prefix DOM identity", () => {
     const firstParaAfter = Array.from(container.querySelectorAll("p")).find((p) =>
       (p.textContent ?? "").includes("First settled"),
     );
+    // Block element identity survives settlement...
     expect(firstParaAfter).toBe(firstPara);
+    // ...but its animated child span is replaced once at settlement
+    // (animatePlugin presence flip): the measured settle repaint.
+    expect(firstParaAfter!.firstChild).not.toBe(firstChild);
+    expect(firstParaAfter!.textContent).toContain("First settled");
     expect(scroller.scrollTop).toBe(42);
   }, 30000);
 });
@@ -172,12 +186,24 @@ function caretElements(container: HTMLElement): HTMLElement[] {
 }
 
 describe("caret suppression in incomplete fences", () => {
-  it("shows a caret for plain streaming text (control)", async () => {
+  // Caret mechanism (verified in DOM): the container carries
+  // `[&>*:last-child:not([data-sd-caret-hidden])]:after:content-[var(--streamdown-caret)]`
+  // utilities, so the caret is a ::after on the container's LAST CHILD —
+  // suppressed iff that child carries `data-sd-caret-hidden`. The
+  // container-level `--streamdown-caret` style alone proves nothing
+  // (present whenever animating), so assertions target the marker.
+  it("leaves the caret eligible on plain streaming text (control)", async () => {
     const { container } = await mount(<Scene text="Streaming plain words here." running />);
-    expect(await waitFor(() => caretElements(container).length >= 1)).toBe(true);
+    expect(
+      await waitFor(() => {
+        const md = container.querySelector(".aui-md");
+        const last = md?.lastElementChild;
+        return last !== null && last !== undefined && !last.hasAttribute("data-sd-caret-hidden");
+      }),
+    ).toBe(true);
   }, 30000);
 
-  it("never places the caret inside an incomplete fence at the tail", async () => {
+  it("suppresses the caret on an incomplete fence at the tail", async () => {
     const { container } = await mount(<Scene text={"Intro.\n\n```ts\nconst x = 1;"} running />);
     expect(await waitFor(() => container.querySelector("pre") !== null)).toBe(true);
     await act(async () => {
@@ -186,6 +212,9 @@ describe("caret suppression in incomplete fences", () => {
 
     const pre = container.querySelector("pre");
     expect(pre).not.toBeNull();
+    // The fence wrapper (container's last child) carries the suppression
+    // marker, so the ::after caret cannot land inside the fence.
+    expect(container.querySelector(".aui-code-block[data-sd-caret-hidden]")).not.toBeNull();
     const insidePre = caretElements(container).filter((el) => pre?.contains(el));
     expect(insidePre).toHaveLength(0);
   }, 30000);

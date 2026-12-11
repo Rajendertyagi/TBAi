@@ -120,6 +120,24 @@ const COMMON_GRAMMAR_SNIPPETS: ReadonlyArray<
 
 let grammarsPreloaded = false;
 
+/**
+ * Schedules the preload on idle (requestIdleCallback → setTimeout
+ * fallback): engine-ready often happens mid-stream on the triggering
+ * fence's path, and synchronous grammar compilation there would compete
+ * with the very render it warms up for.
+ */
+function scheduleGrammarPreload(plugin: CodeHighlighterPlugin): void {
+  const run = () => preloadCommonGrammars(plugin);
+  if (typeof window !== "undefined") {
+    const idleWindow = window as Window & IdleWindow;
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      idleWindow.requestIdleCallback(run, { timeout: 3000 });
+      return;
+    }
+  }
+  setTimeout(run, 0);
+}
+
 function preloadCommonGrammars(plugin: CodeHighlighterPlugin): void {
   if (grammarsPreloaded) return;
   grammarsPreloaded = true;
@@ -145,7 +163,7 @@ function ensureEngine(name: EngineName): void {
       record.plugin = plugin;
       if (name === "code") {
         stablePlugins = { ...stablePlugins, code: plugin as CodeHighlighterPlugin };
-        preloadCommonGrammars(plugin as CodeHighlighterPlugin);
+        scheduleGrammarPreload(plugin as CodeHighlighterPlugin);
       } else if (name === "math") {
         stablePlugins = { ...stablePlugins, math: plugin as MathPlugin };
       }

@@ -48,12 +48,17 @@ Complete-status reply ending in `**bold` + unclosed link renders
 literally: no `<strong>`, no synthesized closers, no
 `streamdown:incomplete` href (`streamdown-streaming.test.tsx`).
 
-## 4. Stable-prefix DOM identity — PASS (DOM test)
+## 4. Stable-prefix DOM identity — PASS (DOM test, scoped claim)
 
-Appending tokens and settling preserves settled block node identity
-(`===`), scrollTop, across append + settlement. Settle repaint cost for
-settled blocks is therefore ~zero (identity preserved; only the tail
-block re-renders, as designed).
+Appending tokens preserves settled block identity (`===` on the block
+element AND its child node) and scrollTop. At settlement the block
+element identity still holds, but its animated child span IS replaced
+once (animatePlugin presence flip) — that replacement is the measured
+settle repaint: bounded to animated children of settled blocks, once.
+Scope, precisely: this proves settled blocks are not remounted and
+quantifies the settle repaint as animated-child replacement. It does
+NOT prove "only the tail block re-renders" (tail re-render count is
+not measured here).
 
 ## 5. Viewport-resize stick — covered, no new test
 
@@ -115,21 +120,33 @@ Block-streaming parse comes from Streamdown core block memoization
 (settled blocks never re-parse — also proven by the stable-prefix
 identity test). No separate reasoning-only path exists to regress.
 
-## 10. Parse-cache thrash — corrected finding
+## 10. Parse-cache thrash — corrected finding (two distinct caches)
 
-The plan's "single module-global `lastParse`" does not match the
-installed Streamdown 2.8.2 build: the dist contains a bounded LRU cache
-class (`maxSize: 100`, WeakMap key cache) shared across surfaces.
-Concurrent reasoning+text streaming therefore shares up to 100 cached
-entries rather than thrashing a single slot. No patch (per plan);
-limitation largely mitigated upstream in the installed version.
+Installed Streamdown 2.8.2 has TWO caches, conflated in an earlier draft
+of this section:
+
+- **Processor LRU** (`lib/markdown.ts` `ProcessorCache`, `maxSize: 100`,
+  WeakMap key cache by serialized plugin options) — caches unified
+  processors. Bounded and shared; not the thrash concern.
+- **Block parse cache** (`lib/parse-blocks.tsx` single-entry
+  `lastParse`: one module-global `{input, blocks, verifiedCount,
+  verifiedLength}` reused only when the next input extends the previous
+  by prefix) — concurrent streaming surfaces (reasoning + text, two
+  chats) DO thrash this single slot into full re-lex per tick, exactly
+  as the plan states. Verified in the installed dist (single-entry
+  prefix-check cache alongside the processor LRU).
+
+Decision unchanged: documented upstream limitation, no patch (per plan).
+The processor LRU being bounded does not mitigate the block-cache slot.
 
 ## 11. Cold-grammar latency + preload — implemented from measurement
 
 Bench (bun, real plugin): cold first fence **235.6ms**, warm second
 fence **65.0ms**. Decision: preload common grammars (ts/tsx/js/json/
-bash) on engine-ready (warmup path), fire-and-forget. Implemented in
-`streamdownEngines.ts` (`preloadCommonGrammars`, once).
+bash) scheduled on idle (`requestIdleCallback` → `setTimeout`
+fallback) after engine-ready, fire-and-forget, once. Implemented in
+`streamdownEngines.ts` (`scheduleGrammarPreload` →
+`preloadCommonGrammars`).
 
 ## 12. `content-visibility` — NOT implemented (data-driven)
 
@@ -156,12 +173,13 @@ shows layout/paint dominating.
 Not built. CPU profile shows row virtualization + block memoization
 keep script time linear-ish; no intra-message dominance measured.
 
-## Carry-over (f): Oniguruma WASM note
+## Carry-over (f): Oniguruma WASM note (corrected)
 
-No `.wasm` assets are emitted in `dist/web/assets` (verified): the JS
-regex engine path does not pull the Oniguruma WASM chunk into the
-build, despite `@streamdown/code` importing Shiki's full entry. No
-action needed; recorded so Phase 7 doesn't chase a phantom chunk.
+The build DOES emit two wasm JS chunks (`wasm-*.js`, 211,962 B +
+12,000 B in `dist/web/assets`). What is verified is only that no
+`.wasm` EXTENSION asset is emitted; which engine those chunks belong
+to (Oniguruma vs JS-engine support code) is unverified. No action
+taken; recorded precisely so Phase 7 doesn't chase a phantom.
 
 ## Verification (real exit codes)
 
