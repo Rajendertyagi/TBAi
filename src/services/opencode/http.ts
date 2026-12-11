@@ -94,10 +94,12 @@ function originOfRequest(input: Parameters<OpenCodeTransport>[0]): string {
 /**
  * Builds the effective header set: the `Request`'s own headers, overlaid by
  * `init.headers`, with every `authorization` entry removed from either source
- * and replaced by the one the binding's credential produces (§1.9.4).
+ * and replaced by the one the binding's credential produces for the binding's
+ * origin (§1.9.4). The caller has already verified the request origin equals
+ * the binding origin, so the credential is constructed only for that origin.
  */
 function buildEffectiveHeaders(
-  credential: TransportCredential,
+  binding: GatedTransportBinding,
   input: Parameters<OpenCodeTransport>[0],
   init: Parameters<OpenCodeTransport>[1],
 ): Headers {
@@ -115,7 +117,9 @@ function buildEffectiveHeaders(
   for (const key of [...headers.keys()]) {
     if (key.toLowerCase() === AUTHORIZATION_HEADER) headers.delete(key);
   }
-  for (const [key, value] of Object.entries(buildOpenCodeBasicAuthHeader(credential.password))) {
+  for (const [key, value] of Object.entries(
+    buildOpenCodeBasicAuthHeader(binding.credential.password, binding.origin),
+  )) {
     headers.set(key, value);
   }
   return headers;
@@ -143,7 +147,7 @@ export function createGatedTransport(
       throw new OpenCodeOriginMismatchError(binding.origin, targetOrigin);
     }
     gate();
-    const headers = buildEffectiveHeaders(binding.credential, input, init);
+    const headers = buildEffectiveHeaders(binding, input, init);
     // Resolved per invocation so the real implementation is used and a test can
     // substitute one without reaching into module internals.
     const response = await globalThis.fetch(input, { ...init, headers, redirect: "manual" });

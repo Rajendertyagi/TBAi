@@ -78,7 +78,7 @@ async function runAuthInvariantSubprocess(): Promise<AuthInvariantResult> {
     const afterReplacement = getOpenCodeAuthPassword();
     delete process.env[authEnvVar];
     const afterRemoval = getOpenCodeAuthPassword();
-    const headers = getOpenCodeAuthHeaders();
+    const headers = getOpenCodeAuthHeaders("http://127.0.0.1:4096");
     const expectedAuthorization = "Basic " + Buffer.from(
       ${JSON.stringify(OPENCODE_CONFIG.authUsername)} + ":" + firstPassword,
     ).toString("base64");

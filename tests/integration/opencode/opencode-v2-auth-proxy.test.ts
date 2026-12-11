@@ -5,7 +5,6 @@ import { conversationService } from "@/services/storage/conversations.ts";
 import { resolveConversationWorkspace } from "@/services/workspace.ts";
 
 const browserAuthorization = "Bearer browser-controlled-secret";
-const backendAuthorization = getOpenCodeAuthHeaders().Authorization;
 const fixtureSessionId = "ses_fixture_session";
 const fixtureDirectory = "/workspace/project one";
 const encodedFixtureDirectory = encodeURIComponent(fixtureDirectory);
@@ -45,6 +44,7 @@ const fixtureServer = Bun.serve({
 });
 
 const fixtureBaseUrl = `http://127.0.0.1:${fixtureServer.port}`;
+const backendAuthorization = getOpenCodeAuthHeaders(fixtureBaseUrl).Authorization;
 const originalEnsureBaseUrl = openCodeServerManager.ensureBaseUrl;
 (openCodeServerManager as unknown as { ensureBaseUrl: () => Promise<string> }).ensureBaseUrl =
   async () => fixtureBaseUrl;

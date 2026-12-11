@@ -455,7 +455,9 @@ export function captureOpenCodeRequestContext(): OpenCodeRequestContext {
   const target = state.target;
   if (target.mode === "unresolved") throw new OpenCodeNotReadyError();
   const credential = target.credential;
-  const authHeaders = Object.freeze(buildOpenCodeBasicAuthHeader(credential.password));
+  const authHeaders = Object.freeze(
+    buildOpenCodeBasicAuthHeader(credential.password, target.origin),
+  );
   const requestContext: OpenCodeRequestContext = {
     mode: "managed",
     targetId: target.targetId,

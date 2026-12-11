@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { Service, type Endpoint } from "@opencode/client/service";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../config/opencode";
 import { logger } from "../../lib/logger";
 
@@ -238,30 +239,55 @@ export function getOpenCodeAuthMetadata(config: OpenCodeConfig = OPENCODE_CONFIG
 }
 
 /**
- * Builds the one OpenCode HTTP Basic header value for a password.
+ * Builds the one OpenCode HTTP Basic header value for a bound endpoint.
  *
- * This is the ONLY constructor of the credential-bearing header in the
- * repository. Every path that sends an OpenCode credential — the bounded
- * transport, the discovery probe, the proxy, the client and adoption — calls
- * this helper, so no second base64 expression can drift (§1.4, TT6).
+ * Header construction is delegated to the official `Service.headers`
+ * (`@opencode/client/service`, P2): TBAi no longer hand-builds the credential
+ * encoding. This helper remains the single TBAi entry point every
+ * credential-bearing path calls — the bounded transport, the captured
+ * request context and the managed readiness probe — so the official helper
+ * is invoked with an endpoint whose `url` is the origin the caller has
+ * already bound the credential to. The gated transport verifies request
+ * origin equality before calling this helper (`http.ts`); the official
+ * helper itself reads only `endpoint.auth` (verified in the installed
+ * 2.5.1 chunk), so the origin binding is enforced by the caller, never
+ * weakened here. The returned key keeps the historical `Authorization`
+ * spelling so existing consumers are unchanged.
  *
  * @param password - Non-empty credential password.
+ * @param origin - Canonical origin the credential is bound to.
  * @param config - Configuration supplying the HTTP Basic username.
  * @returns A single-entry header record.
+ * @throws {Error} when the official helper returns no header (no auth configured).
  */
 export function buildOpenCodeBasicAuthHeader(
   password: string,
+  origin: string,
   config: OpenCodeConfig = OPENCODE_CONFIG,
 ): Record<string, string> {
-  const credentials = Buffer.from(`${config.authUsername}:${password}`).toString("base64");
-  return { Authorization: `Basic ${credentials}` };
+  const endpoint: Endpoint = {
+    url: origin,
+    auth: { type: "basic", username: config.authUsername, password },
+  };
+  const official = Service.headers(endpoint);
+  if (official === undefined) {
+    throw new Error("OpenCode service headers require basic authentication");
+  }
+  return { Authorization: official.authorization };
 }
 
-/** Builds the backend-only OpenCode HTTP Basic header for the managed password. */
+/**
+ * Builds the backend-only OpenCode HTTP Basic header for the managed password.
+ *
+ * @param origin - Canonical origin of the managed service the header is for.
+ * @param config - Configuration supplying the managed password and username.
+ * @returns A single-entry header record.
+ */
 export function getOpenCodeAuthHeaders(
+  origin: string,
   config: OpenCodeConfig = OPENCODE_CONFIG,
 ): Record<string, string> {
-  return buildOpenCodeBasicAuthHeader(getOpenCodeAuthPassword(config), config);
+  return buildOpenCodeBasicAuthHeader(getOpenCodeAuthPassword(config), origin, config);
 }
 
 /** The header the managed server reads a request's working directory from. */

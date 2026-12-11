@@ -920,7 +920,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       baseUrl,
       port: target.port,
       probePath: this.config.readinessProbePath,
-      authHeaders: getOpenCodeAuthHeaders(this.config),
+      authHeaders: getOpenCodeAuthHeaders(baseUrl, this.config),
       isSupportedVersion: (version) => isSupportedOpenCodeVersion(version, this.config),
       timeoutMs: readinessBudgetMs,
       pollMs: this.config.readyPollMs,

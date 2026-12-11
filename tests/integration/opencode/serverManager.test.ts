@@ -761,7 +761,8 @@ class FakeOpenCodeServerManager extends OpenCodeServerManager {
       stdoutChunks: this.stdoutChunks,
       stderrChunks: this.stderrChunks,
       serial: this.createChildCalls,
-      expectedAuthorization: getOpenCodeAuthHeaders(this.testConfig).Authorization,
+      expectedAuthorization: getOpenCodeAuthHeaders("http://127.0.0.1:4096", this.testConfig)
+        .Authorization,
     });
     this.children.push(child);
     return child as unknown as Subprocess;
@@ -861,7 +862,7 @@ describe("OpenCodeServerManager.ensureBaseUrl", () => {
       const baseUrl = await mgr.ensureBaseUrl();
       expect(baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       const response = await fetch(`${baseUrl}${OPENCODE_CONFIG.readinessProbePath}`, {
-        headers: getOpenCodeAuthHeaders(),
+        headers: getOpenCodeAuthHeaders(baseUrl),
       });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ version: SUPPORTED_VERSION });

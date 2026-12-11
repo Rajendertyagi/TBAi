@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import type { Info } from "@opencode/client/service";
 import { OPENCODE_CONFIG, type OpenCodeConfig } from "../../config/opencode";
 import { assertLoopbackOrigin, canonicalizeOpenCodeOrigin } from "./connectionState";
 import { isStableReleaseVersion, parseOpenCodeVersion } from "./runtime";
@@ -16,7 +17,9 @@ import { isStableReleaseVersion, parseOpenCodeVersion } from "./runtime";
  * credential is used. It deliberately does not call `Service.discover()`,
  * `ensure()` or `stop()` (B1): the lifecycle calls would reintroduce a second
  * parse/timing authority and, for `ensure()`/`stop()`, take over a process TBAi
- * does not own (§2.10).
+ * does not own (§2.10). The parsed shape is the official `Info` type (P2);
+ * TBAi policy (loopback-only, byte cap, canonical origin, required
+ * credential/stable version) is layered on top of it here.
  *
  * Failure vocabulary is typed and leaves the previous connection state
  * untouched (§2.4.1). No error message contains the password.
@@ -52,20 +55,25 @@ export class OpenCodeRegistrationRefusalError extends Error {
 }
 
 /**
- * Validated registration data.
+ * Validated registration data, derived from the official `Info` shape
+ * (`@opencode/client/service`, P2) instead of a parallel ad-hoc shape.
  *
- * `origin` is canonical (`scheme://host:port`, §8.1); the raw `url` is not
- * retained, so nothing downstream can send a credential to an uncanonicalized
- * destination. `version` is the record's own stable version, kept as a hint;
- * the live `/api/info` probe and the capability read decide adoption.
+ * `origin` is the canonical form of `Info.url` (`scheme://host:port`, §8.1);
+ * the raw `url` is not retained, so nothing downstream can send a credential
+ * to an uncanonicalized destination. TBAi policy narrows the official
+ * optional fields: `password` and `version` are required here (a record
+ * without a usable credential or a parseable stable version is refused
+ * before any probe), while `id` stays optional exactly as in `Info`.
+ * `version` is the record's own stable version, kept as a hint; the live
+ * `/api/info` probe and the capability read decide adoption.
  */
 export type OpenCodeRegistrationRecord = Readonly<{
   readonly path: string;
-  readonly origin: string;
-  readonly pid: number;
-  readonly password: string;
-  readonly version: string;
-  readonly id?: string;
+  readonly origin: Info["url"];
+  readonly pid: Info["pid"];
+  readonly password: NonNullable<Info["password"]>;
+  readonly version: NonNullable<Info["version"]>;
+  readonly id?: NonNullable<Info["id"]>;
 }>;
 
 /**
@@ -322,9 +330,12 @@ function decodeRegistration(bytes: Uint8Array): unknown {
 }
 
 /**
- * Validates the `Service.Info` shape from those bytes (§2.3). A syntactically
- * valid object of the wrong shape is refused here, before any probe — the
- * client's Promise path would accept it (§2.7).
+ * Validates the official `Info` shape from those bytes (§2.3, P2). A
+ * syntactically valid object of the wrong shape is refused here, before any
+ * probe — the client's Promise path would accept it (§2.7). The validated
+ * fields are assembled into an `Info` value first; TBAi policy then narrows
+ * its optional `password`/`version` to required and canonicalizes `url` to
+ * `origin` (loopback-only, no userinfo/path/query/fragment).
  */
 function validateRegistration(value: unknown): Omit<OpenCodeRegistrationRecord, "path"> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -369,7 +380,20 @@ function validateRegistration(value: unknown): Omit<OpenCodeRegistrationRecord, 
 
   const id =
     typeof record.id === "string" && record.id.trim().length > 0 ? record.id.trim() : undefined;
-  return { origin, pid, password, version, ...(id ? { id } : {}) };
+  const info: Info & { readonly password: string; readonly version: string } = {
+    url: origin,
+    pid,
+    password,
+    version,
+    ...(id ? { id } : {}),
+  };
+  return {
+    origin: info.url,
+    pid: info.pid,
+    password: info.password,
+    version: info.version,
+    ...(info.id ? { id: info.id } : {}),
+  };
 }
 
 /**
@@ -412,13 +436,18 @@ export function parseRegistrationOrigin(raw: string): string {
 
 // External runtime selection/discovery APIs removed: TBAi uses its managed runtime only.
 
-/** The record a TBAi-managed server publishes for discovery by other instances. */
+/**
+ * The record a TBAi-managed server publishes for discovery by other
+ * instances. Field types derive from the official `Info` shape (P2);
+ * `origin` is the value written as `Info.url`, and TBAi policy requires
+ * `password` and `version` to be present and usable.
+ */
 export type OpenCodeRegistrationPublishRecord = Readonly<{
-  readonly origin: string;
-  readonly pid: number;
-  readonly password: string;
-  readonly version: string;
-  readonly id?: string;
+  readonly origin: Info["url"];
+  readonly pid: Info["pid"];
+  readonly password: NonNullable<Info["password"]>;
+  readonly version: NonNullable<Info["version"]>;
+  readonly id?: NonNullable<Info["id"]>;
 }>;
 
 export interface OpenCodeRegistrationWriteOptions {
@@ -452,20 +481,21 @@ function validatePublishRecord(
   }
   const id =
     typeof record.id === "string" && record.id.trim().length > 0 ? record.id.trim() : undefined;
-  const validated = {
-    origin,
+  const info: Info & { readonly password: string; readonly version: string } = {
+    url: origin,
     pid: record.pid,
     password: record.password,
     version: record.version,
     ...(id ? { id } : {}),
   };
-  const serialized = JSON.stringify({
-    url: validated.origin,
-    pid: validated.pid,
-    password: validated.password,
-    version: validated.version,
-    ...(validated.id ? { id: validated.id } : {}),
-  });
+  const validated = {
+    origin: info.url,
+    pid: info.pid,
+    password: info.password,
+    version: info.version,
+    ...(info.id ? { id: info.id } : {}),
+  };
+  const serialized = JSON.stringify(info);
   if (Buffer.byteLength(serialized, "utf8") > config.registrationFileMaxBytes) {
     refuse("registration_too_large", "the OpenCode registration exceeds the size limit");
   }
@@ -488,13 +518,14 @@ export async function writeOpenCodeRegistration(
   const dir = path.dirname(file);
   await fs.mkdir(dir, { recursive: true });
   const tmp = path.join(dir, `${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
-  const payload = JSON.stringify({
+  const info: Info = {
     url: validated.origin,
     pid: validated.pid,
     password: validated.password,
     version: validated.version,
     ...(validated.id ? { id: validated.id } : {}),
-  });
+  };
+  const payload = JSON.stringify(info);
   try {
     await fs.writeFile(tmp, payload, { encoding: "utf8", mode: 0o600 });
     await fs.rename(tmp, file);

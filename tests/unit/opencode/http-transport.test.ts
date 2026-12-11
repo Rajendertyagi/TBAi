@@ -277,17 +277,25 @@ describe("TT6 — source scans", () => {
     }
   });
 
-  it("the Basic header has exactly one constructor on the OpenCode paths", () => {
+  it("the Basic header is constructed only by the official Service.headers helper", () => {
+    // P2: header construction moved from TBAi's hand-built encoding to the
+    // official `Service.headers(endpoint)` in `@opencode/client/service`.
+    // The invariant is unchanged in intent — exactly one constructor, no
+    // second encoding expression can drift — but the constructor is now the
+    // official helper, invoked from `runtime.ts` with the bound endpoint.
     const runtime = readStripped("src/services/opencode/runtime.ts");
-    expect(runtime.match(/Buffer\.from/g)).toHaveLength(1);
-    expect(runtime.match(/`Basic \$\{/g)).toHaveLength(1);
+    expect(runtime).toMatch(/Service\.headers\(/);
+    expect(runtime).not.toMatch(/Buffer\.from\([^)]*\)\.toString\("base64"\)/);
+    expect(runtime).not.toMatch(/`Basic \$\{/);
 
     // Scoped to the OpenCode service and its HTTP boundary. `services/mcp`
     // has its own Basic credential for a different protocol (§1.8.4, P11).
     const sites = [...sourceFilesUnder("src/services/opencode"), "src/routes/opencode.ts"].filter(
-      (file) => /Buffer\.from\([^)]*\)\.toString\("base64"\)/.test(readStripped(file)),
+      (file) =>
+        /Buffer\.from\([^)]*\)\.toString\("base64"\)/.test(readStripped(file)) ||
+        /`Basic \$\{/.test(readStripped(file)),
     );
-    expect(sites).toEqual(["src/services/opencode/runtime.ts"]);
+    expect(sites).toEqual([]);
   });
 
   it("the shutdown-reader seam exists in exactly one production module", () => {
