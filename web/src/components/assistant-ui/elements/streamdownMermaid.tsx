@@ -17,8 +17,9 @@
  * loading, SVG when ready, error card with retry + source on failure.
  */
 
-import { useEffect, useState, type FC } from "react";
+import { useEffect, useRef, useState, type FC } from "react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
+import type { DiagramPlugin } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownEngines";
 
@@ -39,39 +40,67 @@ type MermaidState =
   | { status: "ready"; svg: string }
   | { status: "error"; message: string };
 
-/** The `componentsByLanguage.mermaid` SyntaxHighlighter slot. */
-export const StreamdownMermaidRenderer: FC<SyntaxHighlighterProps> = ({
+/** Sentinel: a queued task superseded before it ran (dropped, not an error). */
+const STALE_RENDER = Symbol("stale-mermaid-render");
+
+interface MermaidInnerProps extends SyntaxHighlighterProps {
+  /** Authoritative incomplete flag (production: `useIsCodeFenceIncomplete`). */
+  readonly isIncomplete: boolean;
+  /** Test seam: inject a fake plugin loader. */
+  readonly loadPlugin?: (() => Promise<DiagramPlugin>) | undefined;
+}
+
+/**
+ * Renderer core with injectable incomplete flag + plugin loader (tests).
+ * While the fence is incomplete (streaming) this NEVER enqueues a render —
+ * the skeleton shows plain source. Once settled, renders are queued and
+ * each task re-checks lineage (latest source) before calling the engine,
+ * so superseded deltas are dropped instead of rendered.
+ */
+export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   code,
   components: { Pre, Code },
+  isIncomplete,
+  loadPlugin = loadMermaidPlugin,
 }) => {
-  const isIncomplete = useIsCodeFenceIncomplete();
   const [state, setState] = useState<MermaidState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const latestCodeRef = useRef(code);
+  latestCodeRef.current = code;
 
   useEffect(() => {
+    if (isIncomplete) {
+      setState({ status: "loading" });
+      return;
+    }
     let alive = true;
+    const captured = code;
     setState({ status: "loading" });
     enqueueRender(async () => {
-      const plugin = await loadMermaidPlugin();
+      if (latestCodeRef.current !== captured) throw STALE_RENDER;
+      const plugin = await loadPlugin();
+      if (latestCodeRef.current !== captured) throw STALE_RENDER;
       const instance = plugin.getMermaid();
-      const rendered = await instance.render(`tbai-mermaid-${attempt}-${++mermaidCounter}`, code);
+      const rendered = await instance.render(
+        `tbai-mermaid-${attempt}-${++mermaidCounter}`,
+        captured,
+      );
       return rendered.svg;
     })
       .then((svg) => {
-        if (alive) setState({ status: "ready", svg });
+        if (alive && latestCodeRef.current === captured) setState({ status: "ready", svg });
       })
       .catch((cause: unknown) => {
-        if (alive) {
-          setState({
-            status: "error",
-            message: cause instanceof Error ? cause.message : String(cause),
-          });
-        }
+        if (!alive || cause === STALE_RENDER || latestCodeRef.current !== captured) return;
+        setState({
+          status: "error",
+          message: cause instanceof Error ? cause.message : String(cause),
+        });
       });
     return () => {
       alive = false;
     };
-  }, [code, attempt]);
+  }, [code, attempt, isIncomplete, loadPlugin]);
 
   if (state.status === "ready") {
     return (
@@ -116,6 +145,12 @@ export const StreamdownMermaidRenderer: FC<SyntaxHighlighterProps> = ({
       </Pre>
     </div>
   );
+};
+
+/** Production renderer: authoritative incomplete flag from Streamdown. */
+export const StreamdownMermaidRenderer: FC<SyntaxHighlighterProps> = (props) => {
+  const isIncomplete = useIsCodeFenceIncomplete();
+  return <MermaidRendererInner {...props} isIncomplete={isIncomplete} />;
 };
 
 StreamdownMermaidRenderer.displayName = "StreamdownMermaidRenderer";

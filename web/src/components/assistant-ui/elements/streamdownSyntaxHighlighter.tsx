@@ -30,8 +30,12 @@ import { SHIKI_THEME, useCodePlugin } from "@/components/assistant-ui/elements/s
 
 /**
  * How long to wait for the async highlight callback before falling back to
- * plain text. Cold-grammar first fences can take over a second; 3s keeps
- * the fallback rare without leaving a broken fence unstyled forever.
+ * plain text. Chosen at Phase 1 implementation (3s): Phase 0 had no
+ * production highlighter to tune against (its spike resolved warm in
+ * under a second). Cold-grammar first fences can exceed a second; 3s
+ * keeps the fallback rare without leaving a broken fence unstyled
+ * forever. Revisit from Phase 6 CPU profiles if first-fence latency
+ * shows up hot.
  */
 export const HIGHLIGHT_TIMEOUT_MS = 3000;
 

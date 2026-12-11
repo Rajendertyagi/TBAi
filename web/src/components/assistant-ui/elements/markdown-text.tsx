@@ -9,7 +9,7 @@ import {
   type ComponentsByLanguage,
   type StreamdownTextComponents,
 } from "@assistant-ui/react-streamdown";
-import type { ExtraProps } from "streamdown";
+import { defaultComponents as streamdownDefaultComponents, type ExtraProps } from "streamdown";
 import { useMessagePartText, type TextMessagePartProps } from "@assistant-ui/react";
 import {
   type ComponentPropsWithoutRef,
@@ -403,9 +403,11 @@ const defaultComponents = {
     );
   },
   img: (props) => {
-    const { alt, loading, decoding, ...rest } = stripNode(props);
-    return (
-      <img {...rest} alt={alt ?? ""} loading={loading ?? "lazy"} decoding={decoding ?? "async"} />
-    );
+    const { loading, decoding, ...rest } = stripNode(props);
+    // Compose Streamdown's built-in img (alt handling, sizing) instead of
+    // re-implementing it; only the loading defaults are ours. `rest`
+    // carries className/alt/src through untouched.
+    const Img = streamdownDefaultComponents.img ?? "img";
+    return <Img {...rest} loading={loading ?? "lazy"} decoding={decoding ?? "async"} />;
   },
 } as StreamdownTextComponents;

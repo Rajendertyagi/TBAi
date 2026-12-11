@@ -26,10 +26,14 @@ export async function openExternalUrl(url: string): Promise<void> {
     await openUrl(url);
     return;
   }
-  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  // No `noopener` feature string: with it, a successful open also returns
+  // `null`, indistinguishable from a genuine popup block. Open plainly,
+  // then sever the opener — `null` then means blocked, and only blocked.
+  const opened = window.open(url, "_blank");
   if (opened === null) {
     throw new Error("Popup blocked");
   }
+  opened.opener = null;
 }
 
 export type BackendStatus = "starting" | "ready" | "recovering" | "failed";

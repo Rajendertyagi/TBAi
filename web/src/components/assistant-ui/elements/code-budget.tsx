@@ -8,6 +8,13 @@ import type { HighlighterProps } from "./shiki-highlighter.aui";
 export type { OmittedContent };
 
 /**
+ * Phase 2 obligation (recorded in the Phase 1 fix round): move
+ * `boundCodeFence` into a pure module (e.g. alongside `lib/text-budget`)
+ * so Phase 5 can delete `BoundedSyntaxHighlighter` — and with it the
+ * `react-shiki` import chain (`shiki-highlighter.aui`) — from the entry
+ * bundle. Until then the Streamdown highlighter imports the bound from
+ * here and pulls that chain in.
+ *
  * A pre-render budget for settled Markdown code fences.
  *
  * ## The gap this closes

@@ -134,7 +134,14 @@ let mermaidPluginPromise: Promise<DiagramPlugin> | null = null;
  * captured across renders.
  */
 export function loadMermaidPlugin(): Promise<DiagramPlugin> {
-  mermaidPluginPromise ??= import("@streamdown/mermaid").then((mod) => mod.mermaid);
+  mermaidPluginPromise ??= import("@streamdown/mermaid")
+    .then((mod) => mod.mermaid)
+    .catch((cause: unknown) => {
+      // Clear the cached rejection so the loader's one retry (and the
+      // renderer's Retry button) can re-import instead of replaying it.
+      mermaidPluginPromise = null;
+      throw cause;
+    });
   return mermaidPluginPromise;
 }
 
@@ -229,39 +236,60 @@ interface IdleWindow {
 }
 
 /**
- * Warms the code engine on first interaction or idle (module load only —
- * grammar/highlighter creation still happens on first fence). Code only:
- * it is the engine every code reply needs; math/mermaid stay trigger-only.
+ * Shared warmup listeners: installed once process-wide (every markdown
+ * part mounts `useEngineWarmup`), removed on first trigger or when the
+ * last consumer unmounts. Module load only — grammar/highlighter creation
+ * still happens on first fence. Code only: it is the engine every code
+ * reply needs; math/mermaid stay trigger-only.
  */
+let warmupInstalled = false;
+let warmupDone = false;
+let warmupConsumers = 0;
+let warmupIdleId: number | undefined;
+let warmupTimer: ReturnType<typeof setTimeout> | undefined;
+
+function removeWarmupListeners(): void {
+  if (!warmupInstalled) return;
+  warmupInstalled = false;
+  window.removeEventListener("pointerdown", warmCodeEngine);
+  window.removeEventListener("keydown", warmCodeEngine);
+  if (warmupIdleId !== undefined) {
+    (window as Window & IdleWindow).cancelIdleCallback?.(warmupIdleId);
+    warmupIdleId = undefined;
+  }
+  if (warmupTimer !== undefined) {
+    clearTimeout(warmupTimer);
+    warmupTimer = undefined;
+  }
+}
+
+function warmCodeEngine(): void {
+  if (warmupDone) return;
+  warmupDone = true;
+  ensureEngine("code");
+  removeWarmupListeners();
+}
+
+function installWarmupListeners(): void {
+  if (warmupInstalled || warmupDone) return;
+  warmupInstalled = true;
+  window.addEventListener("pointerdown", warmCodeEngine, { once: true });
+  window.addEventListener("keydown", warmCodeEngine, { once: true });
+  const idleWindow = window as Window & IdleWindow;
+  if (typeof idleWindow.requestIdleCallback === "function") {
+    warmupIdleId = idleWindow.requestIdleCallback(warmCodeEngine, { timeout: 3000 });
+  } else {
+    warmupTimer = setTimeout(warmCodeEngine, 3000);
+  }
+}
+
 export function useEngineWarmup(): void {
   useEffect(() => {
-    let warmed = false;
-    let idleId: number | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const cleanup = () => {
-      window.removeEventListener("pointerdown", warm);
-      window.removeEventListener("keydown", warm);
-      if (idleId !== undefined) {
-        (window as Window & IdleWindow).cancelIdleCallback?.(idleId);
-      }
-      if (timer !== undefined) clearTimeout(timer);
+    warmupConsumers += 1;
+    installWarmupListeners();
+    return () => {
+      warmupConsumers -= 1;
+      if (warmupConsumers <= 0) removeWarmupListeners();
     };
-    const warm = () => {
-      if (warmed) return;
-      warmed = true;
-      ensureEngine("code");
-      cleanup();
-    };
-
-    window.addEventListener("pointerdown", warm, { once: true });
-    window.addEventListener("keydown", warm, { once: true });
-    const idleWindow = window as Window & IdleWindow;
-    if (typeof idleWindow.requestIdleCallback === "function") {
-      idleId = idleWindow.requestIdleCallback(warm, { timeout: 3000 });
-    } else {
-      timer = setTimeout(warm, 3000);
-    }
-    return cleanup;
   }, []);
 }
