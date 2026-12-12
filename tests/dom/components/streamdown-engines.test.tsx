@@ -131,12 +131,14 @@ describe("loader error/retry state machine", () => {
       entry.container.querySelector("[data-plugins]")?.getAttribute("data-plugins"),
     ).not.toContain("code");
 
-    // New text (cursor reset) triggers the ONE retry — which also fails.
-    await rerender(entry, "other ```ts\nconst b = 2;\n```");
+    // Prefix append (cursor does NOT reset): the errored engine's seen
+    // entry is cleared by the scan, so the ONE retry fires on the next
+    // delta — which also fails.
+    await rerender(entry, "```ts\nconst a = 1;\n```\nmore prose");
     expect(await waitFor(() => codeCreateCalls >= 2)).toBe(true);
     expect(entry.container.querySelector("[data-code]")?.getAttribute("data-code")).toBe("null");
 
-    // Third trigger: retry budget exhausted — no further attempt.
+    // Third trigger (new text): retry budget exhausted — no further attempt.
     await rerender(entry, "third ```ts\nconst c = 3;\n```");
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 150));

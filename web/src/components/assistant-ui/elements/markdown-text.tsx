@@ -138,6 +138,17 @@ const componentsByLanguage: ComponentsByLanguage = {
   diff: { SyntaxHighlighter: DiffSyntaxHighlighter },
 };
 
+/**
+ * Remark plugin composition (exported for tests): Streamdown defaults
+ * always; the math rewrite joins only once the math engine is ready, so
+ * delimiters stay literal text until KaTeX can actually render them.
+ */
+export function remarkPluginsForMath(mathReady: boolean) {
+  return mathReady
+    ? [...Object.values(defaultRemarkPlugins), mathRewritePlugin]
+    : [...Object.values(defaultRemarkPlugins)];
+}
+
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
   const stableComponents = useShallowStable(components);
   // The loader triggers off the raw revealed text (append-only premise);
@@ -151,16 +162,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
     return { ...defaultComponents, ...stableComponents };
   }, [stableComponents]);
 
-  // The rewrite constructs math nodes only once the math engine (and its
-  // rehype half) is ready — before that, delimiters stay literal text
-  // instead of being stripped into unstyled code elements.
-  const remarkPlugins = useMemo(
-    () =>
-      plugins.math
-        ? [...Object.values(defaultRemarkPlugins), mathRewritePlugin]
-        : [...Object.values(defaultRemarkPlugins)],
-    [plugins.math],
-  );
+  const remarkPlugins = useMemo(() => remarkPluginsForMath(Boolean(plugins.math)), [plugins.math]);
 
   // D5: native `animated` + block caret replace the `smooth` typewriter and
   // the dot.css pulse. `defer` keeps urgent streaming work off the hot path.

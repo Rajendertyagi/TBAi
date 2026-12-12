@@ -61,7 +61,10 @@ import { readTypography, subscribeInterfaceFont } from "@/features/appearance/ty
 import { THEME_ATTRIBUTE } from "@/features/appearance/theme-dom";
 
 /** How far ahead of the viewport a diagram may start rendering (px). */
-export const MERMAID_VIEWPORT_MARGIN_PX = 600;
+const MERMAID_VIEWPORT_MARGIN_PX = 600;
+
+/** Wheel zoom sensitivity: scale factor per deltaY unit (exponential). */
+const WHEEL_ZOOM_SENSITIVITY = 0.0015;
 
 /** Toolbar zoom step factors (multiplicative, around the anchor point). */
 const ZOOM_IN_FACTOR = 1.25;
@@ -502,7 +505,11 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = viewport.getBoundingClientRect();
-      zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
+      zoomBy(
+        Math.exp(-e.deltaY * WHEEL_ZOOM_SENSITIVITY),
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+      );
     };
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import {
+  mathRewritePlugin,
   rewriteMathTree,
   type MdastNode as TestNode,
 } from "@web/components/assistant-ui/elements/streamdownMathRewrite.ts";
+import { remarkPluginsForMath } from "@web/components/assistant-ui/elements/markdown-text.tsx";
 
 /**
  * Node-level proof for the Phase 3 math rewrite: hand-built mdast trees
@@ -159,5 +161,16 @@ describe("math rewrite: masking and idempotence", () => {
       "inlineMath",
       "text",
     ]);
+  });
+});
+
+describe("math rewrite gating (engine readiness)", () => {
+  it("omits the rewrite until the math engine is ready (delimiters stay literal)", () => {
+    const notReady = remarkPluginsForMath(false);
+    expect(notReady).not.toContain(mathRewritePlugin);
+    const ready = remarkPluginsForMath(true);
+    expect(ready).toContain(mathRewritePlugin);
+    // Defaults are preserved in both states (composition guard).
+    expect(ready.length).toBe(notReady.length + 1);
   });
 });

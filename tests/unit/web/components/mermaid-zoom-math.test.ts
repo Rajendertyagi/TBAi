@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  centeredScrollLeft,
   clampPanOffset,
   clampScale,
   contentWidthForScale,
@@ -70,5 +71,19 @@ describe("mermaid zoom math", () => {
     expect(next.x).toBe(-121);
     expect(next.y).toBe(-40);
     expect(next.scale).toBe(1);
+  });
+
+  it("keeps the visual centre fixed when the scrolled content scales", () => {
+    // 800px viewport, scrolled 200px in: the centre sits at content x=600.
+    // Doubling the content width must put that same point back under the
+    // centre: 600*2 - 400 = 800.
+    expect(centeredScrollLeft(200, 800, 2)).toBe(800);
+    // Zooming out halves it back: 800 -> 200.
+    expect(centeredScrollLeft(800, 800, 0.5)).toBe(200);
+    // At scale 1 the offset is unchanged (rounded), and 0 never goes negative.
+    expect(centeredScrollLeft(123, 800, 1)).toBe(123);
+    expect(centeredScrollLeft(0, 800, 0.5)).toBe(0);
+    // No viewport measurement (hidden / happy-dom): leave it alone.
+    expect(centeredScrollLeft(42, 0, 2)).toBe(42);
   });
 });

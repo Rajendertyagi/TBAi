@@ -177,9 +177,14 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
     displayCode.startsWith(highlighted.code)
       ? highlighted.result
       : null;
-  const activeResult = exactResult ?? prefixKeptResult;
+  // Timeout wins over prefix retention: if the new highlight never lands
+  // (plugin swallows errors), drop the retained result so the CURRENT
+  // code shows plainly instead of freezing on older shorter code as
+  // "ready". A late callback still upgrades (accept clears the timeout).
+  const timedOut = timedOutKey === key;
+  const activeResult = timedOut ? null : (exactResult ?? prefixKeptResult);
   const showPlain = activeResult === null;
-  const highlightState = activeResult ? "ready" : timedOutKey === key ? "timeout" : "pending";
+  const highlightState = timedOut ? "timeout" : activeResult ? "ready" : "pending";
 
   const mergedLines = activeResult ? activeResult.tokens.map(mergeLineTokens) : [];
   const lineKeys: string[] = [];

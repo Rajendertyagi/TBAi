@@ -220,6 +220,72 @@ describe("SyntaxHighlighter streaming prefix retention (M1)", () => {
     ).toBe(true);
     expect(container.querySelector("code span[style]")?.textContent).toBe("const");
   }, 30000);
+
+  it("timeout wins over prefix retention: current code shows plainly, not frozen ready", async () => {
+    const callbacks: HighlightCallback[] = [];
+    const capturingPlugin = {
+      name: "shiki" as const,
+      type: "code-highlighter" as const,
+      getSupportedLanguages: () => [],
+      getThemes: (): ["github-light", "github-dark"] => ["github-light", "github-dark"],
+      supportsLanguage: () => true,
+      highlight: (_options: unknown, callback?: HighlightCallback) => {
+        if (callback) callbacks.push(callback);
+        return null;
+      },
+    };
+    const resultFor = (word: string): HighlightResultForTest => ({
+      tokens: [[{ content: word, color: "#111111", offset: 0 }]],
+      fg: "#111111",
+      bg: "#ffffff",
+    });
+    const render = (code: string) => (
+      <SyntaxHighlighterWithPlugin
+        code={code}
+        language="ts"
+        components={{ Pre: PlainPre, Code: PlainCode }}
+        pluginOverride={capturingPlugin}
+        highlightTimeoutMs={60}
+      />
+    );
+
+    const { root, container } = await mount(render("const a = 1;"));
+    await act(async () => {
+      callbacks[0](resultFor("const"));
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="ready"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+
+    // Delta extends the fence; the new highlight never lands (plugin
+    // swallows the failure) — timeout must win over prefix retention.
+    await act(async () => {
+      root.render(render("const a = 1;\nconst b = 2;"));
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="timeout"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+    // Current code visible plainly (not frozen on the older shorter code).
+    expect(container.querySelector("code")?.textContent).toContain("const b = 2;");
+    expect(container.querySelector('[data-highlight-state="ready"]')).toBeNull();
+
+    // Late callback still upgrades after timeout.
+    await act(async () => {
+      callbacks[callbacks.length - 1](resultFor("const"));
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="ready"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+  }, 30000);
 });
 
 describe("SyntaxHighlighter timeout fallback", () => {
