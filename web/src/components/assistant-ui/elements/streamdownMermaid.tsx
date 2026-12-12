@@ -197,7 +197,7 @@ function useMermaidConfig(): MermaidConfig {
  * subset the Mermaid renderer reads. `Pre`/`Code` are the native Streamdown
  * code parts, used only to render the plain-source skeleton.
  */
-export interface StreamdownLanguageRendererProps {
+interface StreamdownLanguageRendererProps {
   readonly code: string;
   readonly language: string;
   readonly components: {

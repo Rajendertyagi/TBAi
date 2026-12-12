@@ -144,7 +144,7 @@ export function detectEngineTriggers(text: string): EngineName[] {
 }
 
 /** Inline-dollar pairing state, carried across a message's text chunks. */
-export interface DollarScanState {
+interface DollarScanState {
   /** An inline `$` opener is unmatched somewhere earlier in the stream. */
   pending: boolean;
   /** The opener was followed by a non-space character (a plausible formula). */

@@ -19,13 +19,14 @@ import { boundCodeFence } from "@web/components/assistant-ui/elements/codeFenceB
  * ## How "the highlighter received bounded content" is actually proven
  *
  * Phase 2 ownership: the pure bound lives in `codeFenceBudget.ts`; the
- * Streamdown `SyntaxHighlighter` applies it before `plugin.highlight()`.
- * The bound itself is tested as a pure function here, and a source-level
- * guard pins the ORDER in the highlighter — the bounded value is what
- * reaches `highlight()`, and the unbounded fence text never does. The
- * source is read with comments stripped, so prose about the rule cannot
- * satisfy the rule. End-to-end rendering is proven by
- * `streamdown-syntax-highlighter.test.tsx` and the e2e budget spec.
+ * Streamdown code dispatcher (`streamdownCode.tsx`) applies it before the
+ * native code component tokenizes. The bound itself is tested as a pure
+ * function here, and a source-level guard pins the ORDER in the dispatcher -
+ * the bounded value is what reaches the native body, and the unbounded fence
+ * text never does for budgeted languages. The source is read with comments
+ * stripped, so prose about the rule cannot satisfy the rule. End-to-end
+ * rendering is proven by `streamdown-code-dispatcher.test.tsx` and the e2e
+ * budget spec.
  *
  * That pairing is deliberate: the pure test proves the arithmetic, the guard
  * proves the arithmetic is wired to the render path, and neither one pretends to
@@ -322,10 +323,10 @@ describe("code-fence budget: the bound is wired BEFORE the native code component
 
 describe("code-fence budget: markdown structure is not disturbed", () => {
   it("only ever sees the fence's own text, so prose is never truncated", () => {
-    // Structural, and the reason the hook is a SyntaxHighlighter wrapper rather
-    // than a post-render trim: the component only ever receives one fence's
-    // `code` prop, so it has no access to - and no way to damage - the prose,
-    // links or inline code around it.
+    // Structural, and the reason the bound lives in the code dispatcher rather
+    // than in a post-render trim: the dispatcher only ever receives one
+    // fence's `code` prop, so it has no access to - and no way to damage - the
+    // prose, links or inline code around it.
     const prose = "A long explanation.\n\n```ts\nconst a = 1;\n```\n\nMore prose.";
     const fence = prose.split("```")[1].split("\n").slice(1).join("\n");
     expect(boundCodeFence(fence).code).toBe(fence);

@@ -22,7 +22,7 @@ import { boundText, type OmittedContent } from "@/lib/text-budget";
  */
 
 /** The bounded payload plus what was dropped, so the UI can say so honestly. */
-export interface BoundedCodeFence {
+interface BoundedCodeFence {
   /** What the highlighter may receive. Never larger than the budget. */
   readonly code: string;
   /** True when `code` is not the whole fence. */

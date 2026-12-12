@@ -31,6 +31,7 @@ interface MdastPosition {
   end: { offset: number };
 }
 
+/** Node shape the rewrite walks; exported because the unit suite builds trees with it. */
 export interface MdastNode {
   type: string;
   value?: string;
