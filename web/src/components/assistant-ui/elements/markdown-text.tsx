@@ -42,6 +42,29 @@ import { cn } from "@/lib/utils";
 const CLOBBER_PREFIX = "user-content-";
 
 /**
+ * The element an in-page `#id` link points at, or null.
+ *
+ * The DOCUMENTED rule is "the prefixed id wins over an exact match": an exact
+ * match is usually a different model id that sanitize prefixed (footnotes are
+ * the common case). `undoubleClobberPrefix` may already have rewritten the href
+ * to the prefixed form, so a prefixed href looks for its exact id first and the
+ * bare one second; a bare href does the reverse.
+ *
+ * Exported for tests: the real pipeline prefixes every id it keeps, so the
+ * tie between a prefixed and an exact target cannot be produced through it.
+ */
+export function resolveFragmentTarget(container: ParentNode, id: string): Element | null {
+  const prefixed = id.startsWith(CLOBBER_PREFIX) ? id : `${CLOBBER_PREFIX}${id}`;
+  const exact = id.startsWith(CLOBBER_PREFIX) ? id.slice(CLOBBER_PREFIX.length) : id;
+  const ids = [...container.querySelectorAll("[id]")];
+  return (
+    ids.find((element) => element.id === prefixed) ??
+    ids.find((element) => element.id === exact) ??
+    null
+  );
+}
+
+/**
  * Focuses and scrolls to the target of an in-page `#id` link.
  *
  * Streamdown renders each block on its own, and sanitize prefixes the ids they
@@ -72,16 +95,7 @@ function followFragment(event: MouseEvent<HTMLAnchorElement>, anchor: HTMLAnchor
   if (!id) return false;
   const container = anchor.closest(".aui-md");
   if (!container) return false;
-  // The DOCUMENTED rule is "the prefixed id wins over an exact match": an
-  // exact match is usually a different model id that sanitize prefixed
-  // (footnotes are the common case). `undoubleClobberPrefix` may already have
-  // rewritten the href to the prefixed form, so a prefixed href looks for its
-  // exact id first and the bare one second; a bare href does the reverse.
-  const prefixed = id.startsWith(CLOBBER_PREFIX) ? id : `${CLOBBER_PREFIX}${id}`;
-  const exact = id.startsWith(CLOBBER_PREFIX) ? id.slice(CLOBBER_PREFIX.length) : id;
-  const ids = [...container.querySelectorAll("[id]")];
-  const target =
-    ids.find((element) => element.id === prefixed) ?? ids.find((element) => element.id === exact);
+  const target = resolveFragmentTarget(container, id);
   if (!target) return false;
   event.preventDefault();
   if (target instanceof HTMLElement || target instanceof SVGElement) {

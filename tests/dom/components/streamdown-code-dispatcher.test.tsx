@@ -216,6 +216,32 @@ describe("code dispatcher through MarkdownText", () => {
     expect(container.querySelector('[data-streamdown="code-block"]')).toBeNull();
   }, 30000);
 
+  it("hands an oversized diff to its renderer whole (its own budget applies once)", async () => {
+    // A single file of few-but-huge rows, so the diff preview's own trim keeps
+    // only a handful of rows to render while the fence still exceeds the
+    // shared code budget. The last row is the witness: it is beyond the code
+    // budget's cutoff, so a dispatcher that bounded first would drop it.
+    const hugeRow = `+${"x".repeat(10_000)}`;
+    const rows: string[] = ["--- a/src/big.ts", "+++ b/src/big.ts", "@@ -1,1 +1,1 @@"];
+    let size = rows.join("\n").length;
+    while (size < toolsConfig.limits.codeBlockMaxChars + 8192) {
+      rows.push(hugeRow);
+      size += hugeRow.length + 1;
+    }
+    rows.push("+TAIL-MARKER");
+    const { container } = await mount(<Scene text={`\`\`\`diff\n${rows.join("\n")}\n\`\`\``} />);
+
+    expect(await waitFor(() => container.querySelector('[data-slot="code-diff"]') !== null)).toBe(
+      true,
+    );
+    // The dispatcher did not pre-bound: its truncation notice is absent...
+    expect(container.querySelector(".aui-code-truncated")).toBeNull();
+    // ...the diff preview's own omission marker is what bounded it...
+    expect(container.textContent).toContain("more diff lines omitted");
+    // ...and the fence's tail reached the renderer.
+    expect(container.textContent).toContain("TAIL-MARKER");
+  }, 60000);
+
   it("routes mermaid fences through the dispatcher into the Mermaid renderer", async () => {
     const originalIO = globalThis.IntersectionObserver;
     class ImmediateIO {

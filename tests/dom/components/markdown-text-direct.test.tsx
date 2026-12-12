@@ -15,7 +15,10 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
+import {
+  MarkdownText,
+  resolveFragmentTarget,
+} from "@web/components/assistant-ui/elements/markdown-text.tsx";
 
 function TextPart() {
   return <MarkdownText />;
@@ -185,6 +188,22 @@ describe("direct Streamdown substrate", () => {
     expect(document.activeElement?.id).toBe("user-content-note");
     expect(window.location.hash).toBe(hashBefore);
   }, 30000);
+
+  it("prefers the sanitize-prefixed id over an exact match (documented precedence)", () => {
+    const container = document.createElement("div");
+    // DOM order puts the exact match FIRST: precedence must not be "first hit".
+    container.innerHTML =
+      '<span id="note">exact</span><span id="user-content-note">prefixed</span>';
+    expect(resolveFragmentTarget(container, "note")?.id).toBe("user-content-note");
+    // The prefixed form of the href resolves the same way.
+    expect(resolveFragmentTarget(container, "user-content-note")?.id).toBe("user-content-note");
+    // With only the exact target, it is the fallback.
+    const exactOnly = document.createElement("div");
+    exactOnly.innerHTML = '<span id="note">exact</span>';
+    expect(resolveFragmentTarget(exactOnly, "note")?.id).toBe("note");
+    // No target at all.
+    expect(resolveFragmentTarget(document.createElement("div"), "note")).toBeNull();
+  });
 
   it("renders deferred text once it settles", async () => {
     const entry = await mountText("first version");
