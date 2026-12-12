@@ -10,10 +10,12 @@
  *
  *  1. `mermaid` fences keep the existing TBAi renderer until the native
  *     Mermaid parity gate passes (Phase 3);
- *  2. `diff` fences go to the CodeDiff stack (it budgets itself);
- *  3. every other block is bounded by `boundCodeFence` BEFORE its children
+ *  2. every other block is bounded by `boundCodeFence` BEFORE its children
  *     reach the native component, so Shiki never tokenizes an oversized
  *     fence. The full fence text is kept for the "Copy full" control.
+ *
+ * `diff` is NOT here: it is a `plugins.renderers` entry (a native renderer
+ * takes precedence over the code component for its language).
  *
  * Inline code (no `data-block` marker) is delegated untouched. Keeping this
  * as `components.code` and NOT passing `pre`/`CodeHeader`/`SyntaxHighlighter`/
@@ -25,7 +27,6 @@ import type { ComponentPropsWithoutRef, FC, ReactNode } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { defaultComponents as streamdownDefaultComponents, type ExtraProps } from "streamdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
-import { DiffSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownDiff";
 import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
 import { toolsConfig } from "@/config/tools";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
@@ -80,7 +81,6 @@ export const StreamdownCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> =
   };
 
   if (language === "mermaid") return <StreamdownMermaidRenderer {...highlighterProps} />;
-  if (language === "diff") return <DiffSyntaxHighlighter {...highlighterProps} />;
 
   const bounded = boundCodeFence(text);
   if (!bounded.truncated) return <DefaultCode {...props} />;

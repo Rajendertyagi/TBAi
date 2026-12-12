@@ -1,28 +1,30 @@
 "use client";
 
 /**
- * Diff fence renderer for Streamdown adapter wiring (Phase 2).
+ * Diff fence renderer (Phase 2; native renderer slot since the direct-substrate
+ * phase).
  *
- * Moved from ChatWindow's `HighlightingSyntax` (deleted): `diff` fences
- * now route through `componentsByLanguage.diff` in `markdown-text.tsx`,
- * reusing the existing `CodeDiff` stack. The legacy viewer's empty state
- * is preserved verbatim — a fence with no parseable diff still says so.
+ * Registered in `plugins.renderers` for `diff` in `markdown-text.tsx`, reusing
+ * the existing `CodeDiff` stack. Custom renderers take precedence over the code
+ * component for matching languages, so the bounded code dispatcher never sees a
+ * diff fence. The legacy viewer's empty state is preserved verbatim - a fence
+ * with no parseable diff still says so.
  *
  * The diff preview applies its own budget inside `patchToCodeDiffs`
  * (`diffPreviewMaxLines` / `diffPreviewMaxChars` + its own omitted-rows
- * marker), so this renderer deliberately does NOT go through the
- * code-fence budget — bounding twice would produce two markers and cut
- * an already-cut payload.
+ * marker), so this renderer deliberately does NOT go through the code-fence
+ * budget - bounding twice would produce two markers and cut an already-cut
+ * payload.
  */
 
 import type { FC } from "react";
-import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
+import type { CustomRendererProps } from "streamdown";
 import { CodeDiff } from "@/components/assistant-ui/elements/code-diff";
 import { patchToCodeDiffs } from "@/lib/patch-to-diffs";
 import { toolsConfig } from "@/config/tools";
 
-/** The `componentsByLanguage.diff` SyntaxHighlighter slot. */
-export const DiffSyntaxHighlighter: FC<SyntaxHighlighterProps> = ({ code }) => {
+/** The `plugins.renderers` entry for `diff`. */
+export const DiffRenderer: FC<CustomRendererProps> = ({ code }) => {
   const files = patchToCodeDiffs(code);
   if (files.length === 0) {
     return (
@@ -52,4 +54,4 @@ export const DiffSyntaxHighlighter: FC<SyntaxHighlighterProps> = ({ code }) => {
   );
 };
 
-DiffSyntaxHighlighter.displayName = "DiffSyntaxHighlighter";
+DiffRenderer.displayName = "DiffRenderer";

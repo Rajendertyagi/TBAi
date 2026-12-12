@@ -3,26 +3,27 @@
 import "streamdown/styles.css";
 
 import {
-  StreamdownTextPrimitive,
-  type StreamdownTextComponents,
-} from "@assistant-ui/react-streamdown";
-import {
   defaultComponents as streamdownDefaultComponents,
+  defaultRehypePlugins,
   defaultRemarkPlugins,
+  Streamdown,
   type ExtraProps,
+  type PluginConfig,
+  type StreamdownProps,
 } from "streamdown";
-import { useMessagePartText, type TextMessagePartProps } from "@assistant-ui/react";
+import { useMessagePartText } from "@assistant-ui/react";
 import {
   type ComponentPropsWithoutRef,
   type FC,
   type MouseEvent,
   memo,
+  useDeferredValue,
   useMemo,
-  useRef,
 } from "react";
 import { toast } from "sonner";
 
 import { StreamdownCode } from "@/components/assistant-ui/elements/streamdownCode";
+import { DiffRenderer } from "@/components/assistant-ui/elements/streamdownDiff";
 import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
 import {
   SHIKI_THEME,
@@ -32,42 +33,74 @@ import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
-type MarkdownTextProps = Partial<TextMessagePartProps> & {
-  components?: StreamdownTextComponents;
-};
-
-const useShallowStable = <T extends Record<string, unknown> | undefined>(value: T): T => {
-  const ref = useRef(value);
-  if (value !== ref.current) {
-    const prev = ref.current;
-    const stable =
-      value !== undefined &&
-      prev !== undefined &&
-      Object.keys(prev).length === Object.keys(value).length &&
-      Object.keys(value).every((key) => prev[key] === value[key]);
-    if (!stable) ref.current = value;
-  }
-  return ref.current;
-};
+/**
+ * The prefix `rehype-sanitize` puts on every id it keeps.
+ *
+ * Streamdown's sanitize schema is the native one, so a markdown-authored
+ * `id="note"` reaches the DOM as `user-content-note`.
+ */
+const CLOBBER_PREFIX = "user-content-";
 
 /**
- * Strips the adapter/core-supplied `node` prop (core passes `node` to every
- * component, `passNode: true`) before props reach a DOM element.
+ * Focuses and scrolls to the target of an in-page `#id` link.
+ *
+ * Streamdown renders each block on its own, and sanitize prefixes the ids they
+ * point at, so an anchor and its target are often in different trees and cannot
+ * be matched while rendering. Matching at click time is what makes footnotes
+ * work. The URL is deliberately left alone, so a host's hash router is not
+ * affected. Returns whether the click was handled.
  */
-function stripNode<P extends { node?: unknown }>(props: P): Omit<P, "node"> {
-  const { node: _node, ...rest } = props;
-  return rest;
+function followFragment(event: MouseEvent<HTMLAnchorElement>, anchor: HTMLAnchorElement): boolean {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return false;
+  }
+  const href = anchor.getAttribute("href") ?? "";
+  if (!href.startsWith("#")) return false;
+  let id = href.slice(1);
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    return false;
+  }
+  if (!id) return false;
+  const container = anchor.closest(".aui-md");
+  if (!container) return false;
+  // The prefixed id wins over an exact match: an exact match is usually a
+  // different model id that sanitize prefixed (footnotes are the common case).
+  // `undoubleClobberPrefix` may already have rewritten the href to the
+  // prefixed form, so the exact id is still accepted as a fallback.
+  const candidates = id.startsWith(CLOBBER_PREFIX)
+    ? [id, id.slice(CLOBBER_PREFIX.length)]
+    : [`${CLOBBER_PREFIX}${id}`, id];
+  const target = [...container.querySelectorAll("[id]")].find((element) =>
+    candidates.includes(element.id),
+  );
+  if (!target) return false;
+  event.preventDefault();
+  if (target instanceof HTMLElement || target instanceof SVGElement) {
+    if (target.tabIndex < 0 && !target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }
+  target.scrollIntoView?.();
+  return true;
 }
 
 /**
  * D6 link routing (module scope — a fresh `a` identity per render would
- * defeat block memoization). Renders no `target`/`rel`. `#` hrefs are left
- * alone (no `preventDefault`); https/mailto are prevented and opened
+ * defeat block memoization). Renders no `target`/`rel`. In-page `#` links go
+ * through {@link followFragment}; https/mailto are prevented and opened
  * synchronously (Tauri `openUrl` via the platform helper, browser
- * `window.open` fallback); every other scheme and relative URLs are
- * prevented with no navigation. Middle-click (`auxclick`, button 1) gets
- * the same treatment. `openUrl` rejection / blocked popup is caught and
- * surfaced (toast + logger), never unhandled.
+ * `window.open` fallback); every other scheme and relative URL is prevented
+ * with no navigation. Middle-click (`auxclick`, button 1) gets the same
+ * treatment. `openUrl` rejection / blocked popup is caught and surfaced
+ * (toast + logger), never unhandled.
  */
 const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
   className,
@@ -80,6 +113,7 @@ const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
   ...props
 }) => {
   const handle = (event: MouseEvent<HTMLAnchorElement>): boolean => {
+    if (followFragment(event, event.currentTarget)) return true;
     const url = href ?? "";
     if (url.startsWith("#")) return false;
     event.preventDefault();
@@ -119,6 +153,16 @@ const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
 };
 
 /**
+ * Image defaults only: Streamdown's own img handles alt/sizing, so the loading
+ * hints are layered on it rather than re-implemented.
+ */
+const MarkdownImage: FC<ComponentPropsWithoutRef<"img"> & ExtraProps> = (props) => {
+  const { loading, decoding, node: _node, ...rest } = props;
+  const Img = streamdownDefaultComponents.img ?? "img";
+  return <Img {...rest} loading={loading ?? "lazy"} decoding={decoding ?? "async"} />;
+};
+
+/**
  * Remark plugin composition (exported for tests): Streamdown defaults
  * always; the math rewrite joins only once the math engine is ready, so
  * delimiters stay literal text until KaTeX can actually render them.
@@ -129,65 +173,105 @@ export function remarkPluginsForMath(mathReady: boolean) {
     : [...Object.values(defaultRemarkPlugins)];
 }
 
-const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
-  const stableComponents = useShallowStable(components);
-  // The loader triggers off the raw revealed text (append-only premise);
-  // the primitive reads the same text internally for rendering.
-  const text = useMessagePartText().text;
-  const plugins = useStreamdownPlugins(text);
+/**
+ * The rehype chain, owning the native defaults explicitly.
+ *
+ * Passing `rehypePlugins` REPLACES Streamdown's defaults, so every default step
+ * is kept and only `harden`'s policy is narrowed to TBAi's D6 posture
+ * (https/mailto only, no data images). `defaultRehypePlugins` is typed as
+ * `Record<string, Pluggable>`, which erases the `[plugin, options]` tuple of
+ * `harden`; the tuple is read back here to override only its options.
+ */
+const HARDEN = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
+const REHYPE_PLUGINS = [
+  defaultRehypePlugins.raw,
+  defaultRehypePlugins.sanitize,
+  defaultRehypePlugins.undoubleClobberPrefix,
+  [
+    HARDEN[0],
+    {
+      ...HARDEN[1],
+      allowDataImages: false,
+      allowedProtocols: ["https", "mailto"],
+    },
+  ],
+] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
-  const markdownComponents = useMemo<StreamdownTextComponents>(() => {
-    if (!stableComponents) return defaultComponents;
-    return { ...defaultComponents, ...stableComponents };
-  }, [stableComponents]);
+/** Module constant: `remend` is value-compared, but one literal is clearer. */
+const REMEND_OPTIONS = { linkMode: "text-only" } as const;
 
+/**
+ * The native link-confirmation modal is off by design: `MarkdownLink` owns
+ * routing (including in-page fragments), so a second confirmation surface
+ * would ask the reader to approve a link the app already decided.
+ */
+const LINK_SAFETY = { enabled: false } as const;
+
+/**
+ * Language renderers handed to Streamdown's native plugin config.
+ *
+ * `diff` owns the CodeDiff stack; `ui-spec` will join here once its renderer
+ * exists (the wrapper's language map is gone). Stable module array:
+ * `plugins` is reference-compared by the root memo.
+ */
+const STREAMDOWN_RENDERERS: NonNullable<PluginConfig["renderers"]> = [
+  { language: "diff", component: DiffRenderer },
+];
+
+/**
+ * The markdown component map. Module scope: entries are components, and a
+ * fresh identity per render defeats Streamdown's block memoization.
+ */
+const COMPONENTS = {
+  a: MarkdownLink,
+  code: StreamdownCode,
+  img: MarkdownImage,
+} as StreamdownProps["components"];
+
+/** Module constant: the prop type is a mutable pair, the loader owns it readonly. */
+const SHIKI_THEME_PAIR: NonNullable<StreamdownProps["shikiTheme"]> = [
+  SHIKI_THEME[0],
+  SHIKI_THEME[1],
+];
+
+const MarkdownTextImpl: FC = () => {
+  const part = useMessagePartText();
+  const running = part.status.type === "running";
+  // The wrapper used to supply `defer`; in the direct path it is ours.
+  const deferredText = useDeferredValue(part.text);
+  const plugins = useStreamdownPlugins(part.text);
+  // A new object only when the loader's own identity changes: `plugins` is
+  // reference-compared, so spreading it per render would re-render every block.
+  const streamdownPlugins = useMemo<PluginConfig>(
+    () => ({ ...plugins, renderers: STREAMDOWN_RENDERERS }),
+    [plugins],
+  );
   const remarkPlugins = useMemo(() => remarkPluginsForMath(Boolean(plugins.math)), [plugins.math]);
 
-  // D5: native `animated` + block caret replace the `smooth` typewriter and
-  // the dot.css pulse. `defer` keeps urgent streaming work off the hot path.
+  // `mode` never leaves "streaming": flipping it on completion remounts every
+  // block (code flash, Mermaid re-render). Liveness is expressed by
+  // `isAnimating` + `parseIncompleteMarkdown` instead.
   return (
-    <StreamdownTextPrimitive
-      containerClassName="aui-md"
-      defer
+    <Streamdown
+      mode="streaming"
+      isAnimating={running}
+      parseIncompleteMarkdown={running}
       animated
       caret="block"
-      remend={{ linkMode: "text-only" }}
-      security={{
-        allowedProtocols: ["https", "mailto"],
-        allowDataImages: false,
-        allowedLinkPrefixes: ["*"],
-        allowedImagePrefixes: ["*"],
-      }}
       dir="auto"
+      className="aui-md"
+      data-status={running ? "running" : "complete"}
+      plugins={streamdownPlugins}
       remarkPlugins={remarkPlugins}
-      plugins={plugins}
-      shikiTheme={[...SHIKI_THEME]}
-      components={markdownComponents}
-    />
+      rehypePlugins={REHYPE_PLUGINS}
+      components={COMPONENTS}
+      remend={REMEND_OPTIONS}
+      linkSafety={LINK_SAFETY}
+      shikiTheme={SHIKI_THEME_PAIR}
+    >
+      {deferredText}
+    </Streamdown>
   );
 };
 
 export const MarkdownText = memo(MarkdownTextImpl);
-
-/**
- * The one code entry: native Streamdown for ordinary blocks, with diff and
- * Mermaid routing and the pre-tokenization fence budget layered in.
- */
-// Upstream `StreamdownTextComponents` intersects an index signature
-// (`ComponentType<Record<string, unknown> & ExtraProps>`) with several typed
-// slots; under strictFunctionTypes no correctly-typed component satisfies
-// both halves. The runtime adapter resolves slots by key (Phase 0 verified),
-// so the single assertion below is the honest boundary - everything inside
-// the object stays fully typed.
-const defaultComponents = {
-  a: MarkdownLink,
-  code: StreamdownCode,
-  img: (props) => {
-    const { loading, decoding, ...rest } = stripNode(props);
-    // Compose Streamdown's built-in img (alt handling, sizing) instead of
-    // re-implementing it; only the loading defaults are ours. `rest`
-    // carries className/alt/src through untouched.
-    const Img = streamdownDefaultComponents.img ?? "img";
-    return <Img {...rest} loading={loading ?? "lazy"} decoding={decoding ?? "async"} />;
-  },
-} as StreamdownTextComponents;

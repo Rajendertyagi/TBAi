@@ -14,7 +14,7 @@
  * `tests/.artifacts/streamdown-spike/` and served via route interception.
  * Not part of the app bundle; `web/src` is untouched.
  */
-import { useEffect, useState, type CSSProperties, type FC } from "react";
+import { useEffect, useState, type FC } from "react";
 // Streamdown animated keyframes + [data-sd-animate] rule (bundled by bun
 // build into a CSS asset served alongside entry.js).
 import "../../../web/node_modules/streamdown/styles.css";
@@ -24,16 +24,19 @@ import {
   MessagePrimitive,
   ThreadPrimitive,
   useExternalStoreRuntime,
+  useMessagePartText,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 // eslint-disable-next-line import/no-relative-packages -- spike-only resolution (web workspace deps)
-import { StreamdownTextPrimitive } from "../../../web/node_modules/@assistant-ui/react-streamdown/dist/index.js";
+import {
+  Streamdown,
+  defaultRehypePlugins,
+  defaultRemarkPlugins,
+} from "../../../web/node_modules/streamdown/dist/index.js";
 // eslint-disable-next-line import/no-relative-packages -- spike-only resolution (web workspace deps)
 import { createCodePlugin } from "../../../web/node_modules/@streamdown/code/dist/index.js";
 // eslint-disable-next-line import/no-relative-packages -- spike-only resolution (web workspace deps)
 import { createMathPlugin } from "../../../web/node_modules/@streamdown/math/dist/index.js";
-// eslint-disable-next-line import/no-relative-packages -- spike-only resolution (web workspace deps)
-import { defaultRemarkPlugins } from "../../../web/node_modules/streamdown/dist/index.js";
 // eslint-disable-next-line import/no-relative-packages -- spike-only resolution (web workspace deps)
 import { visit } from "../../../node_modules/.bun/unist-util-visit@5.2.0/node_modules/unist-util-visit/index.js";
 
@@ -55,86 +58,6 @@ darkStyle.textContent =
 document.head.append(darkStyle);
 
 /** kebab-case style key -> camelCase; `--*` custom properties pass through. */
-function toCamelStyle(htmlStyle: Record<string, string>): CSSProperties {
-  const style: Record<string, string> = {};
-  for (const [key, value] of Object.entries(htmlStyle)) {
-    if (key.startsWith("--")) {
-      style[key] = value;
-    } else {
-      style[key.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] = value;
-    }
-  }
-  return style as CSSProperties;
-}
-
-/**
- * Custom SyntaxHighlighter (same contract as the DOM spike): calls the code
- * plugin's `highlight()` from an effect, renders token spans through the
- * adapter `Pre`/`Code`. Token spans carry the plan's dark utilities so the
- * `--shiki-dark*` vars resolve under `.dark`.
- */
-const SpikeHighlighter: FC<{
-  code: string;
-  language: string;
-  components: { Pre: FC<Record<string, unknown>>; Code: FC<Record<string, unknown>> };
-}> = ({ code, language, components: { Pre, Code } }) => {
-  const [result, setResult] = useState<{
-    tokens: Array<Array<{ content: string; color?: string; htmlStyle?: Record<string, string> }>>;
-  } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    const sync = codePlugin.highlight(
-      {
-        code,
-        language: language as Parameters<typeof codePlugin.highlight>[0]["language"],
-        themes: ["github-light", "github-dark"],
-      },
-      (r: typeof result) => {
-        if (alive) setResult(r);
-      },
-    );
-    if (sync) setResult(sync);
-    return () => {
-      alive = false;
-    };
-  }, [code, language]);
-
-  if (!result) {
-    return (
-      <Pre>
-        <Code>{code}</Code>
-      </Pre>
-    );
-  }
-
-  return (
-    <Pre>
-      <Code>
-        {result.tokens.map((line, lineIndex) => (
-          <span key={lineIndex} className="line">
-            {line.map((token, tokenIndex) => (
-              <span
-                key={tokenIndex}
-                className="dark:text-[var(--shiki-dark)]! dark:bg-[var(--shiki-dark-bg)]!"
-                style={
-                  token.htmlStyle
-                    ? toCamelStyle(token.htmlStyle)
-                    : token.color
-                      ? { color: token.color }
-                      : undefined
-                }
-              >
-                {token.content}
-              </span>
-            ))}
-            {lineIndex < result.tokens.length - 1 ? "\n" : null}
-          </span>
-        ))}
-      </Code>
-    </Pre>
-  );
-};
 
 function nativeInlineMath(value: string) {
   return {
@@ -201,7 +124,7 @@ function spikeMathRewrite() {
 let mermaidCounter = 0;
 
 /** Custom mermaid renderer: lazy singleton import, `getMermaid().render`. */
-const SpikeMermaidHighlighter: FC<{ code: string }> = ({ code }) => {
+const SpikeMermaidRenderer: FC<{ code: string }> = ({ code }) => {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -264,15 +187,33 @@ const SpikeLink: FC<Record<string, unknown>> = ({
 };
 
 function SpikeText() {
+  const part = useMessagePartText();
+  const running = part.status.type === "running";
   return (
-    <StreamdownTextPrimitive
+    <Streamdown
+      mode="streaming"
+      isAnimating={running}
+      parseIncompleteMarkdown={running}
       animated
-      plugins={{ code: codePlugin, math: mathPlugin }}
+      className="aui-md"
+      data-status={running ? "running" : "complete"}
+      plugins={{
+        code: codePlugin,
+        math: mathPlugin,
+        renderers: [{ language: "mermaid", component: SpikeMermaidRenderer }],
+      }}
       shikiTheme={["github-light", "github-dark"]}
       remarkPlugins={[...Object.values(defaultRemarkPlugins), spikeMathRewrite]}
-      components={{ a: SpikeLink, SyntaxHighlighter: SpikeHighlighter }}
-      componentsByLanguage={{ mermaid: { SyntaxHighlighter: SpikeMermaidHighlighter } }}
-    />
+      rehypePlugins={[
+        defaultRehypePlugins.raw,
+        defaultRehypePlugins.sanitize,
+        defaultRehypePlugins.undoubleClobberPrefix,
+        defaultRehypePlugins.harden,
+      ]}
+      components={{ a: SpikeLink }}
+    >
+      {part.text}
+    </Streamdown>
   );
 }
 

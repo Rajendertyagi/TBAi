@@ -38,11 +38,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentType,
   type FC,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, CopyIcon, Download, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
-import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
 import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownPlugins";
@@ -189,7 +190,24 @@ function useMermaidConfig(): MermaidConfig {
   }, [snapshot]);
 }
 
-interface MermaidInnerProps extends SyntaxHighlighterProps {
+/**
+ * What the code dispatcher hands a language renderer.
+ *
+ * The wrapper's `SyntaxHighlighterProps` left with the wrapper; this is the
+ * subset the Mermaid renderer reads. `Pre`/`Code` are the native Streamdown
+ * code parts, used only to render the plain-source skeleton.
+ */
+export interface StreamdownLanguageRendererProps {
+  readonly code: string;
+  readonly language: string;
+  readonly components: {
+    readonly Pre: ComponentType<{ children?: ReactNode }>;
+    readonly Code: ComponentType<{ children?: ReactNode }>;
+  };
+  readonly node?: unknown;
+}
+
+interface MermaidInnerProps extends StreamdownLanguageRendererProps {
   /** Authoritative incomplete flag (production: `useIsCodeFenceIncomplete`). */
   readonly isIncomplete: boolean;
   /** Test seam: inject a fake plugin loader. */
@@ -748,7 +766,7 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
 };
 
 /** Production renderer: authoritative incomplete flag from Streamdown. */
-export const StreamdownMermaidRenderer: FC<SyntaxHighlighterProps> = (props) => {
+export const StreamdownMermaidRenderer: FC<StreamdownLanguageRendererProps> = (props) => {
   const isIncomplete = useIsCodeFenceIncomplete();
   return <MermaidRendererInner {...props} isIncomplete={isIncomplete} />;
 };
