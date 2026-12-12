@@ -187,6 +187,143 @@ one regression to accept explicitly. The Mermaid swap remains the only unproven 
 (3) = Phase 3; (4) = Phase 4. Order is sound: CSS/overrides first, code path second,
 Mermaid third, loader last.
 
+## 7. Direct Substrate decision (2026-12-13): use `<Streamdown>` directly
+
+**Decision: adopt Vercel's `<Streamdown>` directly and drop
+`@assistant-ui/react-streamdown`.** This supersedes the wrapper as the substrate while
+keeping §6.3's principle: the custom surface is only what Streamdown cannot do.
+The wrapper's one decisive cost is `mergePlugins()` (`react-streamdown/dist/defaults.js:8-21`
+forwards only `code/math/cjk/mermaid`), which makes `plugins.renderers` -
+a first-class Streamdown API (`streamdown/dist/index.d.ts:330`, props at `:309-321`) -
+unreachable. Direct usage also removes `@assistant-ui/react-markdown` 0.14.27 and
+`react-markdown` 10.1.0 from the tree (`bun.lock:139,141,1075`; nothing else depends on them).
+
+### 7.1 Recorded usage sketch
+
+```tsx
+const text = useMessagePartText().text;
+const running = part.status.type === "running";
+const deferredText = useDeferredValue(text);
+
+<Streamdown
+  mode="streaming"                 // NEVER flip to "static" on completion (rule 1)
+  isAnimating={running}
+  parseIncompleteMarkdown={running}
+  animated
+  className="aui-md"
+  data-status={running ? "running" : "complete"}
+  plugins={plugins}                // lazy loader; renderers allowed directly
+  remarkPlugins={remarkPlugins}     // defaults + math rewrite when math ready
+  components={components}          // module-scope: a, img, bounded code dispatcher
+  remend={{ linkMode: "text-only" }}
+  rehypePlugins={REHYPE_PLUGINS}    // module constant (rule 3)
+  shikiTheme={SHIKI_THEME}
+>
+  {deferredText}
+</Streamdown>
+```
+
+### 7.2 Verified catches
+
+| Catch | Verdict | Evidence |
+|---|---|---|
+| 1. Flipping `mode` to `"static"` on completion remounts the message | **CONFIRMED** | `streamdown/dist/chunk-Y6G4OJ2E.js:47` (Streamdown component): the `"static"` branch renders ONE tree through the unified processor (`mn`), while the streaming branch maps parsed blocks to keyed `Block` elements (keys `${useId}-${index}`). Different element types at the same position → full subtree remount. `mode` also gates animation (`ps`: `l = !!t && n !== "static"`) and caret suppression. |
+| 2. `containerProps` does not exist on core `<Streamdown>` | **CONFIRMED** | Wrapper-only: `react-streamdown/dist/types.d.ts:231`. Core: `className` (`streamdown/dist/index.d.ts:596`) and `data-*`/`aria-*` forwarding (`:700-702`). The wrapper's `data-status` attribute (`StreamdownText.js:209`) must be passed directly. |
+| 3. Default harden is looser than D6 | **CONFIRMED** | `chunk-Y6G4OJ2E.js:47`: `defaultRehypePlugins = { raw, sanitize, undoubleClobberPrefix, harden:[harden,{allowedImagePrefixes:["*"],allowedLinkPrefixes:["*"],allowedProtocols:["*"],defaultOrigin:undefined,allowDataImages:true}] }` (the docs list only three; installed source has four). Wrapper overrides at `StreamdownText.js:107-121` with our prefix/protocol/data-image policy. Option shape verified in `rehype-harden` d.ts: `{ defaultOrigin?, allowedLinkPrefixes?, allowedImagePrefixes?, allowDataImages?, allowedProtocols?, blockedImageClass?, blockedLinkClass?, linkBlockPolicy?, imageBlockPolicy? }` — note the two block-policy options our wrapper config never exposed. |
+| 4a. Dropping the wrapper does not regress remend performance | **PARTIAL** | Core HAS prefix-incremental cached remend: `us()` at `chunk-Y6G4OJ2E.js:47` reuses the stable prefix when the new text extends the old input with identical options, remending only the suffix. But the wrapper's `tailBoundedRemend` (`react-streamdown/dist/remend.js`) adds block-aware tail-bounding (completions OFF on settled prose) that is lost. Not a perf regression of the claimed kind; a completion-scope difference to test. |
+| 4b. `useDeferredValue` must be kept manually | **CONFIRMED** | No `useDeferredValue` in Streamdown core; `defer` is wrapper-only (`StreamdownText.js:28-36,202`). |
+| 4c. Footnote/`#` fragment handling must be kept | **CONFIRMED** | `followPrefixedFragment` + `InPageLink` are wrapper code (`StreamdownText.js:56-95`), not core. |
+
+### 7.3 Design rules (the catches, recorded)
+
+1. **Never flip `mode`.** Keep `mode="streaming"` for the message's lifetime; toggle
+   `isAnimating` and `parseIncompleteMarkdown` instead. A static flip remounts every
+   block (code flash, Mermaid re-render) and disables animation/caret.
+2. **Pass `className` and `data-status` directly.** No `containerProps`.
+3. **Own the rehype chain with one module constant:**
+   `[defaultRehypePlugins.raw, defaultRehypePlugins.sanitize, defaultRehypePlugins.undoubleClobberPrefix, [harden, { allowedProtocols: ["https","mailto"], allowDataImages: false, allowedLinkPrefixes: ["*"], allowedImagePrefixes: ["*"] }]]`.
+   Passing any `rehypePlugins` REPLACES the defaults, so all four must be present.
+4. **Keep the omitted pieces:** `animated` + `useDeferredValue(text)`, the small
+   `#`-fragment click handler for `user-content-*` ids, our `a` link router (which
+   bypasses native `linkSafety` by design - decide explicitly whether to keep that or
+   adopt `linkSafety` + `onLinkCheck`), and module-scope `components`/`plugins`/
+   remark arrays so Streamdown's value-comparison memoization holds.
+
+### 7.4 New phase and acceptance
+
+**Phase 5 - Direct substrate swap** (after Phase 4; do not mix into earlier phases):
+
+- **Change:** `ChatWindow`/`MarkdownText` render core `<Streamdown>`; remove
+  `StreamdownTextPrimitive`, `security`, `containerProps`, `componentsByLanguage`,
+  `defer` from our calls. Keep `useMessagePartText` from `@assistant-ui/react`.
+- **Move diff routing** from `componentsByLanguage` to `plugins.renderers`
+  (`[{ language: "diff", component: DiffRenderer }]` adapting
+  `CustomRendererProps {code, language, isIncomplete, meta}` to the existing CodeDiff
+  stack). The bounded code dispatcher (`components.code`) stays for the fence budget.
+- **Keep:** the lazy plugin loader (plugins object is now passed straight through),
+  the math rewrite remark plugin, the Mermaid renderer until its parity gate passes.
+- **Drop:** `@assistant-ui/react-streamdown` from `web/package.json:16`;
+  `@assistant-ui/react-markdown` and `react-markdown` then leave the tree.
+- **Tests/contracts:** update `tests/unit/web/components/markdown-text.test.ts`,
+  `tests/dom/components/streamdown-*.test.tsx`, `code-budget.test.tsx`,
+  `tests/e2e/core/code-fence-budget.spec.ts`; add a block-identity test (settled blocks
+  keep DOM identity across deltas) and a footnote-fragment test.
+- **Acceptance:** both chat modes render (Direct chat and Code/OpenCode mode), the
+  Dockview tab surface works, DOM suite green, targeted e2e (`code-fence-budget`,
+  `appearance-scaling`, `mermaid-diagram`), bundle gate: entry chunk not larger than the
+  measured baseline and the wrapper chunk gone, block-identity test green.
+- **Risks:** remend tail-bounding difference (test streaming fences), stable-identity
+  mistakes (inline literals defeat memoization), `controls` now un-narrowed (an
+  improvement, but new call sites must stay stable), and the Phase 3 Mermaid items
+  (native zoom is `transform: scale()` - the blur defect; stale-SVG retention exists
+  in source but is unproven at runtime).
+
+**Recommendation: ACCEPT direct usage with rules 1-4, as Phase 5.** It removes the
+adapter layer entirely, unlocks `plugins.renderers`, and deletes two packages - the
+largest remaining library-first win. Do not fold it into the current phases: the
+wrapper currently supplies `defer`, `data-status`, link-fragment handling and
+tail-bounded remend, and each needs its replacement tested first.
+
+### 7.5 Memoization rules
+
+**Official source:** https://streamdown.ai/docs/memoization (recorded facts).
+
+- The Streamdown root is memoized; it re-renders only when a listed prop changes:
+  `children`, `components`, `plugins`, remark/rehype plugins, `allowedTags`, `mode`,
+  `isAnimating`, `animated`, `caret`, `shikiTheme`, `lineNumbers`,
+  `codeBlockMaxHeight`, `tableMaxHeight`, `codeBlockRawLanguages`, `mermaid`,
+  `controls`, `icons`, `portal`, `linkSafety`, `parseIncompleteMarkdown`, `remend`,
+  `dir`, `prefix`, `translations`, `className`, and `data-*`/`aria-*` attributes.
+- Object/array props are compared **by value**: `mermaid`, `controls`, `icons`,
+  `allowedTags`, `remend`, `remarkPlugins`, `rehypePlugins`.
+- Functions, components and DOM nodes are compared **by reference**.
+- Block-level memoization: blocks are memoized separately; only changed blocks
+  re-render; settled blocks stay stable while streaming.
+- Shiki caches loaded languages and themes.
+
+**Direct-phase rules:**
+
+1. `plugins` is in the re-render list but NOT in the by-value list - it is
+   reference-compared. Keep the loader's stable boolean-keyed plugins object
+   (memoized on engine readiness), never a fresh literal per render.
+2. `components` entries are components - module scope, never inline arrows. This is
+   the earlier inline-`a` defect: a fresh `a` identity per render defeated `Block`'s
+   comparator and re-rendered every block per token (migration plan §Streaming
+   optimization item 1, audit A9).
+3. `shikiTheme` is not in the by-value list - pass a module constant. Note
+   `shikiTheme={[...SHIKI_THEME]}` allocates a new array every render and defeats the
+   memo; pass the constant (or a `useMemo`) instead.
+4. `remend`, `controls` and `mermaid` configs MAY be inline literals (value-compared),
+   but module constants are clearer and do not rely on that comparison.
+5. Keep `mode="streaming"` constant; toggle only `isAnimating` and
+   `parseIncompleteMarkdown` (the mode flip remounts every block - §7.2 catch 1).
+6. `useDeferredValue` is wrapper-only - apply it ourselves in the direct path
+   (§7.2 catch 4b).
+7. Block-level memoization remains the streaming-tail protection; the stable-prefix
+   DOM identity test remains the proof that settled blocks do not remount.
+8. Custom renderers registered in `plugins.renderers` must be a stable module-level
+   array - `plugins` is reference-compared (rule 1).
+
 ## 6. Deep Streamdown study
 
 **Sources:** the full docs index (`https://streamdown.ai/llms.txt`, read 2026-12-12) and
