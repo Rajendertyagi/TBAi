@@ -5,7 +5,12 @@ import {
   reduceV2Event,
   reduceV2ThreadState,
 } from "@web/features/opencode/v2Events.ts";
-import type { V2InboxRecord, V2MessageState, V2SafeError } from "@web/features/opencode/v2Types.ts";
+import type {
+  V2InboxRecord,
+  V2MessageState,
+  V2SafeError,
+  V2ThreadState,
+} from "@web/features/opencode/v2Types.ts";
 
 const SESSION_ID = "ses_v2_events_test";
 const ASSISTANT_MESSAGE_ID = "msg_assistant_v2_events_test";
@@ -1113,5 +1118,81 @@ describe("activity_probed / execution_reconciled (stale-running recovery)", () =
       error,
     });
     expect(next.messages[ASSISTANT_MESSAGE_ID]?.error).toEqual(error);
+  });
+
+  it("execution_reconciled interrupted uses a default error when none is given", () => {
+    const state = runningState();
+    const next = reduceV2ThreadState(state, {
+      type: "execution_reconciled",
+      outcome: "interrupted",
+      assistantMessageId: ASSISTANT_MESSAGE_ID,
+    });
+    expect(next.execution.type).toBe("error");
+    if (next.execution.type === "error") {
+      expect(next.execution.error.kind).toBe("unknown");
+      expect(next.execution.error.message).toBe("OpenCode V2 execution was interrupted");
+    }
+    // The message gets the same mapped error.
+    expect(next.messages[ASSISTANT_MESSAGE_ID]?.error).toEqual(
+      expect.objectContaining({ message: "OpenCode V2 execution was interrupted" }),
+    );
+  });
+
+  it("execution_reconciled preserves a terminal error execution", () => {
+    const state = runningState();
+    const terminal: V2ThreadState = {
+      ...state,
+      execution: {
+        type: "error",
+        userMessageId: "user-1",
+        assistantMessageId: ASSISTANT_MESSAGE_ID,
+        error: { kind: "server", message: "the real failure" },
+      },
+    };
+    const next = reduceV2ThreadState(terminal, {
+      type: "execution_reconciled",
+      outcome: "idle",
+      assistantMessageId: null,
+    });
+    expect(next.execution).toEqual(terminal.execution);
+    expect(next.activity).toBe("not-running");
+  });
+
+  it("execution_reconciled does not overwrite an existing message error", () => {
+    const state = runningState();
+    const withError: V2ThreadState = {
+      ...state,
+      messages: {
+        ...state.messages,
+        [ASSISTANT_MESSAGE_ID]: {
+          ...state.messages[ASSISTANT_MESSAGE_ID],
+          error: { message: "specific server error", type: "server" },
+        },
+      },
+    };
+    const next = reduceV2ThreadState(withError, {
+      type: "execution_reconciled",
+      outcome: "interrupted",
+      assistantMessageId: ASSISTANT_MESSAGE_ID,
+      error: { kind: "unknown", message: "generic reconcile error" },
+    });
+    expect(next.messages[ASSISTANT_MESSAGE_ID]?.error).toEqual({
+      message: "specific server error",
+      type: "server",
+    });
+  });
+
+  it("execution_reconciled idle does not clobber a reverting execution", () => {
+    const state = runningState();
+    const reverting: V2ThreadState = {
+      ...state,
+      execution: { type: "reverting", userMessageId: "user-1" },
+    };
+    const next = reduceV2ThreadState(reverting, {
+      type: "execution_reconciled",
+      outcome: "idle",
+      assistantMessageId: null,
+    });
+    expect(next.execution).toEqual({ type: "reverting", userMessageId: "user-1" });
   });
 });

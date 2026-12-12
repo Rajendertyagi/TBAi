@@ -40,12 +40,20 @@ export const OPENCODE_V2_READY_TIMEOUT_MS = 20_000;
  * How long the event stream may be completely silent before it is considered
  * dead and reconnected.
  *
- * Measured heartbeat: the pinned server's `/api/event` handler ticks every
- * 15 seconds (`Stream.tick("15 seconds")` upstream, verified in the
- * 2026-10-20 remediation study U13; the 2.1.2 binary measured the same
- * 15s keepalive). The watchdog is set to ~3x that heartbeat (45s = three
- * missed ticks) so a single slow tick under load cannot false-trigger a
- * reconnect, while a genuinely dead stream is still detected promptly.
+ * Measured heartbeat: 15 seconds. The installed `@opencode/client@2.5.1`
+ * documents it on the stream watchdog it ships
+ * (`dist/solid/connection.d.ts`: "The server writes a keepalive comment every
+ * 15 seconds"), and the same 15s keepalive was measured on the earlier server
+ * binary. The watchdog is set to ~3x that heartbeat (45s = three missed
+ * ticks) so a single slow tick under load cannot false-trigger a reconnect,
+ * while a genuinely dead stream is still detected promptly.
+ *
+ * Trade-off (deliberate): a dead stream is detected up to 15s later than at
+ * the previous 30s value. A false reconnect costs a full attempt replacement
+ * and re-hydration, while the extra wait only delays reconnecting a stream
+ * that is already dead - and a stale RUNNING turn is now recovered by the
+ * turn-silence reconciliation independently of this watchdog.
+ *
  * Silence, not "no events": an idle session legitimately delivers no
  * events for hours — keepalives are stream activity and reset this timer.
  *
@@ -67,8 +75,6 @@ export const OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS = 45_000;
 export const OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS: readonly number[] = [
   20_000, 30_000, 60_000, 120_000,
 ];
-/** How fresh an auxiliary snapshot must be for reconcile to skip re-reading it. */
-export const OPENCODE_V2_RECONCILE_AUX_FRESH_MS = 30_000;
 /** Delay before the post-cancel activity probe (interrupt needs a beat to land). */
 export const OPENCODE_V2_POST_CANCEL_PROBE_DELAY_MS = 1_000;
 /**

@@ -150,7 +150,7 @@ export function projectLifecycle(input: V2LifecycleProjectionInput): V2Lifecycle
   // While a prompt is pending the reader must always be able to stop, even
   // when no execution is bound yet — session-wide stop covers that case.
   const active = execution.activeExecution;
-  const composerStopAvailable = hasActiveSessionWork && (active !== null || waitingForUser);
+  const composerStopAvailable = waitingForUser || (hasActiveSessionWork && active !== null);
   const composerStopOperation: V2ComposerStopOperation = composerStopAvailable
     ? active
       ? {

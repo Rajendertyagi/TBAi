@@ -20,7 +20,6 @@ import {
   OPENCODE_V2_POST_CANCEL_PROBE_DELAY_MS,
   OPENCODE_V2_PROMPT_ADMISSION_TIMEOUT_MS,
   OPENCODE_V2_READY_TIMEOUT_MS,
-  OPENCODE_V2_RECONCILE_AUX_FRESH_MS,
   OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS,
   OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS,
 } from "@/features/opencode/config";
@@ -105,6 +104,14 @@ const V2_DEFINITIVE_FAILURE_MESSAGE = "OpenCode V2 prompt was definitively rejec
 const V2_RECOVERY_REQUIRED_MESSAGE = "OpenCode V2 staged recovery must complete before admission";
 const V2_DISPOSED_MESSAGE = "OpenCode V2 runtime was disposed";
 const V2_EXHAUSTED_MESSAGE = "OpenCode V2 runtime stopped reconnecting";
+/**
+ * First silence threshold of the product ladder.
+ *
+ * Used only when an injected ladder is empty (tests always provide one): the
+ * wake-trigger age check and the timer fallback must not invent a second copy
+ * of the product's first delay.
+ */
+const V2_FIRST_SILENCE_DELAY_MS = OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS[0];
 
 export type V2PromptOptions = {
   readonly messageId?: string;
@@ -342,8 +349,6 @@ export type V2ThreadControllerConfig = {
    * Injectable so tests can observe probes without waiting product delays.
    */
   readonly reconcileSilenceDelaysMs: readonly number[];
-  /** Auxiliary freshness window for reconcile (skip re-read when fresh). */
-  readonly reconcileAuxFreshMs: number;
   /** Delay before the post-cancel activity probe. */
   readonly postCancelProbeDelayMs: number;
   /**
@@ -366,7 +371,6 @@ const DEFAULT_V2_CONTROLLER_CONFIG: V2ThreadControllerConfig = {
   streamIdleTimeoutMs: OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS,
   lifecycleRecoveryAttempts: OPENCODE_V2_LIFECYCLE_RECOVERY_ATTEMPTS,
   reconcileSilenceDelaysMs: OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS,
-  reconcileAuxFreshMs: OPENCODE_V2_RECONCILE_AUX_FRESH_MS,
   postCancelProbeDelayMs: OPENCODE_V2_POST_CANCEL_PROBE_DELAY_MS,
   nowMs: () => Date.now(),
 };
@@ -481,7 +485,6 @@ export function createV2ThreadController(
   let silenceBackoffIndex = 0;
   let reconcileInFlight: Promise<void> | null = null;
   let authoritativeInFlight: Promise<unknown> | null = null;
-  let lastAuxiliarySyncAt = 0;
   const postCancelTimers = new Set<ReturnType<typeof setTimeout>>();
   /**
    * Message ids a live event has changed since the current history read began.
@@ -693,6 +696,10 @@ export function createV2ThreadController(
     nextAttemptId += 1;
     const started = createAttempt(nextAttemptId, lifecycle.signal, cfg.streamIdleTimeoutMs);
     currentAttempt = started;
+    // A reconnect is a fresh observation window: the turn-silence ladder (and
+    // the wake-trigger age check) restart from zero rather than inheriting the
+    // previous attempt's backoff.
+    noteTurnEvent();
     return started;
   }
 
@@ -1255,8 +1262,10 @@ export function createV2ThreadController(
         eventType: event.type,
       });
       // Delivered (even if ineligible as evidence) proves the stream is
-      // alive: reset the turn-silence backoff.
-      noteTurnEvent();
+      // alive: reset the turn-silence backoff - but only for THIS session's
+      // events, because the stream is server-wide and a busy neighbour must
+      // not starve the trigger.
+      if (isThisSessionEvent(event)) noteTurnEvent();
       return;
     }
     runLifecycleTransition(`event:${event.type}`, () => {
@@ -1294,8 +1303,9 @@ export function createV2ThreadController(
       applySessionMovedEvent(event);
     });
     // After application: projection now reflects this event, so the
-    // silence timer arms against fresh active-work state.
-    noteTurnEvent();
+    // silence timer arms against fresh active-work state. Another session's
+    // event is not this session's turn activity.
+    if (isThisSessionEvent(event)) noteTurnEvent();
   }
 
   let moveReconcileInFlight = false;
@@ -1515,7 +1525,6 @@ export function createV2ThreadController(
    * list still returns.
    */
   function applyAuxiliary(snapshot: V2AuxiliarySnapshot): void {
-    lastAuxiliarySyncAt = Date.now();
     // The re-sync is the runtime's periodic heartbeat, so it is where the
     // retention policy runs.
     sweepRetention();
@@ -1709,10 +1718,13 @@ export function createV2ThreadController(
    *
    * Started AFTER `load_completed` and the hydration buffer drain, so a retry
    * event buffered during hydration has already been applied and cannot be
-   * overwritten by an older activity response. The revision is captured
-   * synchronously here, before the first await: any authoritative event that
-   * arrives while the request is in flight bumps it, and the reducer then
-   * discards this response as stale.
+   * overwritten by an older activity response. It runs through the same
+   * authoritative-read slot as the silence probe, the auxiliary re-sync and the
+   * lifecycle reconcile, so no two authoritative reads are ever in flight at
+   * once; the revision is captured once the slot is actually granted, because
+   * a queued read must not carry a revision from before the wait. Any
+   * authoritative event that arrives while the request is in flight bumps it,
+   * and the reducer then discards this response as stale.
    *
    * Never awaited and never throws: a slow or failed read only leaves activity
    * `unknown`, and it cannot delay or fail the conversation load.
@@ -1721,31 +1733,36 @@ export function createV2ThreadController(
    */
   async function checkActivity(live: Attempt): Promise<void> {
     if (!deps) return;
-    const revision = state.activityRevision;
-    try {
-      const activity = await deps.fetchActivity({
-        conversationId: deps.conversationId,
-        sessionId: client.sessionId,
-        signal: live.signals.connectionSignal,
-      });
+    const activityDeps = deps;
+    await serializeAuthoritative(async () => {
       if (!isLive(live)) return;
-      dispatch({ type: "activity_resolved", activity, revision });
-      // Hydration just read auxiliary + history fresh: reuse this probe
-      // result for the settle decision instead of re-reading.
-      if (activity === "not-running") {
-        void settleFromProbe(live, revision, "hydration", true).catch((cause: unknown) => {
-          logger.warn("opencode", "runtime.hydration_settle_failed", {
-            errorType: cause instanceof Error ? cause.name : typeof cause,
-          });
+      const revision = state.activityRevision;
+      try {
+        const activity = await activityDeps.fetchActivity({
+          conversationId: activityDeps.conversationId,
+          sessionId: client.sessionId,
+          signal: live.signals.connectionSignal,
         });
+        if (!isLive(live)) return;
+        dispatch({ type: "activity_resolved", activity, revision });
+        // The probe result is reused for the settle decision: activity is
+        // already established, so the settle does not probe again. It still
+        // re-reads the pending sets itself before declaring the turn over.
+        if (activity === "not-running") {
+          await settleFromProbe(live, revision, "hydration", true);
+        }
+      } catch (error) {
+        if (!isLive(live)) return;
+        logger.warn("opencode", "runtime.activity_check_failed", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+        dispatch({ type: "activity_resolved", activity: "unknown", revision });
       }
-    } catch (error) {
-      if (!isLive(live)) return;
-      logger.warn("opencode", "runtime.activity_check_failed", {
-        errorType: error instanceof Error ? error.name : typeof error,
+    }).catch((cause: unknown) => {
+      logger.warn("opencode", "runtime.hydration_settle_failed", {
+        errorType: cause instanceof Error ? cause.name : typeof cause,
       });
-      dispatch({ type: "activity_resolved", activity: "unknown", revision });
-    }
+    });
   }
 
   /**
@@ -1764,6 +1781,21 @@ export function createV2ThreadController(
 
   function hasPendingUserPrompt(): boolean {
     return state.permissions.length > 0 || state.forms.length > 0;
+  }
+
+  /**
+   * A prompt whose submission/admission is still being established.
+   *
+   * Mirrors the projection's `submissionPending` (submitting or reconciling):
+   * the turn cannot be declared over while the client is still trying to
+   * prove whether its own prompt reached the server. A record with a verdict
+   * (admitted, ambiguous, failed) is owned by its own reconciliation and does
+   * not hold the settle forever.
+   */
+  function hasSubmissionPending(): boolean {
+    return prompts
+      .getSnapshot()
+      .records.some((record) => record.phase === "submitting" || record.phase === "reconciling");
   }
 
   /**
@@ -1813,48 +1845,44 @@ export function createV2ThreadController(
       if (!shouldReplayBuffered(entry, boundary, covered)) continue;
       dispatch({ type: "v2_event", event: entry.event, mode: "observe-and-apply", replayed: true });
     }
+    // The buffer belongs to the read just committed: every replayable entry
+    // has been replayed, and holding the rest would replay them again against
+    // the NEXT snapshot - the one they are already older than.
+    pipeline.clearBuffer();
     return true;
   }
 
   /**
-   * Settle tail shared by probe-driven reconcile and hydration reuse:
-   * guards re-checked at apply time, then idle vs interrupted from the
-   * refreshed history. `expectedRevision` is the activity revision after
-   * the probe dispatch (hydration's `activity_resolved` does not bump;
-   * `activity_probed` does).
+   * Settle tail shared by probe-driven reconcile and hydration reuse.
+   *
+   * Guards are re-checked at apply time, the pending sets are re-read from the
+   * server, and only then is the turn declared idle or interrupted from the
+   * refreshed history. `expectedRevision` is the activity revision after the
+   * probe dispatch (hydration's `activity_resolved` does not bump;
+   * `activity_probed` does); `historyFresh` skips the history re-read when the
+   * caller has just committed one (hydration), never the pending-set read.
    */
   async function settleFromProbe(
     live: Attempt,
     expectedRevision: number,
     reason: string,
-    readsFresh: boolean,
+    historyFresh: boolean,
   ): Promise<void> {
     const generation = live.generation;
     if (!generation) return;
-    if (hasPendingUserPrompt() || hasBlockingCancellationIntent()) return;
-    // Capture live incompleteness BEFORE the history re-read: snapshot
-    // text parts are always projected "complete", so after the refresh
-    // only the pre-read live parts (and the snapshot's own completion
-    // time) can tell an interrupted turn from a finished one.
-    const findLastAssistantId = (): string | null =>
-      [...state.messageOrder]
-        .reverse()
-        .map((id) => state.messages[id])
-        .find((m) => m?.role === "assistant")?.id ?? null;
-    const preExec = state.execution;
-    const preBoundId =
-      preExec.type === "streaming" || preExec.type === "executing"
-        ? preExec.assistantMessageId
-        : null;
-    const preTargetId = preBoundId ?? findLastAssistantId();
-    const preIncomplete = isAssistantMessageIncomplete(preTargetId);
-    if (!readsFresh) {
-      if (Date.now() - lastAuxiliarySyncAt > cfg.reconcileAuxFreshMs) {
-        const auxiliary = await loadAuxiliary(generation).catch(() => null);
-        if (!isLive(live)) return;
-        if (!auxiliary) return;
-        applyAuxiliary(auxiliary);
-      }
+    if (hasPendingUserPrompt() || hasBlockingCancellationIntent() || hasSubmissionPending()) return;
+    // The pending sets are ALWAYS re-read before a settle, even when hydration
+    // read them moments ago: a permission or form created after that snapshot
+    // carries no counter of its own, so the cached list cannot prove there is
+    // nothing pending now - that invisibility is exactly the dropped-event
+    // case this reconcile exists for. A resync already running owns those
+    // sets; the authoritative slot makes that unreachable, but do not race it.
+    if (resyncInFlight) return;
+    const auxiliary = await loadAuxiliary(generation).catch(() => null);
+    if (!isLive(live)) return;
+    if (!auxiliary) return;
+    applyAuxiliary(auxiliary);
+    if (!historyFresh) {
       let ok = false;
       try {
         ok = await reconcileHistory(live, generation);
@@ -1876,7 +1904,14 @@ export function createV2ThreadController(
     // while restoring "running" activity. Only a current not-running
     // activity may settle.
     if (state.activity !== "not-running") return;
-    if (hasPendingUserPrompt() || hasBlockingCancellationIntent()) return;
+    if (hasPendingUserPrompt() || hasBlockingCancellationIntent() || hasSubmissionPending()) return;
+    // A failed auxiliary read is not an empty pending set. The entries held
+    // may be stale, but the read proved nothing about what is pending NOW, so
+    // the settle would be a guess. The next silence probe re-reads.
+    if (state.auxiliary.permissions !== "current" || state.auxiliary.forms !== "current") {
+      logger.warn("opencode", "runtime.reconcile_auxiliary_unavailable", { reason });
+      return;
+    }
 
     const evidence = {
       serverEventId: null,
@@ -1884,30 +1919,32 @@ export function createV2ThreadController(
       durableSeq: null,
       durableVersion: null,
     };
+    const findLastAssistantId = (): string | null =>
+      [...state.messageOrder]
+        .reverse()
+        .map((id) => state.messages[id])
+        .find((message) => message?.role === "assistant")?.id ?? null;
     const exec = state.execution;
     const boundAssistantId =
       exec.type === "streaming" || exec.type === "executing" ? exec.assistantMessageId : null;
     const targetId = boundAssistantId ?? findLastAssistantId();
 
     // Incomplete = live parts still open, or the refreshed snapshot's
-    // assistant message has no completion time (probe already proved
-    // not-running, so no-completion means interrupted, not success).
-    // A snapshot completion time always wins over stale live parts.
+    // assistant message has no completion time. The probe already proved
+    // not-running, so an uncompleted snapshot means interrupted, not success -
+    // decisive here, not only when the live parts happened to look open
+    // before the read. A completed snapshot wins over stale live parts, and a
+    // completed message that carries an error is a finished FAILED turn, not
+    // a success.
     const targetMessage = targetId ? state.messages[targetId] : undefined;
     const source = targetMessage?.source;
-    const sourceCompleted =
-      source?.type === "assistant" && "time" in source && source.time?.completed !== undefined;
-    const sourceIncomplete =
-      source?.type === "assistant" && "time" in source && source.time?.completed === undefined;
+    const sourceAssistant = source?.type === "assistant" ? source : null;
+    const sourceCompleted = sourceAssistant?.time.completed !== undefined;
+    const sourceErrored =
+      sourceAssistant?.error !== undefined || sourceAssistant?.finish === "error";
     let incomplete = isAssistantMessageIncomplete(targetId);
-    if (
-      !sourceCompleted &&
-      sourceIncomplete &&
-      (readsFresh || (preIncomplete && targetId === preTargetId))
-    ) {
-      incomplete = true;
-    }
-    if (sourceCompleted) incomplete = false;
+    if (sourceCompleted) incomplete = sourceErrored;
+    else if (sourceAssistant !== null) incomplete = true;
 
     if (incomplete) {
       const error: V2SafeError = {
@@ -1987,6 +2024,7 @@ export function createV2ThreadController(
       logger.warn("opencode", "runtime.reconcile_failed", {
         reason,
         errorType: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : String(error),
       });
     } finally {
       reconcileInFlight = null;
@@ -1999,7 +2037,8 @@ export function createV2ThreadController(
     silenceTimer = null;
     if (!projection.hasActiveSessionWork) return;
     const delays = cfg.reconcileSilenceDelaysMs;
-    const delay = delays[Math.min(silenceBackoffIndex, delays.length - 1)] ?? 20_000;
+    const delay =
+      delays[Math.min(silenceBackoffIndex, delays.length - 1)] ?? V2_FIRST_SILENCE_DELAY_MS;
     silenceTimer = setTimeout(() => {
       silenceTimer = null;
       if (disposed) return;
@@ -2021,11 +2060,30 @@ export function createV2ThreadController(
     armSilenceTimer();
   }
 
+  /**
+   * Whether an event is evidence about THIS session's turn.
+   *
+   * `/api/event` is server-wide, so another session's activity must not reset
+   * this session's silence ladder - that would let a busy neighbour starve the
+   * stale-running trigger forever. Events with no session id are server
+   * lifecycle events and count as activity.
+   */
+  function isThisSessionEvent(event: V2Event): boolean {
+    const data: unknown = event.data;
+    if (data === null || typeof data !== "object" || !("sessionID" in data)) return true;
+    const sessionId = (data as { readonly sessionID?: unknown }).sessionID;
+    return typeof sessionId !== "string" || sessionId === client.sessionId;
+  }
+
   function maybeProbeOnWake(): void {
     if (disposed || reconcileInFlight) return;
     if (!projection.hasActiveSessionWork) return;
-    const firstDelay = cfg.reconcileSilenceDelaysMs[0] ?? 20_000;
+    const firstDelay = cfg.reconcileSilenceDelaysMs[0] ?? V2_FIRST_SILENCE_DELAY_MS;
     if (Date.now() - lastTurnEventAt < firstDelay) return;
+    // One probe per silence window, not per focus event: issuing the probe
+    // starts a new observation window, and the silence ladder keeps its own
+    // backoff untouched.
+    lastTurnEventAt = Date.now();
     void reconcileStaleExecution("wake");
   }
 

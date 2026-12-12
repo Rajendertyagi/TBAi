@@ -1025,12 +1025,16 @@ function reduceAction(state: V2ThreadState, action: V2ThreadAction): V2ThreadSta
     case "execution_reconciled": {
       if (action.outcome === "idle") {
         const observed = withActivity(withRetryCleared(state), "not-running");
-        return isTerminalExecution(state.execution)
+        // A terminal execution already states its outcome, and a staged
+        // revert is a deliberate server operation with its own state machine:
+        // an idle probe must not rewrite either into a plain idle.
+        return isTerminalExecution(state.execution) || state.execution.type === "reverting"
           ? observed
           : { ...observed, execution: { type: "idle" } };
       }
       const observed = withActivity(withRetryCleared(state), "unknown");
-      if (isTerminalExecution(state.execution)) return observed;
+      if (isTerminalExecution(state.execution) || state.execution.type === "reverting")
+        return observed;
       const mappedErr = action.error ?? {
         kind: "unknown" as const,
         message: "OpenCode V2 execution was interrupted",
@@ -1038,7 +1042,11 @@ function reduceAction(state: V2ThreadState, action: V2ThreadAction): V2ThreadSta
       let nextState = observed;
       if (action.assistantMessageId) {
         const msg = getMessage(observed, action.assistantMessageId);
-        nextState = withMessage(observed, { ...msg, error: mappedErr });
+        // The message's own error is more specific than the reconcile's
+        // generic one; never overwrite it.
+        if (msg.error === undefined) {
+          nextState = withMessage(observed, { ...msg, error: mappedErr });
+        }
       }
       return {
         ...nextState,

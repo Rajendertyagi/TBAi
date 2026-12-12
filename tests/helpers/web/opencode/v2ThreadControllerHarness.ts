@@ -192,6 +192,12 @@ export type GenerationOptions = {
   readonly formList?: (signal: AbortSignal) => Promise<FormInfo[]>;
   readonly prompt?: PromptHandler;
   /**
+   * Overrides how `interrupt` behaves. The default resolves immediately; a
+   * deferred handler is what keeps a cancellation intent in its blocking
+   * state long enough to prove that a probe cannot settle over it.
+   */
+  readonly interrupt?: () => Promise<{ interrupted: boolean }>;
+  /**
    * Overrides how `permission.reply` behaves. The default records the input and
    * resolves; the containment case needs it to REJECT, which is the only way to
    * prove the auto-arm path cannot leak an unhandled rejection.
@@ -410,7 +416,7 @@ export function createGeneration(
     },
     interrupt: async (input) => {
       interruptInputs.push(input);
-      return { interrupted: true };
+      return options.interrupt ? options.interrupt() : { interrupted: true };
     },
     inboxList: async (input, requestOptions) =>
       options.inboxList?.(input, requestOptions?.signal ?? connectionSignal) ?? [],
