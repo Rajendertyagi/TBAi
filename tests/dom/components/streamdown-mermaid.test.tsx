@@ -215,9 +215,11 @@ describe("buildMermaidConfig color normalization", () => {
     );
     const bg = config.themeVariables?.background;
     // Intended contract: Chromium normalizes oklch() to rgb() via the
-    // probe (proven end-to-end by the mermaid e2e, which fails without
-    // it); engines that cannot normalize drop the variable instead of
-    // poisoning the render. Either way mermaid never sees oklch().
+    // probe (the mermaid e2e proves diagrams render with the config
+    // applied - normalize-or-drop avoids the crash - but does NOT prove
+    // the probe converts oklch to rgb); engines that cannot normalize
+    // drop the variable instead of poisoning the render. Either way
+    // mermaid never sees oklch().
     expect(bg === undefined || /^rgba?\(/.test(bg)).toBe(true);
   });
 

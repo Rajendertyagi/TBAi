@@ -116,5 +116,6 @@ deleted as superseded; e2e spike kept as documented exception).
 - Manual checklist execution (user).
 - Phase 6 follow-ups already recorded: touch-axis slop (no defect
   reported), hidden-panel measurement recovery (no measured defect),
-  download control (deferred, no precedent).
+  download control (implemented 2026-12-12: SVG download in the inline and
+  overlay Mermaid toolbars).
 - Mermaid v13 migration when stable (tracked in decisions.md).

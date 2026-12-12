@@ -45,9 +45,13 @@ Date: 2026-12-12. Worktree: `D:\Temp\tbai-streamdown`, branch
   "could not be updated" note; error card only when no diagram exists).
 - **Controls (D4):** copy-source added to the overlay toolbar
   (clipboard hook, check feedback); fullscreen is the existing overlay
-  dialog (ported). Download deliberately NOT implemented: no existing
-  download UX/precedent in chat and SVG blob download is a new surface —
-  deferred with this rationale.
+  dialog (ported). Download deliberately NOT implemented at first: no
+  existing download UX/precedent in chat and SVG blob download is a new
+  surface. **Updated 2026-12-12 (user request):** SVG download added to
+  both the inline toolbar and the overlay, together with an
+  always-visible inline toolbar (zoom out / percent / zoom in / reset /
+  download / copy source / expand) and width-based inline zoom. DOM test
+  covers controls, zoom percentages, reset and the download blob.
 - **Old path deleted:** `mermaid-diagram.tsx`,
   `mermaid-diagram.aui.tsx`, `mermaid-source.tsx` and
   `tests/unit/web/components/mermaid-source.test.ts` removed (only
