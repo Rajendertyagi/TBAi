@@ -469,3 +469,34 @@ SVG retention on theme failure *(unverified)*; exact mermaid IO call site *(unve
 the deferral hook is confirmed)*; native code auto-scroll and CSS-counter line numbers
 *(unverified)*; copy-full contract when native controls receive truncated children;
 wrapper `controls` type narrowing; first-fence latency if grammar warmup is dropped.
+
+## 8. Implementation evidence (2026-12-13, branch `ui-foundation-upgrade`)
+
+Accepted commits: `50cae7e` (HTML/table strip), `6823379` (bounded code dispatcher),
+`23f692c` (Phase 1-2 audit findings), `d16b351` + `085e14c` + `8a5b68f` (loader),
+`7c243d0` + `18f2a5f` + `5535e89` (direct substrate), `d804fe9` (cleanups),
+`9eb161e` (Mermaid parity NO-GO), `7cdeba3` + `cc5b10f` (final sweep).
+
+- **Loader:** `streamdownEngines.ts` 354 lines -> `streamdownPlugins.ts` 225 (143 code;
+  same counting: 239 -> 143 code). Grammar warmup dropped: the ~170-235 ms cold
+  first-fence cost is accepted, not re-measured.
+- **Direct substrate:** wrapper removed; `@assistant-ui/react-streamdown`,
+  `@assistant-ui/react-markdown` and `react-markdown` left the lockfile. Entry gzip
+  831,960 B vs the 763,629 B baseline (+8.95%).
+- **Mermaid parity:** NO-GO, custom renderer kept. 8/8 Playwright cases on the parity
+  page; matrix in `docs/2026-12-13-mermaid-parity-evaluation.md`.
+- **Targeted e2e (plan §7.4 acceptance), run 2026-12-13:** `code-fence-budget` 2 passed;
+  `mermaid-diagram` 3 passed; `appearance-scaling` 11 passed after one selector fix -
+  it read `.aui-md-p`, which the Phase 1 override strip removed from chat prose, and
+  now reads the native `.aui-md p`.
+- **Visual pass (Phase 1 acceptance), programmatic:** `markdown-native-elements.spec.ts`
+  1 passed. A seeded reply through the real `MarkdownText` renders h1-h6, ul/ol/li,
+  table th/td, blockquote, strong/em, hr and a code block; computed styles confirm the
+  native classes are generated (descending heading sizes, 4px blockquote start border,
+  table cell padding, list markers). No `@source` or CSS change was needed.
+- **Loader test consolidation (Phase 4 item): NOT done.** The loader's engine state is
+  module-global and each suite depends on the per-file module isolation (`--isolate`)
+  for a deterministic error/retry sequence (one file makes `code` fail twice, another
+  makes it fail forever). Merging them into one integration suite would either make
+  cases order-dependent or require a production reset seam - not a pure move, and a
+  coverage risk. The four suites stay.
