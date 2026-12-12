@@ -5,19 +5,20 @@ import { boundText, type OmittedContent } from "@/lib/text-budget";
  * The universal code-fence budget (pure bound; Phase 2 extraction).
  *
  * Moved out of the retired `code-budget.tsx` so the bound has no
- * legacy-highlighter dependency: the Streamdown `SyntaxHighlighter`
- * imports it here. The rule itself (trailing-newline and surrogate
- * handling) lives
- * in `lib/text-budget.ts`, shared with tool result bodies; this module is
+ * legacy-highlighter dependency: the code dispatcher (`streamdownCode.tsx`)
+ * applies it BEFORE the native Streamdown code component tokenizes. The
+ * rule itself (trailing-newline and surrogate handling) lives in
+ * `lib/text-budget.ts`, shared with tool result bodies; this module is
  * the fence-shaped front door naming its own limits.
  *
  * Head-only, not head+tail: a truncated code fence is read from the top.
  * The budget is PER FENCE (like every other budget here): N fences cost
  * up to N × the budget, deterministically.
  *
- * Only the highlighter is bounded, never the `code` the adapter hands to
- * `CodeHeader`, so the language label and copy button keep working on the
- * complete fence.
+ * The bound covers the text the NATIVE code block receives, header copy
+ * included: the adapter that used to hand `CodeHeader` the complete fence is
+ * gone. The dispatcher keeps the full fence and offers "Copy full" for it, so
+ * the whole fence is still reachable from the UI.
  */
 
 /** The bounded payload plus what was dropped, so the UI can say so honestly. */

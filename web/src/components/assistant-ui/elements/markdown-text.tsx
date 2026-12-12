@@ -175,6 +175,12 @@ export const MarkdownText = memo(MarkdownTextImpl);
  * The one code entry: native Streamdown for ordinary blocks, with diff and
  * Mermaid routing and the pre-tokenization fence budget layered in.
  */
+// Upstream `StreamdownTextComponents` intersects an index signature
+// (`ComponentType<Record<string, unknown> & ExtraProps>`) with several typed
+// slots; under strictFunctionTypes no correctly-typed component satisfies
+// both halves. The runtime adapter resolves slots by key (Phase 0 verified),
+// so the single assertion below is the honest boundary - everything inside
+// the object stays fully typed.
 const defaultComponents = {
   a: MarkdownLink,
   code: StreamdownCode,

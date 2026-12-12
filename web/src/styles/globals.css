@@ -629,7 +629,8 @@ pre,
   font-weight: var(--code-font-weight);
 }
 
-[data-streamdown="inline-code"] {
+[data-streamdown="inline-code"],
+.aui-md-inline-code {
   font-family: var(--code-font-family);
   font-size: calc(var(--code-font-size) * 0.95);
   font-weight: var(--code-font-weight);
@@ -665,6 +666,16 @@ pre,
 .aui-md li,
 .aui-reasoning-text {
   line-height: var(--reading-line-height, 1.5);
+}
+
+/* Footnote-style superscript links. Native Streamdown styles <sup>, but the
+   child link keeps the full link treatment (body size, underline) unless it is
+   toned down here. `.aui-md-sup` keeps the appearance preview (ThemeLab)
+   working after the custom sup override was removed. */
+.aui-md-sup > a,
+.aui-md sup > a {
+  font-size: 0.75rem;
+  text-decoration: none;
 }
 
 /* List items align to the inline start (RTL-safe; Streamdown sets dir=auto). */

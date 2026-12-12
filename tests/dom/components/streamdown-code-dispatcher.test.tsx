@@ -7,11 +7,13 @@
  *    rendered rows within budget) and the header copy gets only the bounded
  *    text while "Copy full" returns the whole fence;
  *  - `diff` fences still route to the CodeDiff stack;
+ *  - `mermaid` fences route through the dispatcher into the Mermaid renderer
+ *    (the engine is faked here: this proves ROUTING, not Mermaid rendering);
  *  - inline code takes the native inline path, never the block pipeline.
  *
  * Imports are `@web/*` app code only.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -21,6 +23,23 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
+
+// The Mermaid ENGINE is faked: the dispatcher's job is the branch, and a real
+// mermaid render would make this suite slow and its outcome depend on the
+// engine. `loadMermaidPlugin` imports this module lazily at render time, so a
+// mock registered in the module body still intercepts it.
+mock.module("@streamdown/mermaid", () => ({
+  mermaid: {
+    name: "mermaid",
+    type: "diagram",
+    language: "mermaid",
+    getMermaid: () => ({
+      initialize: () => {},
+      render: async (_id: string, source: string) => ({ svg: `<svg data-src="${source}"/>` }),
+    }),
+  },
+}));
+
 import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
 import { toolsConfig } from "@web/config/tools";
 
@@ -163,16 +182,19 @@ describe("code dispatcher through MarkdownText", () => {
     expect(written.at(-1)?.startsWith(hugeLine)).toBe(true);
     expect(written.at(-1)?.length).toBeGreaterThanOrEqual(hugeLine.length);
 
+    // The native header always has a copy control; it copies what the native
+    // block received, which is the bounded text - never the whole fence.
     const headerCopy = container.querySelector<HTMLButtonElement>(
       '[data-streamdown="code-block-copy-button"]',
     );
-    if (headerCopy) {
-      await act(async () => {
-        headerCopy.click();
-      });
-      const headerWritten = written.at(-1) ?? "";
-      expect(headerWritten.length).toBeLessThanOrEqual(toolsConfig.limits.codeBlockMaxChars);
-    }
+    expect(headerCopy).not.toBeNull();
+    await act(async () => {
+      headerCopy?.click();
+    });
+    const headerWritten = written.at(-1) ?? "";
+    expect(headerWritten.length).toBeGreaterThan(0);
+    expect(headerWritten.length).toBeLessThanOrEqual(toolsConfig.limits.codeBlockMaxChars);
+    expect(hugeLine.startsWith(headerWritten)).toBe(true);
   }, 30000);
 
   it("routes diff fences to the CodeDiff stack", async () => {
@@ -190,7 +212,39 @@ describe("code dispatcher through MarkdownText", () => {
     expect(await waitFor(() => container.querySelector('[data-slot="code-diff"]') !== null)).toBe(
       true,
     );
+    expect(container.textContent).toContain("+const a = 2;");
     expect(container.querySelector('[data-streamdown="code-block"]')).toBeNull();
+  }, 30000);
+
+  it("routes mermaid fences through the dispatcher into the Mermaid renderer", async () => {
+    const originalIO = globalThis.IntersectionObserver;
+    class ImmediateIO {
+      constructor(
+        private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void,
+      ) {}
+      observe(): void {
+        this.callback([{ isIntersecting: true }]);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.IntersectionObserver = ImmediateIO as unknown as typeof IntersectionObserver;
+    try {
+      const { container } = await mount(<Scene text={"```mermaid\ngraph TD; A-->B;\n```"} />);
+
+      // The Mermaid renderer's own inline diagram, drawn from the fake engine:
+      // proof the dispatcher took the Mermaid branch and handed the fence over.
+      const routed = await waitFor(
+        () => container.querySelector('[data-slot="mermaid-diagram"]') !== null,
+        20000,
+      );
+      expect(routed).toBe(true);
+      expect(container.querySelector('[data-slot="mermaid-diagram"]')?.innerHTML).toContain(
+        "graph TD",
+      );
+    } finally {
+      globalThis.IntersectionObserver = originalIO;
+    }
   }, 30000);
 
   it("renders inline code through the native inline path", async () => {
@@ -199,6 +253,9 @@ describe("code dispatcher through MarkdownText", () => {
     expect(
       await waitFor(() => container.querySelector('[data-streamdown="inline-code"]') !== null),
     ).toBe(true);
+    expect(container.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe(
+      "useState",
+    );
     expect(container.querySelector('[data-streamdown="code-block"]')).toBeNull();
     expect(container.querySelector(".aui-code-truncated")).toBeNull();
   }, 30000);
