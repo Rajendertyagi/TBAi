@@ -650,15 +650,21 @@ pre,
 }
 
 /* Reading line height — prose only (markdown paragraphs, list items and the
-   assistant reasoning body). Never controls, headers, code or terminal rows. */
+   assistant reasoning body). Never controls, headers, code or terminal rows.
+   The `aui-md-*` entries keep the appearance-preview markup (ThemeLab,
+   TypographyPage) working; the element selectors cover native Streamdown
+   output after the custom HTML overrides were removed. */
 .aui-md-p,
 .aui-md-li,
+.aui-md p,
+.aui-md li,
 .aui-reasoning-text {
   line-height: var(--reading-line-height, 1.5);
 }
 
 /* List items align to the inline start (RTL-safe; Streamdown sets dir=auto). */
-.aui-md-li {
+.aui-md-li,
+.aui-md li {
   text-align: start;
 }
 

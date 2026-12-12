@@ -326,7 +326,7 @@ describe("globals.css — ownership rules (source-text guards)", () => {
 
   it("applies the reading line height to prose only", () => {
     expect(globalsCss).toMatch(
-      /\.aui-md-p,\s*\n?\.aui-md-li,\s*\n?\.aui-reasoning-text\s*\{\s*\n?\s*line-height:\s*var\(--reading-line-height/,
+      /\.aui-md-p,\s*\n?\.aui-md-li,\s*\n?\.aui-md p,\s*\n?\.aui-md li,\s*\n?\.aui-reasoning-text\s*\{\s*\n?\s*line-height:\s*var\(--reading-line-height/,
     );
   });
 
