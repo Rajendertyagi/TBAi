@@ -56,6 +56,36 @@ describe("streamdown engine trigger detection", () => {
     expect(scanDollarMath("$ done", state)).toBe(true);
   });
 
+  it("reconsiders a failed closer as an opener (currency before a formula)", () => {
+    const scan = (text: string): boolean => scanDollarMath(text, createDollarScanState());
+    // The middle dollar fails as a closer (space on its left) but opens the
+    // real `$x$` pair; consuming it would leave the formula literal.
+    expect(scan("It costs $5 and $x$")).toBe(true);
+    // With no later closer, the same shape stays literal.
+    expect(scan("It costs $5 and $7")).toBe(false);
+    expect(scan("$HOME and $PATH")).toBe(false);
+  });
+
+  it("honours escape parity across chunks", () => {
+    const odd = createDollarScanState();
+    scanDollarMath("math $x\\", odd); // one trailing backslash
+    expect(scanDollarMath("$", odd)).toBe(false); // escaped: no closer
+
+    const even = createDollarScanState();
+    scanDollarMath("math $x\\\\", even); // two trailing backslashes
+    expect(scanDollarMath("$", even)).toBe(true); // unescaped: closes
+  });
+
+  it("rebuilds pairing from a fresh state after a non-append edit", () => {
+    const carried = createDollarScanState();
+    scanDollarMath("$a", carried); // leaves an unmatched opener
+    // Reusing the stale state would treat the edited text's dollar as a closer...
+    expect(scanDollarMath("b$", carried)).toBe(true);
+    // ...while the hook's contract - reset, then scan the whole new text -
+    // finds no opener at all.
+    expect(scanDollarMath("b$", createDollarScanState())).toBe(false);
+  });
+
   it("does not pair when the closing dollar is preceded by a space", () => {
     const state = createDollarScanState();
     expect(scanDollarMath("price $9", state)).toBe(false);

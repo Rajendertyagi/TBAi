@@ -94,7 +94,7 @@ describe("loader subscriptions", () => {
     void quiet;
   }, 30000);
 
-  it("stops scanning once the engine is settled", async () => {
+  it("does not start another load after the engine is settled", async () => {
     const active = await mountProbe("settled", "```ts\nconst b = 2;\n```");
     // This mount spends the one retry: the engine is now permanently errored.
     expect(await waitFor(() => codeCreateCalls >= 2)).toBe(true);

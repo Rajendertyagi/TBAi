@@ -90,6 +90,14 @@ async function mountText(text: string): Promise<Mounted> {
 }
 
 describe("production math rendering", () => {
+  it("renders $x$ after a currency mention (a failed closer reopens)", async () => {
+    // Runs first so math starts from idle: the only trigger is the pairing
+    // decision under test. The middle dollar cannot close the `$5` mention
+    // (space on its left) and must reopen for the real `$x$`.
+    const { container } = await mountText("It costs $5 and $x$");
+    expect(await waitFor(() => container.querySelectorAll(".katex").length >= 1)).toBe(true);
+  }, 30000);
+
   it("renders a tight $...$ formula longer than the trigger overlap window", async () => {
     // Streamed in chunks: the closing dollar arrives long after the opening
     // one left the 64-char window, so only the remembered pairing can trigger

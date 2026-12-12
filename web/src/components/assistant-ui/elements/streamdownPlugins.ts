@@ -151,11 +151,18 @@ export interface DollarScanState {
   armed: boolean;
   /** Last scanned character, so a closer at a chunk boundary is judged. */
   lastChar: string;
+  /**
+   * Consecutive backslashes at the end of the scanned stream.
+   *
+   * Escape parity is a property of the stream, not of one chunk: a `\` ending
+   * one chunk and a `$` starting the next is an escaped dollar.
+   */
+  trailingBackslashes: number;
 }
 
 /** A fresh pairing state (exported for tests). */
 export function createDollarScanState(): DollarScanState {
-  return { pending: false, armed: false, lastChar: "" };
+  return { pending: false, armed: false, lastChar: "", trailingBackslashes: 0 };
 }
 
 /**
@@ -164,15 +171,26 @@ export function createDollarScanState(): DollarScanState {
  * A tight `$...$` formula can be arbitrarily long, so the opener is REMEMBERED
  * across chunks: the closing dollar is recognised from the state, never from a
  * window that may no longer contain the opener. Escaped `\$` is ignored; a run
- * of two or more dollars is display math. Returns whether math should load now
- * (exported for tests).
+ * of two or more dollars is display math. A dollar that fails as a closer is
+ * reconsidered as an OPENER - `It costs $5 and $x$` has only one real pair,
+ * and clearing the middle dollar would lose it. Returns whether math should
+ * load now (exported for tests).
+ *
+ * Fenced code is not excluded: a `$` inside a fence may consume a pairing, but
+ * that can only over-trigger (KaTeX loads for text that never renders as math),
+ * never miss a real formula - once a trigger fires it stays fired for the
+ * message. Skipping fenced spans would need fence state across chunks for no
+ * correctness gain.
  */
 export function scanDollarMath(chunk: string, state: DollarScanState): boolean {
   let found = false;
   for (let i = 0; i < chunk.length; i += 1) {
     if (chunk[i] !== "$") continue;
     let slashes = 0;
-    for (let j = i - 1; j >= 0 && chunk[j] === "\\"; j -= 1) slashes += 1;
+    let j = i - 1;
+    for (; j >= 0 && chunk[j] === "\\"; j -= 1) slashes += 1;
+    // The run may continue in the previous chunk.
+    if (j < 0) slashes += state.trailingBackslashes;
     if (slashes % 2 === 1) continue; // an escaped dollar is literal text
     const at = i;
     let run = 1;
@@ -187,10 +205,17 @@ export function scanDollarMath(chunk: string, state: DollarScanState): boolean {
       // The closer is judged against its left neighbour; at a chunk boundary
       // that neighbour is the last character of the previous chunk.
       const before = at > 0 ? chunk[at - 1] : state.lastChar;
-      if (state.armed && before !== "" && !/\s/.test(before)) found = true;
+      if (state.armed && before !== "" && !/\s/.test(before)) {
+        found = true;
+        state.pending = false;
+        state.armed = false;
+        continue;
+      }
+      // Not a closer after all (currency, a home-directory path): fall through
+      // and let the SAME dollar open a pair. Consuming it would drop a later
+      // real formula whose opener is this dollar.
       state.pending = false;
       state.armed = false;
-      continue;
     }
     const after = chunk[at + 1] ?? "";
     state.pending = true;
@@ -198,7 +223,13 @@ export function scanDollarMath(chunk: string, state: DollarScanState): boolean {
     // harmless; a missed formula would stay literal for the whole stream.
     state.armed = after === "" || !/[\s$]/.test(after);
   }
-  if (chunk.length > 0) state.lastChar = chunk[chunk.length - 1];
+  if (chunk.length > 0) {
+    state.lastChar = chunk[chunk.length - 1];
+    let trailing = 0;
+    for (let k = chunk.length - 1; k >= 0 && chunk[k] === "\\"; k -= 1) trailing += 1;
+    state.trailingBackslashes =
+      trailing === chunk.length ? state.trailingBackslashes + trailing : trailing;
+  }
   return found;
 }
 
