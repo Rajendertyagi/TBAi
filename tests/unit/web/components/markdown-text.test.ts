@@ -32,7 +32,7 @@ describe("reply Markdown renderer (Streamdown)", () => {
     const element = source.match(PRIMITIVE)?.[0] ?? "";
     expect(element).not.toBe("");
     expect(element).toContain('className="aui-md"');
-    expect(element).toContain("data-status={running ?");
+    expect(element).toContain("data-status={status}");
     expect(source).not.toContain("StreamdownTextPrimitive");
     expect(source).not.toContain("containerProps");
   });
@@ -92,11 +92,12 @@ describe("reply Markdown renderer (Streamdown)", () => {
     expect(source).toContain("preventDefault");
   });
 
-  it("registers diff as a stable native renderer and leaves ui-spec for later", () => {
-    expect(source).toMatch(
-      /const STREAMDOWN_RENDERERS[\s\S]*?\[\s*\{ language: "diff", component: DiffRenderer \}/,
-    );
+  it("registers diff as a stable native renderer and leaves ui-spec for later", async () => {
+    const renderers = await Bun.file(
+      path.join(REPO_ROOT, "web/src/components/assistant-ui/elements/streamdownRenderers.ts"),
+    ).text();
+    expect(renderers).toMatch(/\[\s*\{ language: "diff", component: DiffRenderer \}/);
+    expect(renderers).toContain("ui-spec");
     expect(source).toContain("renderers: STREAMDOWN_RENDERERS");
-    expect(source).toContain("ui-spec");
   });
 });

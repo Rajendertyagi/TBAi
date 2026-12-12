@@ -4,11 +4,11 @@
  * Diff fence renderer (Phase 2; native renderer slot since the direct-substrate
  * phase).
  *
- * Registered in `plugins.renderers` for `diff` in `markdown-text.tsx`, reusing
- * the existing `CodeDiff` stack. Custom renderers take precedence over the code
- * component for matching languages, so the bounded code dispatcher never sees a
- * diff fence. The legacy viewer's empty state is preserved verbatim - a fence
- * with no parseable diff still says so.
+ * Registered in `plugins.renderers` for `diff` (`streamdownRenderers.ts`) and
+ * invoked by Streamdown's own code component - the bounded code dispatcher
+ * delegates renderer-owned languages unchanged so the full fence arrives
+ * here. Reuses the existing `CodeDiff` stack. The legacy viewer's empty state
+ * is preserved verbatim - a fence with no parseable diff still says so.
  *
  * The diff preview applies its own budget inside `patchToCodeDiffs`
  * (`diffPreviewMaxLines` / `diffPreviewMaxChars` + its own omitted-rows

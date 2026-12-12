@@ -29,17 +29,28 @@ function Message() {
   );
 }
 
-function Scene({ text, running = false }: { text: string; running?: boolean }) {
+function Scene({
+  text,
+  status = "complete",
+}: {
+  text: string;
+  status?: "running" | "complete" | "incomplete";
+}) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
       {
         id: "assistant_direct_substrate",
         role: "assistant",
-        status: running ? { type: "running" } : { type: "complete", reason: "stop" },
+        status:
+          status === "running"
+            ? { type: "running" }
+            : status === "incomplete"
+              ? { type: "incomplete", reason: "cancelled" }
+              : { type: "complete", reason: "stop" },
         content: [{ type: "text", text }],
       },
     ],
-    isRunning: running,
+    isRunning: status === "running",
     convertMessage: (message) => message,
     onNew: async () => {},
   });
@@ -79,20 +90,24 @@ async function waitFor(predicate: () => boolean, budgetMs = 15000): Promise<bool
 
 async function mountText(
   text: string,
-  running = false,
-): Promise<Mounted & { render(next: { text: string; running?: boolean }): Promise<void> }> {
+  status: "running" | "complete" | "incomplete" = "complete",
+): Promise<
+  Mounted & {
+    render(next: { text: string; status?: "running" | "complete" | "incomplete" }): Promise<void>;
+  }
+> {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<Scene text={text} running={running} />);
+    root.render(<Scene text={text} status={status} />);
   });
   const entry = {
     root,
     container,
-    async render(next: { text: string; running?: boolean }) {
+    async render(next: { text: string; status?: "running" | "complete" | "incomplete" }) {
       await act(async () => {
-        root.render(<Scene text={next.text} running={next.running ?? false} />);
+        root.render(<Scene text={next.text} status={next.status ?? "complete"} />);
       });
     },
   };
@@ -107,11 +122,11 @@ function markdownRoot(container: HTMLElement): HTMLElement {
 }
 
 describe("direct Streamdown substrate", () => {
-  it("reports liveness through data-status and never through mode", async () => {
-    const entry = await mountText("hello **world**", false);
+  it("reports the real part status and repairs only while running", async () => {
+    const entry = await mountText("hello **world**", "complete");
     expect(markdownRoot(entry.container).getAttribute("data-status")).toBe("complete");
 
-    await entry.render({ text: "hello **world**", running: true });
+    await entry.render({ text: "hello **world**", status: "running" });
     expect(markdownRoot(entry.container).getAttribute("data-status")).toBe("running");
     // isAnimating follows the running part: animated text markers appear only
     // while running (the wrapper's isAnimating wiring, now ours).
@@ -119,8 +134,24 @@ describe("direct Streamdown substrate", () => {
       true,
     );
 
-    await entry.render({ text: "hello **world**", running: false });
+    await entry.render({ text: "hello **world**", status: "complete" });
     expect(markdownRoot(entry.container).getAttribute("data-status")).toBe("complete");
+  }, 30000);
+
+  it("does not repair a terminal incomplete part (only running text is repaired)", async () => {
+    // An unterminated bold marker is the observable: repaired, it becomes a
+    // <strong> element and the asterisks leave the text; unrepaired, they stay.
+    const unterminated = "hello **wor";
+    const incomplete = await mountText(unterminated, "incomplete");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(markdownRoot(incomplete.container).getAttribute("data-status")).toBe("incomplete");
+    expect(incomplete.container.textContent).toContain("**wor");
+
+    const running = await mountText(unterminated, "running");
+    expect(await waitFor(() => !(running.container.textContent ?? "").includes("**"))).toBe(true);
+    expect(running.container.textContent).not.toContain("**");
   }, 30000);
 
   it("applies the D6 harden override to protocols the default allows", async () => {

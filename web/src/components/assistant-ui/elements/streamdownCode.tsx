@@ -28,6 +28,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { defaultComponents as streamdownDefaultComponents, type ExtraProps } from "streamdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
+import { hasStreamdownRenderer } from "@/components/assistant-ui/elements/streamdownRenderers";
 import { toolsConfig } from "@/config/tools";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 
@@ -81,6 +82,10 @@ export const StreamdownCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> =
   };
 
   if (language === "mermaid") return <StreamdownMermaidRenderer {...highlighterProps} />;
+  // A native renderer (diff) applies its OWN budget inside the code component,
+  // so delegate the whole fence unchanged - bounding here would cut the
+  // payload a second time.
+  if (hasStreamdownRenderer(language)) return <DefaultCode {...props} />;
 
   const bounded = boundCodeFence(text);
   if (!bounded.truncated) return <DefaultCode {...props} />;

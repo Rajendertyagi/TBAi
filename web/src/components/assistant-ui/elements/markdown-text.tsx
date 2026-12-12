@@ -23,8 +23,8 @@ import {
 import { toast } from "sonner";
 
 import { StreamdownCode } from "@/components/assistant-ui/elements/streamdownCode";
-import { DiffRenderer } from "@/components/assistant-ui/elements/streamdownDiff";
 import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
+import { STREAMDOWN_RENDERERS } from "@/components/assistant-ui/elements/streamdownRenderers";
 import {
   SHIKI_THEME,
   useStreamdownPlugins,
@@ -72,16 +72,16 @@ function followFragment(event: MouseEvent<HTMLAnchorElement>, anchor: HTMLAnchor
   if (!id) return false;
   const container = anchor.closest(".aui-md");
   if (!container) return false;
-  // The prefixed id wins over an exact match: an exact match is usually a
-  // different model id that sanitize prefixed (footnotes are the common case).
-  // `undoubleClobberPrefix` may already have rewritten the href to the
-  // prefixed form, so the exact id is still accepted as a fallback.
-  const candidates = id.startsWith(CLOBBER_PREFIX)
-    ? [id, id.slice(CLOBBER_PREFIX.length)]
-    : [`${CLOBBER_PREFIX}${id}`, id];
-  const target = [...container.querySelectorAll("[id]")].find((element) =>
-    candidates.includes(element.id),
-  );
+  // The DOCUMENTED rule is "the prefixed id wins over an exact match": an
+  // exact match is usually a different model id that sanitize prefixed
+  // (footnotes are the common case). `undoubleClobberPrefix` may already have
+  // rewritten the href to the prefixed form, so a prefixed href looks for its
+  // exact id first and the bare one second; a bare href does the reverse.
+  const prefixed = id.startsWith(CLOBBER_PREFIX) ? id : `${CLOBBER_PREFIX}${id}`;
+  const exact = id.startsWith(CLOBBER_PREFIX) ? id.slice(CLOBBER_PREFIX.length) : id;
+  const ids = [...container.querySelectorAll("[id]")];
+  const target =
+    ids.find((element) => element.id === prefixed) ?? ids.find((element) => element.id === exact);
   if (!target) return false;
   event.preventDefault();
   if (target instanceof HTMLElement || target instanceof SVGElement) {
@@ -208,17 +208,6 @@ const REMEND_OPTIONS = { linkMode: "text-only" } as const;
 const LINK_SAFETY = { enabled: false } as const;
 
 /**
- * Language renderers handed to Streamdown's native plugin config.
- *
- * `diff` owns the CodeDiff stack; `ui-spec` will join here once its renderer
- * exists (the wrapper's language map is gone). Stable module array:
- * `plugins` is reference-compared by the root memo.
- */
-const STREAMDOWN_RENDERERS: NonNullable<PluginConfig["renderers"]> = [
-  { language: "diff", component: DiffRenderer },
-];
-
-/**
  * The markdown component map. Module scope: entries are components, and a
  * fresh identity per render defeats Streamdown's block memoization.
  */
@@ -226,7 +215,7 @@ const COMPONENTS = {
   a: MarkdownLink,
   code: StreamdownCode,
   img: MarkdownImage,
-} as StreamdownProps["components"];
+};
 
 /** Module constant: the prop type is a mutable pair, the loader owns it readonly. */
 const SHIKI_THEME_PAIR: NonNullable<StreamdownProps["shikiTheme"]> = [
@@ -236,7 +225,8 @@ const SHIKI_THEME_PAIR: NonNullable<StreamdownProps["shikiTheme"]> = [
 
 const MarkdownTextImpl: FC = () => {
   const part = useMessagePartText();
-  const running = part.status.type === "running";
+  const status = part.status?.type ?? "complete";
+  const running = status === "running";
   // The wrapper used to supply `defer`; in the direct path it is ours.
   const deferredText = useDeferredValue(part.text);
   const plugins = useStreamdownPlugins(part.text);
@@ -251,6 +241,13 @@ const MarkdownTextImpl: FC = () => {
   // `mode` never leaves "streaming": flipping it on completion remounts every
   // block (code flash, Mermaid re-render). Liveness is expressed by
   // `isAnimating` + `parseIncompleteMarkdown` instead.
+  //
+  // Deliberate difference from the removed wrapper: it disabled repair only on
+  // `complete`, so a terminal `incomplete` part (cancelled/length/error) was
+  // still repaired. Repair exists to make text that is STILL ARRIVING render;
+  // once the part is terminal the text is final, and repairing an incomplete
+  // reply (closing an unterminated fence, say) would present content the
+  // server never sent. Only `running` repairs.
   return (
     <Streamdown
       mode="streaming"
@@ -260,7 +257,7 @@ const MarkdownTextImpl: FC = () => {
       caret="block"
       dir="auto"
       className="aui-md"
-      data-status={running ? "running" : "complete"}
+      data-status={status}
       plugins={streamdownPlugins}
       remarkPlugins={remarkPlugins}
       rehypePlugins={REHYPE_PLUGINS}
