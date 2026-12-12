@@ -1,9 +1,9 @@
 # Plan: Full Streamdown Adoption (Shiki + KaTeX + Native Mermaid)
 
-Status: IMPLEMENTED (Phases 0-7) on branch `streamdown-migration` in an
-isolated worktree; audited per phase; pending the user's manual acceptance
-(`docs/phase-7-manual-checklist.md`). Date: 2026-12-11 (plan),
-2026-12-12 (implementation). Original branch context: `ui-foundation-upgrade`.
+Status: IMPLEMENTED (Phases 0-7) on branch `ui-foundation-upgrade` (single
+checkout, with uncommitted polish); audited per phase; pending the user's
+manual acceptance (`docs/phase-7-manual-checklist.md`). Date: 2026-12-11
+(plan), 2026-12-12 (implementation).
 
 ## Goal
 
@@ -152,7 +152,9 @@ assistant text rendering: `web/src/components/assistant-ui/elements/markdown-tex
   usage (assistant-ui owns the runtime here by architecture rule; the
   wrapper already provides body/block memoization); Pierre highlighting
   (second ecosystem, WASM asset in packaged app); PlantUML/Graphviz/
-  json-render (out of scope, minimum-code rule).
+  json-render (out of scope, minimum-code rule) - superseded 2026-12-12
+  by the LOCKED json-render GenUI backlog entry below, which adopts it
+  through a Streamdown fence renderer.
 
 ## Streaming optimization (designed in)
 
@@ -291,7 +293,10 @@ Phase 0 starts from this state.
   (cursor premise pinned to the raw revealed text, where append-only
   holds — remend edits rendered output, not this input; advance only
   when `next.startsWith(prev)`, otherwise reset; O(n) full scans only
-  on first sight), dynamic import once process-wide, version-counter
+  on first sight. Correction (Phase 6 measured): `startsWith` is
+  O(prev) per delta, so the cursor is O(delta) only approximately; the
+  64-char overlap window keeps scans cheap in practice (~0.02ms/delta
+  at 90KB), dynamic import once process-wide, version-counter
   store, boolean-keyed stable plugins object, CJK eager (lightweight,
   no heavy deps — trigger cost not worth complexity), warmup hook (code
   only, first interaction/idle with `requestIdleCallback` → `setTimeout`
@@ -494,7 +499,8 @@ Phase 0 starts from this state.
   Pinned engine defaults (mirrored from plugin): `securityLevel:
   "strict"`, `suppressErrorRendering: true`, `startOnLoad: false`, theme
   `dark`/`default` by subscription, `fontFamily` from computed
-  `--font-sans`.
+  `--font-sans`. Table controls: NOT evaluated in Phase 4 (no table
+  controls implemented; recorded as not done, not evaluated-and-rejected).
 - Controls per D4 (download/copy/fullscreen evaluated against existing
   zoom-only UX).
 
@@ -504,9 +510,11 @@ Dependencies (direct): `@assistant-ui/react-markdown`, `remark-gfm`,
 `react-shiki`, `beautiful-mermaid`. (Transitive
 `@assistant-ui/react-markdown` 0.14.27 remains as upstream dependency
 of `react-streamdown`.) Add: `katex` 0.19.1 direct (audit A4). No root
-`package.json` changes: tests resolve through `web/node_modules`
-junctions (verified); add root devDeps only if a failing test proves
-need (audit Q1).
+`package.json` changes. Correction (Phase 0 proved): bare specifiers do
+NOT resolve from `tests/` through `web/node_modules` junctions;
+permanent tests import `@web/*` app code only (the Phase 0 spike files
+were the documented exception, since deleted/kept per
+`docs/phase-0-evidence.md` disposition).
 
 Files/symbols:
 
@@ -546,15 +554,18 @@ Dead-code sweep (same phase, after removals): `no-orphan-modules` green;
 `MermaidSyntaxHighlighter`, `shiki-highlighter`, `memoizeMarkdownComponents`
 returns zero hits in `web/src` (test files updated separately per the
 inventory above); verify `OmittedContent` re-export consumers in
-`code-budget.tsx` still exist or remove the re-export; `ime.guard`
-zoom-overlay Escape behavior preserved in new renderer or test updated
-with evidence.
+`code-budget.tsx` still exist or remove the re-export. (The former
+`ime.guard` zoom-overlay item is dropped: the referenced test is an
+unrelated ModelOptionList guard and the old overlay had no IME guard;
+Escape/focus-trap behavior is preserved in the new renderer and covered
+by its DOM tests.)
 
 ### Phase 6 — Streaming tuning + whole-chat streaming audit
 
 - CPU-profile comparison vs Phase 0 baseline; tune `defer`/`animated`/
   warmup from data. Measure trigger-scan cost per delta (prefix cursor
-  should make it O(delta)).
+  is O(delta) only approximately — `startsWith` is O(prev); the 64-char
+  overlap window mitigates; Phase 6 measured ~0.02ms/delta at 90KB).
 - Settled-remend artifact regression test; block-stability test extended
   to stable-prefix DOM identity (selection, `<details open>`, `scrollTop`
   preserved across append + settlement — OpenChamber perf-test pattern).
@@ -584,13 +595,17 @@ with evidence.
 - Reasoning streaming check: `reasoning.aui.tsx` renders `MarkdownText`
   (the measured surface); `ChatWindow` group-reasoning renders plain
   `ReasoningText` and is unaffected. Verify block-streaming parse, not
-  full reparse per delta (Codeg measured ~2.9× slowdown).
+  full reparse per delta (Codeg measured ~2.9× slowdown). Phase 6
+  outcome: verified by inspection + shared-surface DOM tests; NOT
+  separately measured (no reasoning-specific profile).
 - Known upstream limitation, documented not patched: core parse cache
   is a single module-global `lastParse`; concurrent streaming surfaces
   (reasoning + text, two chats) thrash prefix reuse into full re-lex
   per tick. Measure in CPU profile; no upstream patch per plan.
 - Settle repaint: measure one-time cost when `animatePlugin` presence
-  flips at settlement (Block comparator).
+  flips at settlement (Block comparator). Phase 6 outcome: NOT measured
+  in ms; inferred from DOM identity (settled block element preserved,
+  animated children replaced once at settlement).
 - Cold-grammar latency: measure first-fence highlight time; preload
   common grammars (ts/tsx/js/json/bash) on idle only if profile shows
   cost (warmup loads module, not grammars).
@@ -723,6 +738,476 @@ separate build-wide evaluation (assistant-ui interaction risk) — out of
 scope for this plan. Phase 0 baseline installs use
 `bun install --frozen-lockfile` so pending patch updates in the working
 tree cannot drift into the migration baseline.
+
+## Follow-up backlog: OpenChamber Mermaid/chat surface parity
+
+Studied 2026-12-12 from OpenChamber source (`MarkdownMermaid.tsx`,
+`mermaidViewer.ts`, `markdownWindow.ts`, `WindowedMarkdownBlock.tsx`).
+Not V1 blockers — the migration is complete. Ordered by value.
+
+| OpenChamber capability | TBAi today | Priority |
+|---|---|---|
+| Pinch-to-zoom (two-finger) on diagrams | none | High (touch users) |
+| Fit-to-viewport reset (aspect-aware) | reset to 100% | High |
+| Ctrl/Cmd+wheel gated zoom | zoom on any wheel in overlay | Medium |
+| Zoom range 0.5x–12x | 0.5x–4x | Medium |
+| ASCII fallback / SVG-vs-ASCII render setting | error card + Retry + Source | Low (needs Mermaid v13 text output; ASCII mode is beautiful-mermaid-only) |
+| Click diagram → preview popup | Expand button → fullscreen overlay | Low (UI preference) |
+| viewBox-based zoom controller | width-scaling + translate | Low (both crisp; only if a defect appears) |
+| Intra-message block windowing | row virtualization only (window deferred in Phase 6) | Low (only if profiling demands) |
+
+Where TBAi is ahead: fullscreen with Escape/focus trap, always-visible
+controls, error card with retry + source, render queue with lineage
+guards, near-viewport gating, theme subscription.
+
+## Follow-up backlog: code & diff surfaces
+
+Studied 2026-12-12 from source (`markdown-text.tsx` CodeHeader,
+`streamdownSyntaxHighlighter.tsx`, `streamdownDiff.tsx`, `code-diff.tsx`,
+`lib/patch-to-diffs.ts`, Streamdown core `CodeBlockContainer`) and a live
+report. Not V1 blockers.
+
+1. **Empty-language header (reported).** A fence with no language renders
+   a bordered strip with only the copy button. OpenChamber labels it
+   `text` (`language.toLowerCase() || 'text'`). Fix: same fallback (or
+   hide the strip), plus a DOM assertion.
+2. **Gap between header strip and code body.** Header and body are
+   sibling elements with no shared container: the header owns its
+   `mt-3`/`rounded-t-xl`/`border-b-0` chrome, the body's `pre` owns its
+   border/radius, and upstream container classes (`my-4 … gap-2 … p-2`
+   on Streamdown's native `CodeBlockContainer`) can flow through merged
+   pre props. Fix direction: ONE container owning header + body (zero
+   internal margins, single border/radius), as OpenChamber does with
+   `CodeBlockContainer`.
+3. **Same split in the diff viewer.** `code-diff.tsx` /
+   `streamdownDiff.tsx` declare no margins of their own (only padding),
+   so the spacing is the same sibling-split pattern. Same fix: one diff
+   surface owning header + rows.
+4. **Diff state matrix.** Current `patchToCodeDiffs` behavior: default
+   modified hunks; new file (`--- /dev/null`); deleted file
+   (`+++ /dev/null`); empty patch -> empty-state copy; multi-file stacks;
+   long lines via horizontal overflow; oversize -> head/tail trim with
+   "rows omitted" marker; filename from `file.to || file.from || ""`.
+   Not explicitly handled/tested: rename (from/to shown as one name),
+   binary files, `\ No newline at end of file`, whitespace-only hunks.
+   Work: a state matrix with one test per state and an explicit UI
+   decision for rename/binary/no-newline.
+
+## Follow-up backlog: per-part surfaces (assistant-ui elements study)
+
+Studied 2026-12-12 from the official element docs (`Reasoning`,
+`ToolFallback`, chain-of-thought guide) against our `ChatWindow` and
+`VirtualizedTranscript` wiring. Core fact: **grouping is only a
+container**; the per-thing rendering comes from the elements below.
+
+| Part / need | Official element | What it already gives you | TBAi today |
+|---|---|---|---|
+| Text | `MarkdownText` | Streaming markdown | Used |
+| Reasoning disclosure | `ReasoningRoot/Trigger/Content/Text` | Opens while streaming, live bottom-pinned preview, **manual toggle sticks**, duration from part timing | Used via `reasoning.aui` wrappers |
+| Reasoning body | `Reasoning` | Part markdown without chrome | Used (`ReasoningText`) |
+| Reasoning steps | `ReasoningPanel` | Discrete titled steps, resting label, `visibleSteps` clamp | Not used |
+| Tool call | `ToolFallback` / `part.toolUI` | One collapsible row per call: status, duration, args, result, approval receipt | Used, but wrapped in `group-tool` |
+| Tool grouping | `GroupedParts` + `groupPartByType` | Optional folding of adjacent parts into one disclosure | Reasoning AND tool calls grouped |
+
+Concrete work suggested:
+
+1. Stop folding tool calls into one `group-tool`: render each `tool-call`
+   standalone (`ToolFallback` / `part.toolUI`). Consistent with
+   `selectTranscriptRows`, which already groups reasoning only in the
+   virtualized path.
+2. Reasoning: adopt the official open-state contract (open while
+   streaming, manual toggle sticks). Replace `AutoOpenToolGroup`'s
+   `useEffect(() => { if (active || pending) setOpen(true) })`, which
+   re-opens on every status change and overrides a manual collapse.
+3. Optional: `ReasoningPanel` for step-style traces; `ReasoningTrigger
+   duration` from `part.timing` where the runtime stamps it.
+4. Keep `GroupedParts` only where folding is genuinely wanted (e.g.
+   one thinking panel per reasoning run); without it,
+   `MessagePrimitive.Parts` renders each part.
+5. Unify the grouping config across the two renderer paths (currently
+   reasoning-only in the virtualized selector vs reasoning+tool-call in
+   `ChatWindow`).
+
+## Follow-up backlog: json-render GenUI via fence renderer (LOCKED 2026-12-12)
+
+Decision: adopt `@json-render/core` + `@json-render/react` +
+`@json-render/shadcn` rendered from a Streamdown fenced block (the
+mechanism that works in BOTH Direct chat and Code/OpenCode mode, and
+standalone in a Dockview tab). Rationale: assistant-ui generative-ui's
+`present`/`prompt_user` are frontend tools that cannot run in Code mode
+(our runtime supplies approval responses but not
+`onAddToolResult`/`onResumeToolCall`), and its generative-ui packages
+are pre-1.0 (0.0.x/0.1.x); json-render is
+0.24.0 with 36 prebuilt shadcn components matching our design system.
+The migration above is unaffected - this is new scope.
+
+Guardrails (must not be lost):
+
+1. **Dedicated fence tag + safe streaming.** Render only a dedicated
+   language such as `ui-spec` or `json-render` - never `json`/`jsonl`,
+   so ordinary JSON code blocks are not hijacked. While streaming,
+   ignore incomplete trailing lines (the spec is JSONL patches /
+   partial JSON: parse only complete statements, keep the last good
+   tree).
+2. **On-demand instructions, no token tax.** The model learns the
+   component catalog through an OpenCode skill and a Direct Chat
+   toggle/option - never stuffed into every normal coding turn.
+3. **Ship display first.** Phase 1: rich display + local interactivity
+   (tabs, filters, tables, optional "Open in Dockview tab"). Charts are
+   Phase 2: `@json-render/shadcn` ships no chart components (resolved
+   decision 7), so guardrail 3's "charts" is satisfied by Table in
+   Phase 1.
+   Two-way forms that reply back to the AI are Phase 2/3, kept separate
+   so they cannot collide with tool approvals or OpenCode's native
+   question forms.
+
+OpenChamber precedent (studied 2026-12-12, `uiBlocks/taggedBlocks.ts`,
+`uiBlocks/generate-guidance.ts`): they render OpenUI Lang through the
+same fence mechanism. Their tag policy is stricter than a fixed language
+name and worth copying for `ui-spec`/`json-render`:
+
+- normalise explicit `<openui-lang>…</openui-lang>` tags into fences;
+- recover a BARE fence as a UI block only when its body actually
+  validates as a UI program (catalog parse) — or, while streaming,
+  starts with the program's root shape (`root = Stack(`);
+- never re-tag lines already inside an existing code fence (computed
+  from mdast positions, not regex alone).
+
+For json-render that means: do not claim a fence by language name alone;
+claim it when the payload parses against the catalog (last good tree
+otherwise). Their guidance is GENERATED from the component catalog
+(`buildUiBlocksGuidance` → guidance module) and supplied on demand, which
+is exactly guardrail 2 (OpenCode skill + Direct toggle; never per-turn).
+
+Study notes (2026-12-12, from the json-render repo README and npm
+registry):
+
+- Version train 0.24.0 for `@json-render/core`, `/react`, `/shadcn`,
+  `/zustand`. Peers match our stack exactly: zod ^4 (we run 4.6.7),
+  react/react-dom ^19 (19.3.1), tailwindcss ^4 (4.3.3), zustand >=5
+  (5.1.0).
+- API shape: `defineCatalog(schema, { components, actions })` where
+  each component declares Zod props, slots and a description;
+  `defineRegistry(catalog, { components })` maps types to React;
+  `<Renderer spec={spec} registry={registry} />`; providers
+  `StateProvider`, `VisibilityProvider`, `ActionProvider`; streaming via
+  `SpecStream` + `useUIStream`; model instructions via
+  `catalog.prompt()`.
+- Prebuilt breadth: renderers for react/vue/svelte/solid/react-native/
+  next/tanstack-start/remotion/react-pdf/react-email/chat/ink/tui,
+  `@json-render/shadcn` (36 components on Radix+Tailwind), state
+  adapters (redux/zustand/jotai/xstate), devtools, directives
+  (`$format`, `$math`, …), MCP Apps integration, YAML wire format,
+  codegen, image (Satori).
+- Security model (docs): the library/catalog is the allowlist - the
+  model can only name registered components, resolved by lookup, no
+  `eval`, no dynamic import; props are untrusted input (validate URLs,
+  sanitize raw HTML); model-chosen image URLs can beacon - 0.24.0 has
+  no `imageOrigins`/`referrerPolicy` mitigation, so Phase 1 needs a
+  URL/origin policy in the Image/Link registry wrappers (boundary
+  validation, recorded).
+- Mapping to our guardrails: fence claiming follows the single
+  authoritative claim rule below (lenient while streaming, strict on
+  settle; guardrail 1); instructions generated from `catalog.prompt()`
+  and delivered on demand via the OpenCode skill / Direct toggle
+  (guardrail 2); renderer is standalone-mountable, so the Dockview
+  option is natural (guardrail 3).
+
+Deeper study (core + react package READMEs, 2026-12-12):
+
+- **Spec model**: `{ root, elements: Record<key, UIElement>, state? }`;
+  each element is `{ type, props, children?, slots?, visible?, on?,
+  watch?, repeat? }` - a flat element map, not a nested tree.
+- **SpecStream is designed for exactly our streaming guardrail**:
+  JSONL of RFC 6902 patches (`add/remove/replace/move/copy/test`);
+  `createSpecStreamCompiler().push(chunk)` returns
+  `{ result, newPatches }` so partial trees render as patches arrive.
+  `compileSpecStream` for a stored message.
+- **Inline mode** (`createJsonRenderTransform`) splits a MIXED stream
+  into text and spec data parts - directly relevant to streaming a
+  fence: prose stays text, the spec block becomes UI.
+- **Repair/validation utilities**: `validateSpec`, `autoFixSpec`
+  (lossy vs lossless fix classification), `formatSpecIssues` - use
+  these for fence claiming and keeping the last good tree.
+- **Static evaluation**: `evaluateStaticSpec` resolves a spec without a
+  framework runtime (prop expressions, visibility, repeats, catalog
+  schemas) with hard limits (maxDepth 128, maxNodes 10k, maxValues
+  100k) - a safe validation
+  path for an untrusted model payload.
+- **React API**: `defineRegistry(catalog, { components, actions })`,
+  `JSONUIProvider` (state/actions/visibility/validation) +
+  `<Renderer spec registry />`; component context is
+  `{ props, children, slots, emit, on, loading, bindings }`;
+  `useBoundProp` for `$bindState`; hooks `useStateStore`,
+  `useUIStream`, etc.
+- **State**: JSON-Pointer `StateStore`; controlled mode accepts any
+  store; `@json-render/zustand` exports
+  `zustandStateStore({ store, selector?, updater? })` -
+  matches TBAi's Zustand.
+- **Expressions**: `$state`, `$bindState`/`$bindItem`, `$cond/$then/$else`,
+  `$item`, `$index`, `$template`, `$computed`; visibility conditions;
+  `repeat`; `watch`; built-in actions `setState`, `pushState`,
+  `removeState`, `validateForm`.
+- **Security posture** (unchanged from README): catalog/library is the
+  allowlist, no eval, no dynamic import; props untrusted; image URLs are
+  a beacon vector with no built-in mitigation (see above).
+- **`@json-render/shadcn` (36 components, studied 2026-12-12)**: catalog
+  definitions (`shadcnComponentDefinitions`, Zod-only entry
+  `/catalog` - usable server-side for prompt generation) + React
+  implementations (`shadcnComponents`), on Radix + Tailwind. Groups:
+  Layout (Card, Stack, Grid, Separator); Navigation (Tabs, Accordion,
+  Collapsible, Pagination); Overlay (Dialog, Drawer, Tooltip, Popover,
+  DropdownMenu); Content (Heading, Text, Image, Avatar, Badge, Alert,
+  Carousel, Table); Feedback (Progress, Skeleton, Spinner); Input
+  (Button, Link, Input, Textarea, Select, Checkbox, Radio, Switch,
+  Slider, Toggle, ToggleGroup, ButtonGroup). Requires an `@source`
+  directive for `node_modules/@json-render/shadcn/dist` in `globals.css`
+  (same mechanism as Streamdown) and shadcn theme variables (present).
+  Bundles `radix-ui` (our tree already has 1.8.1). Built-in state
+  actions + `validateOn` timing.
+  Phase 1 display shortlist (guardrail 3): Card, Stack, Grid,
+  Separator, Heading, Text, Badge, Alert, Table, Tabs, Accordion,
+  Collapsible, Carousel, Avatar, Progress, Skeleton, Spinner, Image,
+  Pagination, Toggle/ToggleGroup (local only). Form inputs (Input,
+  Textarea, Select, Checkbox, Radio, Switch, Slider, ButtonGroup,
+  Button/Link actions) belong to Phase 2 (two-way forms).
+
+`@json-render/react` (studied 2026-12-12):
+
+- Setup: `defineCatalog(schema, {...})` with `schema` from
+  `@json-render/react/schema` -> `defineRegistry(catalog, { components,
+  actions })` -> `{ registry }` -> `<JSONUIProvider
+  initialState handlers functions><Renderer spec registry /></JSONUIProvider>`.
+- Component context: `{ props, children, slots, emit, on, loading,
+  bindings }`; `emit("press")` fires events, `on("click")` exposes
+  `shouldPreventDefault`/`bound`, `useBoundProp(props.value,
+  bindings?.value)` gives two-way form binding.
+- Spec: flat element map `{ root, elements, state? }`; element
+  `{ type, props, children?, slots?, visible?, on?, watch?, repeat? }`.
+- Providers: State, Action, Visibility, Validation. Controlled state via
+  any `StateStore` (`@json-render/zustand` exists).
+- Hooks: `useStateStore`, `useStateValue`, `useStateBinding`,
+  `useIsVisible`, `useActions`, `useAction`, `useFieldValidation`,
+  `useOptionalValidation`, `useUIStream`.
+- Server/RSC entry `@json-render/react/server`: `renderSpec`,
+  `ServerRenderer`, `materializeSpec` render specs without shipping the
+  client renderer/hooks/contexts/Zod; evaluates `$state`, `$cond`,
+  `$item`, `$index`, `$computed`, `$template`, `visible`, `repeat`,
+  slots and directives via core `evaluateStaticSpec`; rejects
+  client-only features (`on`, `watch`, `$bindState`) unless
+  `clientFeatures: "strip"`.
+- For TBAi: this is the library behind the `ui-spec` fence renderer
+  (client), and the server entry is a candidate for validating a spec
+  before claiming the fence.
+
+Phase 1 checklist (consolidated 2026-12-12):
+
+- Packages: core/react/shadcn 0.24.0 exact; zod present; radix-ui dedupes
+  with our 1.8.1; lucide-react does NOT (shadcn wants ^0.564.0 vs our
+  1.89.0, so a second copy is installed). NOT yet: /zustand (Dockview handoff or
+  persistence only), /devtools (dev), yaml, mcp, directives.
+- Wiring: `@source` for shadcn dist; catalog from
+  `@json-render/shadcn/catalog` + own components; registry from
+  `shadcnComponents`; renderer registered ONLY for `ui-spec`/
+  `json-render` in `componentsByLanguage` (owning module:
+  `web/src/components/assistant-ui/elements/jsonRenderFence.tsx`);
+  fence claiming follows the authoritative claim rule below (lenient
+  while streaming, strict on settle), else last good tree; stream via `createSpecStreamCompiler`
+  (`{result, newPatches}`), keep last good on parse errors; lazy-load
+  the whole stack on first `ui-spec` fence (same trigger pattern as the
+  Streamdown engines); `JSONUIProvider` + `<Renderer spec registry
+  loading={useIsCodeFenceIncomplete()} />` (the authoritative streaming
+  signal); internal state for Phase 1; guidance from
+  `catalog.prompt()` through the OpenCode skill + Direct toggle only;
+  catalog/registry at module scope (stable identities).
+- Focus: durable and functional, not a security project. The library's
+  boundary (catalog allowlist, no eval) is used as-is, plus boundary
+  validation of model-chosen URLs in the Image/Link registry wrappers
+  (the same kind of input check every API boundary does, not a
+  security layer).
+- Durability: partial-line streaming buffers per line and never crashes
+  on a half patch; parse/validation failure keeps the last good tree and
+  shows a quiet error state, never an empty block; engine load failure is
+  an error state with retry (never silent empty success); local state
+  survives re-renders (one spec/state per block, no cross-message
+  leakage); the renderer is memoized on stable identities so streaming
+  does not remount settled blocks.
+- Functionality: local actions only (`setState` etc., nothing posted
+  back to the AI); works in both modes because it is a Streamdown fence,
+  not a runtime tool; keep the component free of thread context so the
+  Dockview-tab option stays cheap.
+- Streaming claim rule (CORRECTED 2026-12-12 - strict validation per
+  tick would kill progressive streaming): while streaming, render as soon
+  as `root` exists, `elements[root]` exists, and every RECEIVED element's
+  `type` is known to the catalog (definitions + registry). Do NOT run
+  `validateSpec()`/`catalog.validate()` per tick - `root` normally lists
+  children that have not streamed yet, and `validateSpec` flags missing
+  children while `catalog.validate` is a strict full-spec parse, so the
+  block would stay raw JSON until the last line. Missing elements render
+  as silent holes (json-render behavior), so TBAi shows its own loading
+  indicator while streaming. Parse errors keep the last good tree; if
+  none exists, show raw code. ON SETTLE: full `validateSpec()` +
+  `catalog.validate()` after `autoFixSpec(spec, { lossy: false })`
+  (`lossy` defaults to true - pass false for the lossless-only pass);
+  valid -> final render; invalid -> error card with issues + source,
+  keeping the last good tree above it. **This block is authoritative
+  for the claim rule** — earlier strict-per-tick statements in this
+  entry are superseded by it. The CORRECTED block is authoritative for
+  the claim rule.
+- Tests: unit (catalog, fence claim, partial stream, last-good);
+  DOM through `MarkdownText` (`json`/`jsonl` never claimed, tabs/filters
+  work, error state on bad spec); e2e (streamed spec).
+- Bundle gate re-measured (the stack must stay in an async chunk); add a
+  `ui-spec` case to the manual checklist when implemented.
+
+Planning-pass clarifications (re-audit 2026-12-12):
+
+- Catalog validation timing follows the authoritative claim rule above:
+  `catalog.validate()` (or `evaluateStaticSpec` limits) runs ON SETTLE
+  as part of the strict pass, not per streaming tick.
+- `useStateBinding` is documented-deprecated; use `useBoundProp`.
+- CORRECTED (source-verified 2026-12-12): `JSONUIProvider` REQUIRES
+  `registry` and takes `initialState`, `handlers`, `functions`, `store`;
+  it does NOT take `spec` or `catalog`. The spec goes to
+  `<Renderer spec={spec} registry={registry} />`. (An earlier note here
+  had this backwards - do not follow it.)
+- The hooks list and setup snippet earlier in this entry predate these
+  clarifications; where they differ, this block is authoritative.
+
+Optimization and durability checklist (2026-12-12):
+
+- Optimization: render from SpecStream partial patches (no full reparse
+  per delta); catalog/registry/handlers/functions at module scope or
+  useMemo (no per-render identities); lazy-load the whole stack on the
+  first `ui-spec` fence so entry cost stays zero; shadcn `@source` so
+  Tailwind only emits used classes; the fence uses client-side
+  `createSpecStreamCompiler` (no in-flight generation to abort —
+  superseded patches are dropped by lineage); bound work with `evaluateStaticSpec`
+  limits; reuse the existing fence text budget on the raw source; quiet
+  error + last-good tree instead of re-rendering failures.
+- Durability: distinct explicit states for parse error, validation error
+  and engine-load error (each with retry, never silent empty success);
+  one error boundary around the renderer so one bad block cannot take
+  down the message; per-block state isolation; deterministic replay (a
+  spec is message text - reload renders the same tree); idempotent
+  claim/validation; works in both chat modes because it is a Streamdown
+  fence; standalone-mountable for Dockview.
+- T3 Code (studied 2026-12-12, github.com/pingdotgg/t3code): open-source
+  (MIT) agent control plane for desktop/web/mobile - runs agents
+  (Claude Code, Codex, OpenCode, ACP) on the user's machine, per-thread
+  worktrees, built-in git. Relevant lesson: "performance is a feature -
+  a dropped frame is a bug" and threads shared across clients; it does
+  not use a generative-UI spec framework either.
+
+Source-level study (subagent, 2026-12-12, file:line evidence):
+
+- SpecStream compiler lives in `packages/core/src/types.ts`:
+  `parseSpecStreamLine` returns null on any bad line (never throws);
+  `applySpecStreamPatch` is deliberately tolerant (`replace` sets
+  regardless of existence, only `test` throws); the compiler buffers the
+  incomplete last line and returns a shallow copy, but `elements` is
+  mutated in place - do not expect free memoization from it.
+- Partial-spec rendering is genuinely safe: missing root/root element
+  renders null; missing children render null per slot (warn only when
+  not loading); unknown component types fall back to `registry[type] ??
+  fallback`, else warn + null. Holes are SILENT - TBAi must show its own
+  loading affordance, not rely on the renderer.
+- Error isolation is per element: an internal error boundary renders
+  null (console.error only) and resets on signature change. `Renderer`
+  has NO `onError` prop - TBAi needs its own boundary/logging.
+- State is per `JSONUIProvider` / `createRenderer` instance (uncontrolled)
+  or a shared external store; mount providers per message so blocks stay
+  independent. Bare `Renderer` without providers throws.
+- Memoization cost: `useElementSignatures` runs an O(whole spec) pass with
+  deep structural compares on every patch; fine for small cards, risky
+  for large specs streamed line-by-line - keep specs small and apply
+  patches in batches.
+- `repeat` mounts every item (no virtualization) and keys by index by
+  default - mis-association on reorder; use `repeat.key` and small arrays.
+- No `eval`/`new Function`/`dangerouslySetInnerHTML`/`innerHTML` found in
+  the fetched core/react/shadcn render-path files (fetched-file grep, not
+  a repo-wide proof); `$computed` only calls host-registered functions;
+  shadcn `Image` goes through core `sanitizeUrl`. `@json-render/shadcn`
+  is heavy (radix-ui, embla-carousel, vaul, lucide).
+- T3 Code (`pingdotgg/t3code`): Electron desktop (not Tauri), React +
+  TanStack web, Expo mobile; custom markdown pipeline (Pierre words WASM
+  -> hast, streaming splits blocks and re-parses only the last, finished
+  blocks cached, interactive nodes as islands), typed turn items for tool
+  rows, no generative-UI spec framework; React Compiler mandatory with
+  lint forbidding manual memo; documented measured performance budgets
+  and event-sourced durable state. Lesson for us: json-render fits an
+  opt-in tool-result surface, not the chat transcript renderer.
+  Reconciliation with the locked fence decision: the `ui-spec` fence IS
+  such an opt-in surface inside the transcript (claimed only per the
+  claim rule above) — it is not the transcript's markdown renderer,
+  which remains Streamdown.
+
+OpenChamber deep study (local checkout v2.10.0, 2026-12-12, file:line
+evidence; reference implementation for this entry):
+
+- Catalog: built on `@openuidev/lang-core` only (not OpenUI's React
+  kit); 22 components as Zod schemas with nesting encoded via `.ref`
+  unions, root `Stack`, one-line descriptions per component.
+- Guidance: generated from the same catalog (`toSpec()` signatures), so
+  it cannot drift, with a staleness test; baked at build time into a
+  server string (keeps `lang-core`'s postinstall telemetry out of the
+  server package); injected as a PER-SESSION instruction entry ONLY when
+  the render tool is enabled/permitted (`agentRenderToolEnabled`) - not
+  a skill, not AGENTS.md, not always-on.
+- Fence recovery: explicit tags, `openui` fences, and bare fences only
+  when the body parses (or, streaming, starts with `root = Stack(`).
+- Streaming: last-valid props per node (monotonic, no flicker); final
+  validation bans state/query declarations and re-validates every node.
+- Errors layered: display-only blocks salvage broken children and list
+  them (forms NEVER salvage); named diagnostics (named args, stray
+  quote, dangling paren); not-drawn card with reasons + folded source;
+  error boundary reset on source change.
+- Answers: two hosts - waiting page submits immediately; reply blocks
+  collect decisions locally and send ONE synthetic turn
+  (`resume: true`, stable input id, metadata, sessionStorage drafts).
+- Settings: one flat registry, each key a separate field
+  (scope instance/profile/device, parser, UI binding, perSurface);
+  ~20 separate chat-rendering settings.
+- Budgets: code highlight line caps 200/300/1200; diff 256 KB/2000
+  lines; mermaid LRU 100; intra-message block windowing.
+- Adopt for TBAi: one catalog -> parser + validation + signatures with
+  a staleness test; conditional per-session guidance injection;
+  streaming-tolerant parse with last-valid props and salvage for
+  display only; two answer hosts with one synthetic reply turn;
+  registry-driven settings + explicit budgets.
+
+Resolved decisions (2026-12-12):
+
+1. Catalog for Phase 1: display/local subset only - Card, Stack, Grid,
+   Separator, Heading, Text, Badge, Alert, Table, Tabs, Accordion,
+   Collapsible, Carousel, Avatar, Progress, Skeleton, Spinner, Image,
+   Pagination, Toggle, ToggleGroup. Overlays (Dialog, Drawer, Tooltip,
+   Popover, DropdownMenu) and every form control are Phase 2.
+2. Streaming: SpecStream is the wire contract (JSONL RFC 6902, partial
+   last line dropped, last-good tree kept) but renders are BATCHED - at
+   most one re-render per animation frame because the signature pass is
+   O(whole spec) per patch. One final render on settle. Whole-spec parse
+   is the fallback for non-streaming stored messages.
+3. Action registry: Phase 1 ships only built-in local actions
+   (`setState`, `pushState`, `removeState`; `validateForm` with forms)
+   and, if needed, pure local handlers per message via useMemo on stable
+   deps. Nothing calls the server or the AI. Phase 2 adds reply-to-AI
+   actions through the existing chat runtime, never directly from the
+   renderer.
+4. State: local per-provider in Phase 1. `@json-render/zustand` is
+   adopted only with the Dockview-tab handoff or persistence feature,
+   where state must survive a remount.
+5. URL policy scope: wrap BOTH `Image` and `Avatar` in Phase 1 (Avatar
+   loads a `src` too and is in the Phase 1 shortlist); `Link` follows in
+   Phase 2. Note: json-render's built-in `sanitizeUrl` allows `http:`
+   and relative paths, which our Tauri rules block - the wrappers must
+   enforce our rules.
+6. `createJsonRenderTransform` is a server-side AI SDK stream splitter
+   (Direct Chat only), NOT part of the fence path - dropped from this
+   entry. The fence uses client-side `createSpecStreamCompiler`.
+7. Charts: none in Phase 1 - `@json-render/shadcn` ships no chart
+   components. Deferred to Phase 2 (custom catalog component, e.g. over
+   a React chart library) unless a table covers the need.
 
 ## Acceptance criteria
 

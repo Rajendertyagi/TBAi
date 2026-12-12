@@ -79,6 +79,19 @@ re-run exit 0. No skips beyond the inventoried 88 (see
 cannot be driven headlessly; Tauri `openUrl` runtime row remains
 manual by design).
 
+## Measurement notes (closing polish)
+
+- **Fresh vs inherited numbers:** Phase 7 verification numbers above
+  (verify exit 0, DOM 939, e2e suites) were run fresh in Phase 7.
+  Bundle/CPU figures cited from earlier phases (763,629 B baseline,
+  828,341 B final entry, Phase 6 profile table) are inherited from
+  those phases' runs, not re-measured here.
+- **Gzip variance:** entry gzip measured ~1% differently between
+  implementations (Node zlib `gzipSync` here vs Vite/Rolldown's
+  reported gzip in build output). Both measurements sit under the 10%
+  budget (828,341 B by zlib = +8.47%); the variance does not affect
+  the gate outcome.
+
 ## Remaining open items
 
 - Manual checklist execution (user).

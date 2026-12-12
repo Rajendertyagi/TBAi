@@ -9255,3 +9255,32 @@ release, `@streamdown/mermaid` v13 support, `mermaid/slim` bundle
 measurement. Watch items: HTML-labels default change, theme default
 `redux-color`, layout default `layered`, `mermaidAPI` removal,
 exact-pin beta discipline. Revisit at v13 migration; no action now.
+
+## ADR: json-render adoption for the ui-spec fence (2026-12-12)
+
+**Locked backlog decision** (plan entry in
+`docs/2026-12-11-streamdown-migration-plan.md`, json-render section):
+adopt `@json-render/core` + `@json-render/react` +
+`@json-render/shadcn` 0.24.0 (exact pins) behind a `ui-spec` fence
+renderer owned by
+`web/src/components/assistant-ui/elements/jsonRenderFence.tsx`,
+registered only for `ui-spec`/`json-render` in
+`componentsByLanguage`. Rationale: catalog-allowlist generative UI
+(no eval/dynamic import) with SpecStream streaming
+(`createSpecStreamCompiler`), shadcn components on our existing
+Radix/Tailwind stack, and peers matching our versions (zod ^4,
+react ^19, tailwind ^4, zustand >=5). The fence is an opt-in surface
+inside the transcript — not the transcript's markdown renderer, which
+remains Streamdown. Claim rule: lenient while streaming (root +
+element exist, received types known), strict on settle
+(`autoFixSpec {lossy:false}` + `validateSpec` + `catalog.validate`);
+the CORRECTED block in the plan is authoritative. Phase 1 ships the
+display/local subset only (no charts — shadcn ships none; Table
+satisfies guardrail 3); forms/reply-to-AI are Phase 2.
+
+**Supersedes** the earlier rejection posture toward generative-UI
+spec frameworks recorded in the 2026-09-10 docs-audit ADR's spirit
+(Streamdown-era "keep custom diff renderers" reasoning does not extend
+to a catalog-validated spec fence with its own claim rule). No
+implementation in this entry — adoption executes per the plan's
+json-render Phase 1 checklist when scheduled.
