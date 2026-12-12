@@ -45,7 +45,7 @@ import { CheckIcon, CopyIcon, Download, Maximize2, Minus, Plus, RotateCcw, X } f
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
 import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
-import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownEngines";
+import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownPlugins";
 import {
   centeredScrollLeft,
   clampPanOffset,

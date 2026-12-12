@@ -26,9 +26,8 @@ import { StreamdownCode } from "@/components/assistant-ui/elements/streamdownCod
 import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
 import {
   SHIKI_THEME,
-  useEngineWarmup,
   useStreamdownPlugins,
-} from "@/components/assistant-ui/elements/streamdownEngines";
+} from "@/components/assistant-ui/elements/streamdownPlugins";
 import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -136,7 +135,6 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
   // the primitive reads the same text internally for rendering.
   const text = useMessagePartText().text;
   const plugins = useStreamdownPlugins(text);
-  useEngineWarmup();
 
   const markdownComponents = useMemo<StreamdownTextComponents>(() => {
     if (!stableComponents) return defaultComponents;

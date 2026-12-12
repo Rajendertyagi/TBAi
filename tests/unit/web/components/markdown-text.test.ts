@@ -54,7 +54,9 @@ describe("reply Markdown renderer (Streamdown)", () => {
     expect(element).toContain("plugins={plugins}");
     expect(element).toContain("shikiTheme={[...SHIKI_THEME]}");
     expect(source).toContain("useStreamdownPlugins(text)");
-    expect(source).toContain("useEngineWarmup()");
+    // Phase 4 dropped the manual grammar warmup (measured ~170ms first-fence
+    // regression accepted; see the strip-down plan §5).
+    expect(source).not.toContain("useEngineWarmup");
   });
 
   it("has no text preprocess, memoize wrapper, or legacy imports", () => {

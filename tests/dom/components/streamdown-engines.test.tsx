@@ -64,15 +64,21 @@ mock.module(
 mock.module("katex/dist/katex.min.css", () => ({}));
 
 // Imported AFTER the mocks are registered.
-const { useCodePlugin, useStreamdownPlugins } = await import(
-  "@web/components/assistant-ui/elements/streamdownEngines.ts"
+const { useStreamdownPlugins } = await import(
+  "@web/components/assistant-ui/elements/streamdownPlugins.ts"
 );
+
+/** Every plugins object a render produced, for the identity case. */
+const seenPlugins: object[] = [];
 
 function Probe({ text }: { text: string }) {
   const plugins = useStreamdownPlugins(text);
-  const code = useCodePlugin();
+  seenPlugins.push(plugins);
   return (
-    <div data-code={code ? "ready" : "null"} data-plugins={Object.keys(plugins).sort().join(",")} />
+    <div
+      data-code={plugins.code ? "ready" : "null"}
+      data-plugins={Object.keys(plugins).sort().join(",")}
+    />
   );
 }
 
@@ -131,9 +137,8 @@ describe("loader error/retry state machine", () => {
       entry.container.querySelector("[data-plugins]")?.getAttribute("data-plugins"),
     ).not.toContain("code");
 
-    // Prefix append (cursor does NOT reset): the errored engine's seen
-    // entry is cleared by the scan, so the ONE retry fires on the next
-    // delta — which also fails.
+    // Prefix append: the overlap window rescans the tail, so the errored
+    // engine gets its ONE retry on the next delta - which also fails.
     await rerender(entry, "```ts\nconst a = 1;\n```\nmore prose");
     expect(await waitFor(() => codeCreateCalls >= 2)).toBe(true);
     expect(entry.container.querySelector("[data-code]")?.getAttribute("data-code")).toBe("null");
@@ -163,5 +168,18 @@ describe("loader error/retry state machine", () => {
     );
     expect(ready).toBe(true);
     expect(mathCreateCalls).toBe(2);
+  }, 30000);
+
+  it("keeps the plugins object identity across a re-render that changes no engine", async () => {
+    const entry = await mountProbe("```ts\nconst a = 1;\n```");
+    // Let both engines reach their final state for this file (code errored out
+    // of retries, math ready) before sampling identity.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    const before = seenPlugins.at(-1);
+    expect(before).toBeDefined();
+    await rerender(entry, "```ts\nconst a = 1;\n```");
+    expect(seenPlugins.at(-1)).toBe(before);
   }, 30000);
 });

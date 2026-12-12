@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { detectEngineTriggers } from "@web/components/assistant-ui/elements/streamdownEngines";
+import { detectEngineTriggers } from "@web/components/assistant-ui/elements/streamdownPlugins";
 
 /**
  * Trigger detection for the lazy Streamdown loader: cheap scans over the
@@ -13,10 +13,10 @@ describe("streamdown engine trigger detection", () => {
     expect(detectEngineTriggers("text\n    indented code")).toContain("code");
   });
 
-  it("triggers mermaid (and code) on a mermaid fence", () => {
+  it("triggers code on a mermaid fence (the Mermaid renderer owns its own import)", () => {
     const found = detectEngineTriggers("```mermaid\ngraph TD;\n```");
-    expect(found).toContain("mermaid");
     expect(found).toContain("code");
+    expect(found).not.toContain("mermaid");
   });
 
   it("triggers math on dollars, escapes, and math fences", () => {
@@ -24,9 +24,10 @@ describe("streamdown engine trigger detection", () => {
     expect(detectEngineTriggers("inline \\(x^2\\) here")).toContain("math");
     expect(detectEngineTriggers("\\[y^2\\]")).toContain("math");
     expect(detectEngineTriggers("```math\nx^2\n```")).toContain("math");
-    // Single `$` is a deliberate cheap trigger (plan): currency mentions
-    // may load KaTeX unnecessarily, which is harmless vs missing math.
-    expect(detectEngineTriggers("price is $9.99")).toContain("math");
+    expect(detectEngineTriggers("tight $x^2$ pair")).toContain("math");
+    // A lone dollar is not math: currency must not load KaTeX.
+    expect(detectEngineTriggers("price is $9.99")).not.toContain("math");
+    expect(detectEngineTriggers("$HOME and $PATH")).not.toContain("math");
   });
 
   it("triggers nothing on plain prose", () => {
