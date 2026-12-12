@@ -17,8 +17,11 @@ import {
   OPENCODE_V2_LIFECYCLE_RECOVERY_ATTEMPTS,
   OPENCODE_V2_MAX_RECONNECT_ATTEMPTS,
   OPENCODE_V2_MAX_RECONNECT_DELAY_MS,
+  OPENCODE_V2_POST_CANCEL_PROBE_DELAY_MS,
   OPENCODE_V2_PROMPT_ADMISSION_TIMEOUT_MS,
   OPENCODE_V2_READY_TIMEOUT_MS,
+  OPENCODE_V2_RECONCILE_AUX_FRESH_MS,
+  OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS,
   OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS,
 } from "@/features/opencode/config";
 import {
@@ -335,6 +338,15 @@ export type V2ThreadControllerConfig = {
   /** Bounded authoritative re-reads after a lifecycle transition fault. */
   readonly lifecycleRecoveryAttempts: number;
   /**
+   * Turn-silence reconcile backoff ladder (stale-running recovery).
+   * Injectable so tests can observe probes without waiting product delays.
+   */
+  readonly reconcileSilenceDelaysMs: readonly number[];
+  /** Auxiliary freshness window for reconcile (skip re-read when fresh). */
+  readonly reconcileAuxFreshMs: number;
+  /** Delay before the post-cancel activity probe. */
+  readonly postCancelProbeDelayMs: number;
+  /**
    * The clock the readiness deadline is measured against.
    *
    * A deadline is one absolute instant, and proving that a replacement attempt
@@ -353,6 +365,9 @@ const DEFAULT_V2_CONTROLLER_CONFIG: V2ThreadControllerConfig = {
   readyTimeoutMs: OPENCODE_V2_READY_TIMEOUT_MS,
   streamIdleTimeoutMs: OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS,
   lifecycleRecoveryAttempts: OPENCODE_V2_LIFECYCLE_RECOVERY_ATTEMPTS,
+  reconcileSilenceDelaysMs: OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS,
+  reconcileAuxFreshMs: OPENCODE_V2_RECONCILE_AUX_FRESH_MS,
+  postCancelProbeDelayMs: OPENCODE_V2_POST_CANCEL_PROBE_DELAY_MS,
   nowMs: () => Date.now(),
 };
 
@@ -456,6 +471,18 @@ export function createV2ThreadController(
   let disposed = false;
   let selectionGeneration = 0;
   let resyncInFlight = false;
+  /**
+   * Stale-running reconciliation state (missed terminal SSE recovery).
+   * `lastTurnEventAt` drives the silence timer; `authoritativeInFlight`
+   * serializes probe/aux/history reads so two triggers share one read.
+   */
+  let lastTurnEventAt = 0;
+  let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  let silenceBackoffIndex = 0;
+  let reconcileInFlight: Promise<void> | null = null;
+  let authoritativeInFlight: Promise<unknown> | null = null;
+  let lastAuxiliarySyncAt = 0;
+  const postCancelTimers = new Set<ReturnType<typeof setTimeout>>();
   /**
    * Message ids a live event has changed since the current history read began.
    *
@@ -1227,6 +1254,9 @@ export function createV2ThreadController(
       logger.debug("opencode", "runtime.lifecycle_evidence_rejected", {
         eventType: event.type,
       });
+      // Delivered (even if ineligible as evidence) proves the stream is
+      // alive: reset the turn-silence backoff.
+      noteTurnEvent();
       return;
     }
     runLifecycleTransition(`event:${event.type}`, () => {
@@ -1263,6 +1293,9 @@ export function createV2ThreadController(
       applySettlementEvent(event);
       applySessionMovedEvent(event);
     });
+    // After application: projection now reflects this event, so the
+    // silence timer arms against fresh active-work state.
+    noteTurnEvent();
   }
 
   let moveReconcileInFlight = false;
@@ -1482,6 +1515,7 @@ export function createV2ThreadController(
    * list still returns.
    */
   function applyAuxiliary(snapshot: V2AuxiliarySnapshot): void {
+    lastAuxiliarySyncAt = Date.now();
     // The re-sync is the runtime's periodic heartbeat, so it is where the
     // retention policy runs.
     sweepRetention();
@@ -1645,6 +1679,10 @@ export function createV2ThreadController(
    * to hand an error to.
    */
   async function resyncAuxiliary(): Promise<void> {
+    return serializeAuthoritative(() => resyncAuxiliaryInner());
+  }
+
+  async function resyncAuxiliaryInner(): Promise<void> {
     if (disposed) return;
     const live = currentAttempt;
     const currentGeneration = live?.generation ?? null;
@@ -1692,6 +1730,15 @@ export function createV2ThreadController(
       });
       if (!isLive(live)) return;
       dispatch({ type: "activity_resolved", activity, revision });
+      // Hydration just read auxiliary + history fresh: reuse this probe
+      // result for the settle decision instead of re-reading.
+      if (activity === "not-running") {
+        void settleFromProbe(live, revision, "hydration", true).catch((cause: unknown) => {
+          logger.warn("opencode", "runtime.hydration_settle_failed", {
+            errorType: cause instanceof Error ? cause.name : typeof cause,
+          });
+        });
+      }
     } catch (error) {
       if (!isLive(live)) return;
       logger.warn("opencode", "runtime.activity_check_failed", {
@@ -1699,6 +1746,319 @@ export function createV2ThreadController(
       });
       dispatch({ type: "activity_resolved", activity: "unknown", revision });
     }
+  }
+
+  /**
+   * Serializes authoritative reads (probe, auxiliary resync, lifecycle
+   * reconcile) through one slot: a task queued behind another runs after
+   * it settles, never concurrently. Rejection resumes the queue.
+   */
+  function serializeAuthoritative<T>(task: () => Promise<T>): Promise<T> {
+    const run = (authoritativeInFlight ?? Promise.resolve()).then(task, task);
+    authoritativeInFlight = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  function hasPendingUserPrompt(): boolean {
+    return state.permissions.length > 0 || state.forms.length > 0;
+  }
+
+  /**
+   * Blocking cancellation intents: requested/target-resolved/dispatching
+   * (not yet dispatched). `pending-confirmation`/`unknown` intents have
+   * already been dispatched — the probe IS their confirmation path, so
+   * they must not block settle (settle never clears intents either way).
+   */
+  function hasBlockingCancellationIntent(): boolean {
+    return Object.values(cancellationFacts.getSnapshot().intentsById).some(
+      (intent) =>
+        intent.state === "requested" ||
+        intent.state === "target-resolved" ||
+        intent.state === "dispatching",
+    );
+  }
+
+  function isAssistantMessageIncomplete(messageId: string | null): boolean {
+    if (!messageId) return false;
+    const message = state.messages[messageId];
+    if (!message) return false;
+    return message.parts.some((part) => {
+      if (part.kind === "text" || part.kind === "reasoning") return part.status === "streaming";
+      if (part.kind === "tool") return part.status === "running" || part.status === "pending";
+      return false;
+    });
+  }
+
+  /**
+   * History re-read for reconcile: same commit as refresh, minus the
+   * load-state churn (`load_started`/`load_completed` are hydration's).
+   * Live events during the read are already applied and protected by the
+   * touched-merge; buffered replay is a no-op off-hydration but kept for
+   * parity with the hydration commit sequence.
+   */
+  async function reconcileHistory(
+    live: Attempt,
+    generation: OpenCodeV2Generation,
+  ): Promise<boolean> {
+    const held = beginHistoryReadScope();
+    const boundary = pipeline.beginHistoryRead();
+    const snapshot = await history.read(generation, live.signals.connectionSignal);
+    if (!isLive(live)) return false;
+    const committed = history.commit(snapshot, historyMerge(held));
+    const covered = coveredTextPartIds(committed);
+    for (const entry of pipeline.bufferedEntries()) {
+      if (!shouldReplayBuffered(entry, boundary, covered)) continue;
+      dispatch({ type: "v2_event", event: entry.event, mode: "observe-and-apply", replayed: true });
+    }
+    return true;
+  }
+
+  /**
+   * Settle tail shared by probe-driven reconcile and hydration reuse:
+   * guards re-checked at apply time, then idle vs interrupted from the
+   * refreshed history. `expectedRevision` is the activity revision after
+   * the probe dispatch (hydration's `activity_resolved` does not bump;
+   * `activity_probed` does).
+   */
+  async function settleFromProbe(
+    live: Attempt,
+    expectedRevision: number,
+    reason: string,
+    readsFresh: boolean,
+  ): Promise<void> {
+    const generation = live.generation;
+    if (!generation) return;
+    if (hasPendingUserPrompt() || hasBlockingCancellationIntent()) return;
+    // Capture live incompleteness BEFORE the history re-read: snapshot
+    // text parts are always projected "complete", so after the refresh
+    // only the pre-read live parts (and the snapshot's own completion
+    // time) can tell an interrupted turn from a finished one.
+    const findLastAssistantId = (): string | null =>
+      [...state.messageOrder]
+        .reverse()
+        .map((id) => state.messages[id])
+        .find((m) => m?.role === "assistant")?.id ?? null;
+    const preExec = state.execution;
+    const preBoundId =
+      preExec.type === "streaming" || preExec.type === "executing"
+        ? preExec.assistantMessageId
+        : null;
+    const preTargetId = preBoundId ?? findLastAssistantId();
+    const preIncomplete = isAssistantMessageIncomplete(preTargetId);
+    if (!readsFresh) {
+      if (Date.now() - lastAuxiliarySyncAt > cfg.reconcileAuxFreshMs) {
+        const auxiliary = await loadAuxiliary(generation).catch(() => null);
+        if (!isLive(live)) return;
+        if (!auxiliary) return;
+        applyAuxiliary(auxiliary);
+      }
+      let ok = false;
+      try {
+        ok = await reconcileHistory(live, generation);
+      } catch (error) {
+        // History failure does NOT settle: keep current state (spinner
+        // stays) rather than guessing idle/interrupted from a stale read.
+        logger.warn("opencode", "runtime.reconcile_history_failed", {
+          reason,
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+        return;
+      }
+      if (!ok) return;
+    }
+    if (!isLive(live)) return;
+    if (state.activityRevision !== expectedRevision) return;
+    // A stale probe whose dispatch was dropped must not settle: a live
+    // busy event may have bumped the revision to exactly expectedRevision
+    // while restoring "running" activity. Only a current not-running
+    // activity may settle.
+    if (state.activity !== "not-running") return;
+    if (hasPendingUserPrompt() || hasBlockingCancellationIntent()) return;
+
+    const evidence = {
+      serverEventId: null,
+      durableAggregateId: null,
+      durableSeq: null,
+      durableVersion: null,
+    };
+    const exec = state.execution;
+    const boundAssistantId =
+      exec.type === "streaming" || exec.type === "executing" ? exec.assistantMessageId : null;
+    const targetId = boundAssistantId ?? findLastAssistantId();
+
+    // Incomplete = live parts still open, or the refreshed snapshot's
+    // assistant message has no completion time (probe already proved
+    // not-running, so no-completion means interrupted, not success).
+    // A snapshot completion time always wins over stale live parts.
+    const targetMessage = targetId ? state.messages[targetId] : undefined;
+    const source = targetMessage?.source;
+    const sourceCompleted =
+      source?.type === "assistant" && "time" in source && source.time?.completed !== undefined;
+    const sourceIncomplete =
+      source?.type === "assistant" && "time" in source && source.time?.completed === undefined;
+    let incomplete = isAssistantMessageIncomplete(targetId);
+    if (
+      !sourceCompleted &&
+      sourceIncomplete &&
+      (readsFresh || (preIncomplete && targetId === preTargetId))
+    ) {
+      incomplete = true;
+    }
+    if (sourceCompleted) incomplete = false;
+
+    if (incomplete) {
+      const error: V2SafeError = {
+        kind: "unknown",
+        message: "OpenCode V2 execution ended without completing the response",
+      };
+      executionFacts.recordOutcome({
+        outcome: "interrupted",
+        attribution: "unattributed",
+        binding: { kind: "unbound" },
+        evidence,
+      });
+      // Terminal for this execution: clear the stop target so the
+      // projection stops reporting active work. (markSessionUnknown
+      // alone deliberately preserves activeExecution — that pin is for
+      // unknown activity, not for a settled interruption.)
+      executionFacts.clearActiveExecution();
+      executionFacts.markSessionUnknown(evidence);
+      dispatch({
+        type: "execution_reconciled",
+        outcome: "interrupted",
+        assistantMessageId: targetId,
+        error,
+      });
+      logger.warn("opencode", "runtime.execution_reconciled_interrupted", { reason });
+      return;
+    }
+    executionFacts.markSessionIdle(evidence);
+    dispatch({ type: "execution_reconciled", outcome: "idle", assistantMessageId: null });
+    logger.info("opencode", "runtime.execution_reconciled_idle", { reason });
+  }
+
+  /**
+   * Stale-running reconciliation: probe authoritative activity; only a
+   * definitive `not-running` (with fresh reads and clean guards) settles.
+   * Unknown/failed probes keep current state. One probe in flight;
+   * concurrent triggers join it.
+   */
+  async function reconcileStaleExecution(reason: string): Promise<void> {
+    if (disposed || !deps) return;
+    if (reconcileInFlight) return reconcileInFlight;
+    // Nothing active to reconcile (e.g. a post-cancel probe landing
+    // after a silence settle already finished the turn).
+    if (!projection.hasActiveSessionWork) return;
+    const live = currentAttempt;
+    if (!live?.generation || live.hydrating) return;
+    const revisionAtStart = state.activityRevision;
+    reconcileInFlight = serializeAuthoritative(async () => {
+      let activity: V2ActivityState;
+      try {
+        activity = await deps.fetchActivity({
+          conversationId: deps.conversationId,
+          sessionId: client.sessionId,
+          signal: live.signals.connectionSignal,
+        });
+      } catch (error) {
+        if (!isLive(live)) return;
+        logger.warn("opencode", "runtime.activity_probe_failed", {
+          reason,
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+        dispatch({ type: "activity_probed", activity: "unknown", revision: revisionAtStart });
+        return;
+      }
+      if (!isLive(live)) return;
+      dispatch({ type: "activity_probed", activity, revision: revisionAtStart });
+      if (activity !== "not-running") return;
+      // Dropped (stale-revision) dispatch: activity was not recorded.
+      if (state.activity !== "not-running" || state.activityRevision !== revisionAtStart + 1) {
+        return;
+      }
+      await settleFromProbe(live, revisionAtStart + 1, reason, false);
+    });
+    try {
+      await reconcileInFlight;
+    } catch (error) {
+      logger.warn("opencode", "runtime.reconcile_failed", {
+        reason,
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
+    } finally {
+      reconcileInFlight = null;
+    }
+  }
+
+  function armSilenceTimer(): void {
+    if (disposed) return;
+    if (silenceTimer) clearTimeout(silenceTimer);
+    silenceTimer = null;
+    if (!projection.hasActiveSessionWork) return;
+    const delays = cfg.reconcileSilenceDelaysMs;
+    const delay = delays[Math.min(silenceBackoffIndex, delays.length - 1)] ?? 20_000;
+    silenceTimer = setTimeout(() => {
+      silenceTimer = null;
+      if (disposed) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        armSilenceTimer();
+        return;
+      }
+      if (!projection.hasActiveSessionWork) return;
+      silenceBackoffIndex = Math.min(silenceBackoffIndex + 1, delays.length - 1);
+      void reconcileStaleExecution("silence");
+      armSilenceTimer();
+    }, delay);
+  }
+
+  /** Any applied turn event proves the stream is alive: reset backoff. */
+  function noteTurnEvent(): void {
+    lastTurnEventAt = Date.now();
+    silenceBackoffIndex = 0;
+    armSilenceTimer();
+  }
+
+  function maybeProbeOnWake(): void {
+    if (disposed || reconcileInFlight) return;
+    if (!projection.hasActiveSessionWork) return;
+    const firstDelay = cfg.reconcileSilenceDelaysMs[0] ?? 20_000;
+    if (Date.now() - lastTurnEventAt < firstDelay) return;
+    void reconcileStaleExecution("wake");
+  }
+
+  function onWakeVisibility(): void {
+    if (document.visibilityState === "visible") maybeProbeOnWake();
+  }
+  function onWakePageShow(event: PageTransitionEvent): void {
+    if (event.persisted) maybeProbeOnWake();
+  }
+
+  function installWakeListeners(): void {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", onWakeVisibility);
+    window.addEventListener("focus", maybeProbeOnWake);
+    window.addEventListener("pageshow", onWakePageShow);
+    window.addEventListener("online", maybeProbeOnWake);
+  }
+
+  function removeWakeListeners(): void {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    document.removeEventListener("visibilitychange", onWakeVisibility);
+    window.removeEventListener("focus", maybeProbeOnWake);
+    window.removeEventListener("pageshow", onWakePageShow);
+    window.removeEventListener("online", maybeProbeOnWake);
+  }
+
+  function schedulePostCancelProbe(): void {
+    if (disposed) return;
+    const timer = setTimeout(() => {
+      postCancelTimers.delete(timer);
+      void reconcileStaleExecution("cancel");
+    }, cfg.postCancelProbeDelayMs);
+    postCancelTimers.add(timer);
   }
 
   /**
@@ -2239,6 +2599,10 @@ export function createV2ThreadController(
    * evidence.
    */
   async function reconcileLifecycleOnce(): Promise<boolean> {
+    return serializeAuthoritative(() => reconcileLifecycleOnceInner());
+  }
+
+  async function reconcileLifecycleOnceInner(): Promise<boolean> {
     if (disposed) return false;
     const live = currentAttempt;
     const generation = live?.generation ?? null;
@@ -2648,6 +3012,7 @@ export function createV2ThreadController(
     });
     publish();
     await dispatchExecutionStop(intentId);
+    schedulePostCancelProbe();
   }
 
   async function stopSession(): Promise<void> {
@@ -2669,6 +3034,7 @@ export function createV2ThreadController(
     });
     publish();
     await dispatchExecutionStop(intentId);
+    schedulePostCancelProbe();
   }
 
   async function cancelQueuedPrompt(promptId: string): Promise<void> {
@@ -2993,6 +3359,11 @@ export function createV2ThreadController(
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    if (silenceTimer) clearTimeout(silenceTimer);
+    silenceTimer = null;
+    for (const timer of postCancelTimers) clearTimeout(timer);
+    postCancelTimers.clear();
+    removeWakeListeners();
     pipeline.dispose();
     // Retiring the current attempt rejects its readiness with the superseded
     // sentinel; `awaitReady` then finds a disposed runtime and reports it.
@@ -3002,6 +3373,7 @@ export function createV2ThreadController(
     prompts.disposeAll();
     listeners.clear();
   }
+  installWakeListeners();
   return {
     getState: () => state,
     getProjection: () => projection,

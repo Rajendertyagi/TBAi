@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { FormInfo, PermissionRequest } from "@opencode/client";
 import { projectLifecycle } from "@web/features/opencode/sync/lifecycleProjection.ts";
 import { createInitialV2ThreadState } from "@web/features/opencode/v2Events.ts";
 
@@ -150,5 +151,46 @@ describe("lifecycleProjection", () => {
     const projection = projectLifecycle(input);
     expect(projection.pendingLifecycle.submissionPending).toBe(true);
     expect(projection.pendingLifecycle.cancellationPending).toBe(true);
+  });
+
+  it("derives waitingForUser from pending permissions and keeps Stop available", () => {
+    const input = baseInput();
+    input.execution = { ...input.execution, activity: "active", activeExecution: null };
+    const permission: PermissionRequest = {
+      id: "perm_1",
+      sessionID: sessionId,
+      action: "bash",
+      resources: [],
+      save: [],
+      source: { type: "tool", messageID: "assistant-1", id: "tool-1" },
+    };
+    input.thread = { ...input.thread, permissions: [permission] };
+    const projection = projectLifecycle(input);
+    expect(projection.waitingForUser).toBe(true);
+    expect(projection.primaryStatus).toBe("waiting-for-approval");
+    expect(projection.hasActiveSessionWork).toBe(true);
+    // No bound execution, but a prompt is pending: session-wide Stop.
+    expect(projection.composerStopAvailable).toBe(true);
+    expect(projection.composerStopOperation).toMatchObject({
+      kind: "stop-current-execution",
+      scope: "session-wide",
+      promptId: null,
+    });
+  });
+
+  it("derives waiting-for-question from pending forms", () => {
+    const input = baseInput();
+    input.execution = { ...input.execution, activity: "active", activeExecution: null };
+    const form: FormInfo = {
+      id: "form_1",
+      sessionID: sessionId,
+      title: "Q",
+      fields: [{ key: "answer", type: "string" }],
+    };
+    input.thread = { ...input.thread, forms: [form] };
+    const projection = projectLifecycle(input);
+    expect(projection.waitingForUser).toBe(true);
+    expect(projection.primaryStatus).toBe("waiting-for-question");
+    expect(projection.composerStopAvailable).toBe(true);
   });
 });

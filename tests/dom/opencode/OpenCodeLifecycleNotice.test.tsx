@@ -36,6 +36,7 @@ function baseProjection(overrides: Partial<V2LifecycleProjection> = {}): V2Lifec
     composerStopAvailable: false,
     composerStopOperation: { kind: "none" },
     hasActiveSessionWork: false,
+    waitingForUser: false,
     lastOutcome: {
       outcome: "none",
       attribution: "unattributed",

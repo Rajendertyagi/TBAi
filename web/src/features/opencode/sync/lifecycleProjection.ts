@@ -62,6 +62,12 @@ export interface V2LifecycleProjection {
   /** Actual session execution activity. */
   readonly hasActiveSessionWork: boolean;
   /**
+   * A permission or form is pending the reader. The session is still
+   * active work (blocked on the user), never idle — and Stop must stay
+   * available while a prompt is pending.
+   */
+  readonly waitingForUser: boolean;
+  /**
    * The last server-evidenced execution outcome. Surfaced so the activity
    * projection can publish a terminal state from authoritative evidence only —
    * never inferred from an idle projection. `outcome: "none"` means no verdict.
@@ -137,20 +143,33 @@ export function projectLifecycle(input: V2LifecycleProjectionInput): V2Lifecycle
   const hasActiveSessionWork =
     execution.activity === "active" || execution.activeExecution !== null;
 
+  const waitingForUser = thread.permissions.length > 0 || thread.forms.length > 0;
+
   // Composer Stop is available only for a safely identified active execution with
   // an explicit stop-current-execution operation. It never cancels queued prompts.
+  // While a prompt is pending the reader must always be able to stop, even
+  // when no execution is bound yet — session-wide stop covers that case.
   const active = execution.activeExecution;
-  const composerStopAvailable = hasActiveSessionWork && active !== null;
+  const composerStopAvailable = hasActiveSessionWork && (active !== null || waitingForUser);
   const composerStopOperation: V2ComposerStopOperation = composerStopAvailable
-    ? {
-        kind: "stop-current-execution",
-        intentId: null,
-        promptId: active.binding.kind === "prompt-correlated" ? active.binding.promptId : null,
-        inboxId: active.binding.kind === "prompt-correlated" ? active.binding.inboxId : null,
-        assistantMessageId:
-          active.binding.kind === "prompt-correlated" ? active.binding.assistantMessageId : null,
-        scope: active.binding.kind === "prompt-correlated" ? "prompt-associated" : "session-wide",
-      }
+    ? active
+      ? {
+          kind: "stop-current-execution",
+          intentId: null,
+          promptId: active.binding.kind === "prompt-correlated" ? active.binding.promptId : null,
+          inboxId: active.binding.kind === "prompt-correlated" ? active.binding.inboxId : null,
+          assistantMessageId:
+            active.binding.kind === "prompt-correlated" ? active.binding.assistantMessageId : null,
+          scope: active.binding.kind === "prompt-correlated" ? "prompt-associated" : "session-wide",
+        }
+      : {
+          kind: "stop-current-execution",
+          intentId: null,
+          promptId: null,
+          inboxId: null,
+          assistantMessageId: null,
+          scope: "session-wide",
+        }
     : { kind: "none" };
 
   const queuedPromptActions: V2QueuedPromptAction[] = prompts.records
@@ -197,6 +216,8 @@ export function projectLifecycle(input: V2LifecycleProjectionInput): V2Lifecycle
   else if (prompts.capacity.backpressure) primaryStatus = "capacity";
   else if (cancellationPending) primaryStatus = "cancelling";
   else if (submissionPending) primaryStatus = "submitting";
+  else if (waitingForUser)
+    primaryStatus = thread.permissions.length > 0 ? "waiting-for-approval" : "waiting-for-question";
   else if (hasActiveSessionWork) primaryStatus = active?.phase ?? "executing";
 
   const detail = health.degraded ? "lifecycle-degraded" : reasons.join(", ");
@@ -207,6 +228,7 @@ export function projectLifecycle(input: V2LifecycleProjectionInput): V2Lifecycle
     composerStopAvailable,
     composerStopOperation,
     hasActiveSessionWork,
+    waitingForUser,
     lastOutcome: execution.lastOutcome,
     pendingLifecycle: {
       submissionPending,

@@ -1012,6 +1012,44 @@ function reduceAction(state: V2ThreadState, action: V2ThreadAction): V2ThreadSta
       return action.revision === state.activityRevision
         ? { ...state, activity: action.activity }
         : state;
+    case "activity_probed":
+      // A failed/unknown probe KEEPS current state (never wipes to
+      // unknown), and a stale-revision probe is discarded. `running`
+      // establishes activity; `not-running` records it and bumps the
+      // revision — the settle itself is `execution_reconciled`, applied
+      // by the controller only after fresh auxiliary/history reads.
+      if (action.revision !== state.activityRevision || action.activity === "unknown") {
+        return state;
+      }
+      return withActivity(state, action.activity);
+    case "execution_reconciled": {
+      if (action.outcome === "idle") {
+        const observed = withActivity(withRetryCleared(state), "not-running");
+        return isTerminalExecution(state.execution)
+          ? observed
+          : { ...observed, execution: { type: "idle" } };
+      }
+      const observed = withActivity(withRetryCleared(state), "unknown");
+      if (isTerminalExecution(state.execution)) return observed;
+      const mappedErr = action.error ?? {
+        kind: "unknown" as const,
+        message: "OpenCode V2 execution was interrupted",
+      };
+      let nextState = observed;
+      if (action.assistantMessageId) {
+        const msg = getMessage(observed, action.assistantMessageId);
+        nextState = withMessage(observed, { ...msg, error: mappedErr });
+      }
+      return {
+        ...nextState,
+        execution: {
+          type: "error",
+          userMessageId: currentUserAndInbox(state).userMessageId,
+          assistantMessageId: action.assistantMessageId,
+          error: mappedErr,
+        },
+      };
+    }
     case "load_completed":
       return { ...state, load: { type: "ready" } };
     case "load_failed":

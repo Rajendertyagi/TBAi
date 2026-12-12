@@ -373,6 +373,28 @@ export type V2ThreadAction =
       /** The activity revision captured when the read started. */
       readonly revision: number;
     }
+  /**
+   * One authoritative activity probe (stale-running reconciliation).
+   * Unlike `activity_resolved`, an `unknown` result is a NO-OP: a failed
+   * probe must keep current state, never wipe it to unknown.
+   */
+  | {
+      readonly type: "activity_probed";
+      readonly activity: V2ActivityState;
+      /** The activity revision captured when the probe started. */
+      readonly revision: number;
+    }
+  /**
+   * Authoritative settle after a not-running probe plus fresh reads:
+   * `idle` when the refreshed history shows a completed turn,
+   * `interrupted` when the last assistant message is still incomplete.
+   */
+  | {
+      readonly type: "execution_reconciled";
+      readonly outcome: "idle" | "interrupted";
+      readonly assistantMessageId: string | null;
+      readonly error?: V2SafeError;
+    }
   | { readonly type: "session_hydrated"; readonly session: SessionInfo }
   | {
       readonly type: "desired_selection_changed";

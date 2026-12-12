@@ -40,17 +40,37 @@ export const OPENCODE_V2_READY_TIMEOUT_MS = 20_000;
  * How long the event stream may be completely silent before it is considered
  * dead and reconnected.
  *
- * The 2.1.2 server - the binary this interval was measured on - sends an SSE
- * keepalive comment every 15 seconds on `/api/event`, and the official client
- * reports every chunk, so 30 seconds is two missed heartbeats. The 2.2.0 pin
- * has not been re-measured for this interval. Silence, not "no events": an
- * idle session legitimately delivers no events for hours.
+ * Measured heartbeat: the pinned server's `/api/event` handler ticks every
+ * 15 seconds (`Stream.tick("15 seconds")` upstream, verified in the
+ * 2026-10-20 remediation study U13; the 2.1.2 binary measured the same
+ * 15s keepalive). The watchdog is set to ~3x that heartbeat (45s = three
+ * missed ticks) so a single slow tick under load cannot false-trigger a
+ * reconnect, while a genuinely dead stream is still detected promptly.
+ * Silence, not "no events": an idle session legitimately delivers no
+ * events for hours — keepalives are stream activity and reset this timer.
  *
  * It must stay ABOVE `OPENCODE_V2_READY_TIMEOUT_MS`. A stream that is merely
  * quiet during a slow hydration must not be torn down while the caller still
  * has budget left; the caller reports its own timeout first.
  */
-export const OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS = 30_000;
+export const OPENCODE_V2_STREAM_IDLE_TIMEOUT_MS = 45_000;
+/**
+ * Turn-silence reconcile backoff (stale-running recovery).
+ *
+ * OpenCode's SSE is live-only (no replay): a missed terminal event leaves
+ * the UI "running" forever. When turn events stop while the session still
+ * reads active, the controller probes authoritative activity after these
+ * delays (reset on any turn event or reconnect). First probe at 20s —
+ * long enough that a merely slow stream is never probed, short enough
+ * that a stuck spinner self-heals without a refresh.
+ */
+export const OPENCODE_V2_RECONCILE_SILENCE_DELAYS_MS: readonly number[] = [
+  20_000, 30_000, 60_000, 120_000,
+];
+/** How fresh an auxiliary snapshot must be for reconcile to skip re-reading it. */
+export const OPENCODE_V2_RECONCILE_AUX_FRESH_MS = 30_000;
+/** Delay before the post-cancel activity probe (interrupt needs a beat to land). */
+export const OPENCODE_V2_POST_CANCEL_PROBE_DELAY_MS = 1_000;
 /**
  * How long a send waits for the server to admit the prompt.
  *

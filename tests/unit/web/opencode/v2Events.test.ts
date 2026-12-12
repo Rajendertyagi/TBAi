@@ -1001,3 +1001,117 @@ describe("V2 tool timing", () => {
     }
   });
 });
+
+describe("activity_probed / execution_reconciled (stale-running recovery)", () => {
+  const runningState = () => {
+    const base = createInitialV2ThreadState(SESSION_ID);
+    return {
+      ...base,
+      activity: "running" as const,
+      retry: {
+        attempt: 1,
+        next: 12345,
+        error: { kind: "network" as const, message: "retrying" },
+      },
+      execution: {
+        type: "streaming" as const,
+        userMessageId: "user-1",
+        inboxId: "inbox-1",
+        assistantMessageId: ASSISTANT_MESSAGE_ID,
+      },
+      messages: {
+        [ASSISTANT_MESSAGE_ID]: {
+          id: ASSISTANT_MESSAGE_ID,
+          parentId: "user-1",
+          role: "assistant" as const,
+          createdAt: 10,
+          parts: [
+            {
+              kind: "text" as const,
+              id: "prt_1",
+              order: 0,
+              value: "partial",
+              status: "streaming" as const,
+            },
+          ],
+          source: null,
+        },
+      },
+      messageOrder: [ASSISTANT_MESSAGE_ID],
+    };
+  };
+
+  it("ignores an unknown probe (keeps current state, never wipes)", () => {
+    const state = runningState();
+    const next = reduceV2ThreadState(state, {
+      type: "activity_probed",
+      activity: "unknown",
+      revision: state.activityRevision,
+    });
+    expect(next).toBe(state);
+  });
+
+  it("ignores a stale-revision probe", () => {
+    const state = runningState();
+    const next = reduceV2ThreadState(state, {
+      type: "activity_probed",
+      activity: "not-running",
+      revision: state.activityRevision + 5,
+    });
+    expect(next).toBe(state);
+  });
+
+  it("running probe establishes activity and bumps revision, execution untouched", () => {
+    const state = { ...runningState(), activity: "unknown" as const };
+    const next = reduceV2ThreadState(state, {
+      type: "activity_probed",
+      activity: "running",
+      revision: state.activityRevision,
+    });
+    expect(next.activity).toBe("running");
+    expect(next.activityRevision).toBe(state.activityRevision + 1);
+    expect(next.execution).toEqual(state.execution);
+  });
+
+  it("not-running probe records activity without settling execution", () => {
+    const state = runningState();
+    const next = reduceV2ThreadState(state, {
+      type: "activity_probed",
+      activity: "not-running",
+      revision: state.activityRevision,
+    });
+    expect(next.activity).toBe("not-running");
+    expect(next.execution).toEqual(state.execution);
+  });
+
+  it("execution_reconciled idle clears execution, activity, and retry", () => {
+    const state = runningState();
+    const next = reduceV2ThreadState(state, {
+      type: "execution_reconciled",
+      outcome: "idle",
+      assistantMessageId: null,
+    });
+    expect(next.execution).toEqual({ type: "idle" });
+    expect(next.activity).toBe("not-running");
+    expect(next.retry).toBeNull();
+  });
+
+  it("execution_reconciled interrupted maps error state and marks the message", () => {
+    const state = runningState();
+    const error: V2SafeError = { kind: "unknown", message: "ended without completing" };
+    const next = reduceV2ThreadState(state, {
+      type: "execution_reconciled",
+      outcome: "interrupted",
+      assistantMessageId: ASSISTANT_MESSAGE_ID,
+      error,
+    });
+    expect(next.activity).toBe("unknown");
+    expect(next.execution).toEqual({
+      type: "error",
+      userMessageId: "user-1",
+      assistantMessageId: ASSISTANT_MESSAGE_ID,
+      error,
+    });
+    expect(next.messages[ASSISTANT_MESSAGE_ID]?.error).toEqual(error);
+  });
+});
