@@ -90,6 +90,29 @@ async function mountText(text: string): Promise<Mounted> {
 }
 
 describe("production math rendering", () => {
+  it("renders a tight $...$ formula longer than the trigger overlap window", async () => {
+    // Streamed in chunks: the closing dollar arrives long after the opening
+    // one left the 64-char window, so only the remembered pairing can trigger
+    // the engine. Runs first in this file so math starts from idle.
+    const formula = "x".repeat(120);
+    const chunks = [
+      `Value $${formula.slice(0, 20)}`,
+      formula.slice(20, 60),
+      formula.slice(60, 100),
+      formula.slice(100),
+      "$ here.",
+    ];
+    let text = chunks[0];
+    const entry = await mountText(text);
+    for (const chunk of chunks.slice(1)) {
+      text += chunk;
+      await act(async () => {
+        entry.root.render(<Scene text={text} />);
+      });
+    }
+    expect(await waitFor(() => entry.container.querySelectorAll(".katex").length >= 1)).toBe(true);
+  }, 30000);
+
   it("keeps currency and loose dollars literal (control proves engine alive)", async () => {
     const text = [
       "Price $9.99 today.",

@@ -363,21 +363,29 @@ describe("stale-running recovery reaches the runtime", () => {
   }, 30000);
 
   it("settles the cancelled turn as interrupted, never as a fake success", async () => {
-    const harness = createHarness(async (call) => (call === 1 ? "running" : "not-running"), {
-      historyList: async () => ({
-        data: [
-          {
-            id: LIVE_ASSISTANT_MESSAGE_ID,
-            time: { created: 20 },
-            type: "assistant" as const,
-            agent: "build",
-            model: { id: "test-model", providerID: "test-provider" },
-            content: [{ type: "text" as const, text: "" }],
-          },
-        ],
-        cursor: {},
-      }),
-    });
+    const harness = createHarness(
+      async (call) => (call === 1 ? "running" : "not-running"),
+      {
+        historyList: async () => ({
+          data: [
+            {
+              id: LIVE_ASSISTANT_MESSAGE_ID,
+              time: { created: 20 },
+              type: "assistant" as const,
+              agent: "build",
+              model: { id: "test-model", providerID: "test-provider" },
+              content: [{ type: "text" as const, text: "" }],
+            },
+          ],
+          cursor: {},
+        }),
+      },
+      // The settle under test is the POST-CANCEL probe. A short silence delay
+      // would let the silence probe settle the turn before the test can even
+      // observe it running - the outcome would depend on scheduling, not on
+      // cancellation.
+      { reconcileSilenceDelaysMs: [5000] },
+    );
     try {
       const scene = await startRunningTurn(harness);
       act(() => {

@@ -125,6 +125,10 @@ on parity evidence for stale-SVG retention and zoom quality. See §5.
   ~65 ms warm for a first fence (`streamdownEngines.ts:107-113`); the Shiki plugin's
   5,000-entry LRU only helps after first use. Dropping warmup re-adds ~170 ms to the
   first fence unless re-measured.
+  **Decision (2026-12-12, loader phase `d16b351`): warmup is dropped.** The ~170-235 ms
+  cold first-fence cost is accepted, not re-measured; it is paid once per process and
+  only when a fence appears before the warm path. Revisit only with a fresh measurement
+  showing the cost is user-visible.
 - **Tests:** `streamdown-engines.test.ts`, `streamdown-loader-recovery.test.tsx`,
   `streamdown-math.test.tsx` → one integration suite; keep the error/retry and
   stable-identity cases.

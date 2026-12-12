@@ -170,6 +170,16 @@ describe("loader error/retry state machine", () => {
     expect(mathCreateCalls).toBe(2);
   }, 30000);
 
+  it("hands a settled engine to a new message without a new load", async () => {
+    // Math is ready from the previous case; a new message needing it renders
+    // the plugin on its first render, with no trigger scan and no factory call.
+    const entry = await mountProbe("$$z^2$$");
+    expect(entry.container.querySelector("[data-plugins]")?.getAttribute("data-plugins")).toContain(
+      "math",
+    );
+    expect(mathCreateCalls).toBe(2);
+  }, 30000);
+
   it("keeps the plugins object identity across a re-render that changes no engine", async () => {
     const entry = await mountProbe("```ts\nconst a = 1;\n```");
     // Let both engines reach their final state for this file (code errored out
