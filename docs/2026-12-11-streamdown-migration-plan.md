@@ -54,7 +54,8 @@ assistant text rendering: `web/src/components/assistant-ui/elements/markdown-tex
   `codeBlockMaxHeight`, and `lineNumbers` are inert under adapter wiring
   (they live in the bypassed core `CodeComponent`) — not presented as
   controls. Table/mermaid controls are the custom renderers' own;
-  evaluated in Phase 0.
+  mermaid controls evaluated in Phase 0/4, table controls NOT evaluated
+  (recorded in Phase 4 — no table controls implemented).
 - D5 (streaming feel): native `animated` + `caret="block"`; drop `smooth`
   typewriter and `dot.css` pulse.
 - D6 (link routing + security): **custom `a` owns routing** (audit A1:
@@ -463,8 +464,9 @@ Phase 0 starts from this state.
   nodes bypass source parsing). Idempotent by construction: existing
   math is already `math`/`inlineMath` nodes, not text.
   **Composition (audit round 4 MAJOR):** passing `remarkPlugins` to
-  Streamdown *replaces* its defaults — compose explicitly:
-  `remarkPlugins={[...Object.values(defaultRemarkPlugins), rewritePlugin]}`
+  Streamdown *replaces* its defaults — compose explicitly, gated on
+  math-engine readiness (delimiters stay literal until KaTeX can render
+  them): `remarkPlugins={plugins.math ? [...Object.values(defaultRemarkPlugins), rewritePlugin] : [...Object.values(defaultRemarkPlugins)]}`
   (`defaultRemarkPlugins` is exported by `streamdown`), preserving GFM
   and codeMeta. The rewrite plugin is module-scope (stable identity).
 - KaTeX fonts verified in packaged build.
@@ -557,8 +559,9 @@ inventory above); verify `OmittedContent` re-export consumers in
 `code-budget.tsx` still exist or remove the re-export. (The former
 `ime.guard` zoom-overlay item is dropped: the referenced test is an
 unrelated ModelOptionList guard and the old overlay had no IME guard;
-Escape/focus-trap behavior is preserved in the new renderer and covered
-by its DOM tests.)
+Escape/focus-trap behavior is preserved in the new renderer (ported
+verbatim); coverage is an e2e close-button test only — no DOM
+Escape/focus-trap test exists.)
 
 ### Phase 6 — Streaming tuning + whole-chat streaming audit
 
@@ -924,8 +927,9 @@ Deeper study (core + react package READMEs, 2026-12-12):
   `{ result, newPatches }` so partial trees render as patches arrive.
   `compileSpecStream` for a stored message.
 - **Inline mode** (`createJsonRenderTransform`) splits a MIXED stream
-  into text and spec data parts - directly relevant to streaming a
-  fence: prose stays text, the spec block becomes UI.
+  into text and spec data parts. Dropped for the fence path per
+  resolved decision 6 (server-side AI SDK splitter, Direct only); the
+  fence uses client-side `createSpecStreamCompiler`.
 - **Repair/validation utilities**: `validateSpec`, `autoFixSpec`
   (lossy vs lossless fix classification), `formatSpecIssues` - use
   these for fence claiming and keeping the last good tree.
@@ -1052,8 +1056,7 @@ Phase 1 checklist (consolidated 2026-12-12):
   valid -> final render; invalid -> error card with issues + source,
   keeping the last good tree above it. **This block is authoritative
   for the claim rule** — earlier strict-per-tick statements in this
-  entry are superseded by it. The CORRECTED block is authoritative for
-  the claim rule.
+  entry are superseded by it.
 - Tests: unit (catalog, fence claim, partial stream, last-good);
   DOM through `MarkdownText` (`json`/`jsonl` never claimed, tabs/filters
   work, error state on bad spec); e2e (streamed spec).

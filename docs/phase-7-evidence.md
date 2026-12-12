@@ -92,6 +92,25 @@ manual by design).
   budget (828,341 B by zlib = +8.47%); the variance does not affect
   the gate outcome.
 
+## Final fix round (re-audit, 2026-12-12)
+
+Verification re-run with real counts (supersedes stale figures above):
+`bun run typecheck` **exit 0**; `bun run lint` **exit 0** (1343 files);
+`bun run test:dom` **934 pass / 0 fail** (107 files — the earlier 939
+included the since-deleted DOM spike's 10 tests, offset by later
+additions); targeted unit (math-rewrite + zoom-math + markdown-text
+guard + engines + orphan gate) **59 pass / 0 fail**; `bun run build:web`
+exit 0. Fixes: timeout-wins-over-prefix-retention in the highlighter
+(N1, with DOM regression case), attached color probe, math-rewrite
+gating on engine readiness, errored-engine cursor retry, un-exported
+internals, named zoom/idle constants, deferred object-URL revoke,
+strengthened stable-prefix/caret tests, transcript header rewrite,
+plan reconciliations (claim rule authority, charts, junctions,
+trigger-scan cost, ime.guard drop, table-controls record, status line,
+json-render module path + streaming signal, stale abort line removed),
+json-render ADR in `decisions.md`, spike disposition (DOM spike
+deleted as superseded; e2e spike kept as documented exception).
+
 ## Remaining open items
 
 - Manual checklist execution (user).
