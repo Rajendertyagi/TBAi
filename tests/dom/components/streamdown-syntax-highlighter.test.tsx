@@ -26,6 +26,13 @@ import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-tex
 import { SyntaxHighlighterWithPlugin } from "@web/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx";
 import { toolsConfig } from "@web/config/tools";
 
+/** Fake-plugin types derived from the production seam — no casts. */
+type FakePlugin = NonNullable<
+  React.ComponentProps<typeof SyntaxHighlighterWithPlugin>["pluginOverride"]
+>;
+type HighlightCallback = NonNullable<Parameters<FakePlugin["highlight"]>[1]>;
+type HighlightResultForTest = Parameters<HighlightCallback>[0];
+
 function TextPart() {
   return <MarkdownText />;
 }
@@ -146,6 +153,75 @@ describe("production SyntaxHighlighter through MarkdownText", () => {
   }, 30000);
 });
 
+describe("SyntaxHighlighter streaming prefix retention (M1)", () => {
+  const PlainPre: FC<Record<string, unknown>> = (props) => <pre {...props} />;
+  const PlainCode: FC<Record<string, unknown>> = (props) => <code {...props} />;
+
+  it("keeps coloured token spans across deltas (never regresses to plain text)", async () => {
+    const callbacks: HighlightCallback[] = [];
+    const capturingPlugin = {
+      name: "shiki" as const,
+      type: "code-highlighter" as const,
+      getSupportedLanguages: () => [],
+      getThemes: (): ["github-light", "github-dark"] => ["github-light", "github-dark"],
+      supportsLanguage: () => true,
+      highlight: (_options: unknown, callback?: HighlightCallback) => {
+        if (callback) callbacks.push(callback);
+        return null;
+      },
+    };
+    const resultFor = (word: string): HighlightResultForTest => ({
+      tokens: [[{ content: word, color: "#111111", offset: 0 }]],
+      fg: "#111111",
+      bg: "#ffffff",
+    });
+    const render = (code: string) => (
+      <SyntaxHighlighterWithPlugin
+        code={code}
+        language="ts"
+        components={{ Pre: PlainPre, Code: PlainCode }}
+        pluginOverride={capturingPlugin}
+        highlightTimeoutMs={60000}
+      />
+    );
+
+    const { root, container } = await mount(render("const a = 1;"));
+    await act(async () => {
+      callbacks[0](resultFor("const"));
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="ready"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+    expect(container.querySelector("code span[style]")).not.toBeNull();
+
+    // Delta: code grows by prefix extension; new highlight still pending.
+    await act(async () => {
+      root.render(render("const a = 1;\nconst b = 2;"));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // Previous coloured result stays on screen — no plain-text frame.
+    expect(container.querySelector("code span[style]")).not.toBeNull();
+    expect(container.querySelector('[data-highlight-state="ready"]')).not.toBeNull();
+
+    // New result lands and replaces it.
+    await act(async () => {
+      callbacks[callbacks.length - 1](resultFor("const"));
+    });
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-highlight-state="ready"]') !== null,
+        10000,
+      ),
+    ).toBe(true);
+    expect(container.querySelector("code span[style]")?.textContent).toBe("const");
+  }, 30000);
+});
+
 describe("SyntaxHighlighter timeout fallback", () => {
   const PlainPre: FC<Record<string, unknown>> = (props) => <pre {...props} />;
   const PlainCode: FC<Record<string, unknown>> = (props) => <code {...props} />;
@@ -180,19 +256,19 @@ describe("SyntaxHighlighter timeout fallback", () => {
   }, 30000);
 
   it("accepts a late callback as an upgrade; ignores stale callbacks", async () => {
-    const callbacks: Array<(result: never) => void> = [];
+    const callbacks: HighlightCallback[] = [];
     const capturingPlugin = {
       name: "shiki" as const,
       type: "code-highlighter" as const,
       getSupportedLanguages: () => [],
       getThemes: (): ["github-light", "github-dark"] => ["github-light", "github-dark"],
       supportsLanguage: () => true,
-      highlight: (_options: unknown, callback?: (result: never) => void) => {
+      highlight: (_options: unknown, callback?: HighlightCallback) => {
         if (callback) callbacks.push(callback);
         return null;
       },
     };
-    const resultFor = (word: string) => ({
+    const resultFor = (word: string): HighlightResultForTest => ({
       tokens: [[{ content: word, color: "#111111", offset: 0 }]],
       fg: "#111111",
       bg: "#ffffff",
@@ -218,7 +294,7 @@ describe("SyntaxHighlighter timeout fallback", () => {
     ).toBe(true);
     expect(callbacks.length).toBeGreaterThanOrEqual(1);
     await act(async () => {
-      callbacks[0](resultFor("const") as never);
+      callbacks[0](resultFor("const"));
     });
     expect(
       await waitFor(
@@ -242,7 +318,7 @@ describe("SyntaxHighlighter timeout fallback", () => {
     });
     await waitFor(() => callbacks.length >= 2, 10000);
     await act(async () => {
-      callbacks[0](resultFor("STALE") as never);
+      callbacks[0](resultFor("STALE"));
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -252,7 +328,7 @@ describe("SyntaxHighlighter timeout fallback", () => {
 
     // The current callback lands normally.
     await act(async () => {
-      callbacks[callbacks.length - 1](resultFor("const") as never);
+      callbacks[callbacks.length - 1](resultFor("const"));
     });
     expect(
       await waitFor(

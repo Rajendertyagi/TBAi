@@ -31,7 +31,7 @@ interface MdastPosition {
   end: { offset: number };
 }
 
-interface MdastNode {
+export interface MdastNode {
   type: string;
   value?: string;
   children?: MdastNode[];

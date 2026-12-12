@@ -151,6 +151,17 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
     return { ...defaultComponents, ...stableComponents };
   }, [stableComponents]);
 
+  // The rewrite constructs math nodes only once the math engine (and its
+  // rehype half) is ready — before that, delimiters stay literal text
+  // instead of being stripped into unstyled code elements.
+  const remarkPlugins = useMemo(
+    () =>
+      plugins.math
+        ? [...Object.values(defaultRemarkPlugins), mathRewritePlugin]
+        : [...Object.values(defaultRemarkPlugins)],
+    [plugins.math],
+  );
+
   // D5: native `animated` + block caret replace the `smooth` typewriter and
   // the dot.css pulse. `defer` keeps urgent streaming work off the hot path.
   return (
@@ -167,7 +178,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
         allowedImagePrefixes: ["*"],
       }}
       dir="auto"
-      remarkPlugins={[...Object.values(defaultRemarkPlugins), mathRewritePlugin]}
+      remarkPlugins={remarkPlugins}
       plugins={plugins}
       shikiTheme={[...SHIKI_THEME]}
       components={markdownComponents}
@@ -184,6 +195,12 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
     if (!code || isCopied) return;
     copyToClipboard(code);
   };
+
+  // Mermaid blocks own their whole header surface (label, zoom, download,
+  // copy source, expand) in `streamdownMermaid.tsx`. Rendering the generic
+  // strip above them would duplicate the controls and split one diagram's
+  // chrome across two places.
+  if (language === "mermaid") return null;
 
   return (
     <div className="aui-code-header-root border-border/50 bg-muted/50 mt-3 flex items-center justify-between rounded-t-xl border border-b-0 px-3.5 py-1.5 text-xs">

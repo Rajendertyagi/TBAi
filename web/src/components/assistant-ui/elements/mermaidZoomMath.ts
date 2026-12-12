@@ -9,8 +9,8 @@
  * panned fully out of view.
  */
 
-export const MERMAID_MIN_SCALE = 0.5;
-export const MERMAID_MAX_SCALE = 4;
+const MERMAID_MIN_SCALE = 0.5;
+const MERMAID_MAX_SCALE = 4;
 
 export interface ZoomState {
   readonly scale: number;
@@ -42,6 +42,24 @@ export function clampPanOffset(offset: number, viewportSize: number, contentSize
 /** Content host width in whole pixels for a scale (fit-to-width at 1). */
 export function contentWidthForScale(fitWidthPx: number, scale: number): number {
   return Math.round(fitWidthPx * clampScale(scale));
+}
+
+/**
+ * Scroll offset that keeps the visual centre fixed when the content width
+ * changes by `ratio` (new scale / old scale). The inline mermaid card is a
+ * horizontal scroller, so without this a width-based zoom grows to the
+ * right and the diagram drifts left instead of zooming around its centre.
+ */
+export function centeredScrollLeft(
+  previousScrollLeft: number,
+  viewportWidth: number,
+  ratio: number,
+): number {
+  if (!(viewportWidth > 0) || !(ratio > 0)) return previousScrollLeft;
+  return Math.max(
+    0,
+    Math.round((previousScrollLeft + viewportWidth / 2) * ratio - viewportWidth / 2),
+  );
 }
 
 /**

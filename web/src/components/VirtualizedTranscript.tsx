@@ -33,13 +33,26 @@
  * - `scrollToEnd()` / `isAtEnd()` — the documented "jump to latest" and
  *   at-the-end question.
  *
- * There is deliberately no sticky-flag state machine, no manual `scrollTop`
- * write, no ResizeObserver that pins the scroller, no hand-rolled prepend
- * compensation and no custom `scrollToFn`. Those all existed here previously and
- * were the source of the production defect: the ResizeObserver pin pulled a
- * reader back to the live edge mid-stream, because the disarm heuristic it
- * depended on required the content height to be stable, which is never true
- * while a response is streaming.
+ * Stickiness is a guarded pin layered on that anchoring, because the
+ * library alone cannot tell a reader gesture from its own corrections:
+ *
+ * - `stickyRef` tracks whether the reader is following the live edge.
+ *   Wheel-up, touchmove and reader-intent scrolls (position inference
+ *   that excludes offsets this component wrote itself, via
+ *   `writtenTopRef`) disarm it and cancel in-flight virtualizer scrolls
+ *   (`cancelScroll()`); reaching the bottom re-arms it.
+ * - A custom `scrollToFn` guard drops corrections that would end below
+ *   the live edge while sticky, so measurement corrections never pull a
+ *   pinned reader away from the bottom mid-stream.
+ * - A content ResizeObserver re-pins to the bottom while sticky as rows
+ *   grow during streaming, and a layout-effect re-anchor handles
+ *   overlay-reserve (`paddingEnd`) changes the same way.
+ *
+ * An earlier unguarded version of this pin was the source of a
+ * production defect (it pulled readers back mid-stream because its
+ * disarm heuristic required stable content height, never true while
+ * streaming); the guards above exist so corrections and gestures can
+ * be told apart.
  *
  * `ThreadPrimitive.Viewport` is not used, per the documented composition: its
  * auto-scroll assumes every message is mounted, which is exactly what

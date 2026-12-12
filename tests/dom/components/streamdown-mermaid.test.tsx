@@ -214,8 +214,10 @@ describe("buildMermaidConfig color normalization", () => {
       name === "--background" ? "oklch(96.74% .0013 286.4)" : "",
     );
     const bg = config.themeVariables?.background;
-    // Chromium normalizes to rgb(); engines that cannot must drop the
-    // variable — either way mermaid never sees an oklch() string.
+    // Intended contract: Chromium normalizes oklch() to rgb() via the
+    // probe (proven end-to-end by the mermaid e2e, which fails without
+    // it); engines that cannot normalize drop the variable instead of
+    // poisoning the render. Either way mermaid never sees oklch().
     expect(bg === undefined || /^rgba?\(/.test(bg)).toBe(true);
   });
 
@@ -335,5 +337,64 @@ describe("mermaid renderer Phase 4 behavior", () => {
     } finally {
       document.documentElement.classList.remove("dark");
     }
+  }, 30000);
+
+  it("exposes inline zoom, reset, download and expand controls", async () => {
+    const fake = immediatePlugin();
+    const loadPlugin = async () => fake.plugin;
+    const { container } = await mount(renderer("graph TD; A-->B;", false, loadPlugin));
+    expect(
+      await waitFor(() => container.querySelector('[data-slot="mermaid-diagram"]') !== null),
+    ).toBe(true);
+
+    const button = (label: string) =>
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    for (const label of [
+      "Zoom in",
+      "Zoom out",
+      "Reset zoom",
+      "Download SVG",
+      "Copy source",
+      "Expand diagram",
+    ]) {
+      expect(button(label)).not.toBeNull();
+    }
+
+    const percent = () =>
+      container.querySelector('[data-slot="mermaid-zoom-percent"]')?.textContent;
+    expect(percent()).toBe("100%");
+    act(() => button("Zoom in")?.click());
+    expect(percent()).toBe("125%");
+    act(() => button("Zoom in")?.click());
+    expect(percent()).toBe("156%");
+    act(() => button("Zoom out")?.click());
+    expect(percent()).toBe("125%");
+    act(() => button("Reset zoom")?.click());
+    expect(percent()).toBe("100%");
+
+    // Download serializes the SVG through an object URL and clicks an anchor.
+    const blobs: Blob[] = [];
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    let clicked = 0;
+    URL.createObjectURL = (blob: Blob) => {
+      blobs.push(blob);
+      return "blob:test";
+    };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function click() {
+      clicked += 1;
+    };
+    try {
+      act(() => button("Download SVG")?.click());
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      HTMLAnchorElement.prototype.click = originalClick;
+    }
+    expect(clicked).toBe(1);
+    expect(blobs).toHaveLength(1);
+    expect(blobs[0]?.type).toBe("image/svg+xml;charset=utf-8");
   }, 30000);
 });

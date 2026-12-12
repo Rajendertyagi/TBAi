@@ -21,12 +21,13 @@
  *    observer, interface-font store); pinned engine defaults
  *    (`securityLevel: "strict"`, `suppressErrorRendering: true`,
  *    `startOnLoad: false`, `fontFamily` from computed `--font-sans`);
- *  - width-based zoom overlay (content width scales — never
- *    `transform: scale()` on the SVG, which rasterizes blurry), wheel
- *    zoom around the pointer (non-passive listener), drag pan, copy
- *    source. Download is deliberately not offered: no existing download
- *    UX/precedent in chat, and SVG blob download is a new surface —
- *    recorded in the Phase 4 evidence.
+ *  - width-based zoom (content width scales — never
+ *    `transform: scale()` on the SVG, which rasterizes blurry): an
+ *    always-visible inline toolbar (zoom out / percent / zoom in /
+ *    reset / download SVG / copy source / expand) plus the fullscreen
+ *    overlay with wheel zoom around the pointer (non-passive listener)
+ *    and drag pan. The SVG download serializes the engine output as an
+ *    `image/svg+xml` blob.
  */
 
 import {
@@ -40,13 +41,15 @@ import {
   type FC,
 } from "react";
 import { createPortal } from "react-dom";
-import { CheckIcon, CopyIcon, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { CheckIcon, CopyIcon, Download, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
 import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownEngines";
 import {
+  centeredScrollLeft,
   clampPanOffset,
+  clampScale,
   contentWidthForScale,
   panBy,
   zoomAroundPoint,
@@ -59,6 +62,13 @@ import { THEME_ATTRIBUTE } from "@/features/appearance/theme-dom";
 
 /** How far ahead of the viewport a diagram may start rendering (px). */
 export const MERMAID_VIEWPORT_MARGIN_PX = 600;
+
+/** Toolbar zoom step factors (multiplicative, around the anchor point). */
+const ZOOM_IN_FACTOR = 1.25;
+const ZOOM_OUT_FACTOR = 0.8;
+
+/** Filename for the SVG download control. */
+const DIAGRAM_DOWNLOAD_FILENAME = "diagram.svg";
 
 /** Serializes engine renders; a rejection never poisons the queue. */
 let renderQueue: Promise<unknown> = Promise.resolve();
@@ -244,6 +254,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
       svgSourceRef.current = null;
       svgRef.current = null;
       setSvg(null);
+      setError(null);
       setStaleError(false);
     }
     if (isIncomplete || !near) {
@@ -461,6 +472,27 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
     );
   }, []);
 
+  // Inline zoom changes only the scale: the inline card has no pan state
+  // (the horizontal scroller owns overflow), so the width-based scale is
+  // enough and the shared `transform.scale` keeps overlay and inline in sync.
+  const zoomInline = useCallback((factor: number) => {
+    setTransform((t) => ({ ...t, scale: clampScale(t.scale * factor) }));
+  }, []);
+
+  const resetZoom = useCallback(() => setTransform({ x: 0, y: 0, scale: 1 }), []);
+
+  const downloadSvg = useCallback(() => {
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = DIAGRAM_DOWNLOAD_FILENAME;
+    anchor.click();
+    // Revoke on the next task: revoking synchronously can cancel the
+    // download in some engines before it starts.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }, [svg]);
+
   // Non-passive wheel listener: React's synthetic wheel is passive at the
   // root, so page scroll cannot be prevented from there.
   useEffect(() => {
@@ -515,24 +547,105 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
 
   const contentWidthPx = fitWidth > 0 ? contentWidthForScale(fitWidth, transform.scale) : undefined;
 
+  // The inline card is a horizontal scroller; when the width-based scale
+  // changes, keep the visual centre fixed instead of letting the diagram
+  // drift left (grow) or right (shrink).
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const previousScaleRef = useRef(transform.scale);
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    const previous = previousScaleRef.current;
+    previousScaleRef.current = transform.scale;
+    if (!element || previous === transform.scale) return;
+    element.scrollLeft = centeredScrollLeft(
+      element.scrollLeft,
+      element.clientWidth,
+      transform.scale / previous,
+    );
+  }, [transform.scale]);
+
   return (
-    <div data-slot="mermaid-zoom-wrap" className="aui-mermaid-zoom-wrap group/mermaid relative">
+    <div
+      data-slot="mermaid-zoom-wrap"
+      className="aui-mermaid-zoom-wrap group/mermaid relative mt-3"
+    >
       <div
-        data-slot="mermaid-diagram"
-        className="aui-mermaid-diagram bg-muted overflow-x-auto rounded-b-lg p-2 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
-      <button
-        ref={triggerRef}
-        type="button"
-        data-slot="mermaid-zoom-trigger"
-        aria-label="Expand diagram"
-        onClick={() => setIsOpen(true)}
-        className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground absolute top-2 right-2 cursor-pointer rounded-md border-none p-1.5 opacity-0 transition group-hover/mermaid:opacity-100 focus-visible:opacity-100 glass-surface shadow-floating"
+        data-slot="mermaid-toolbar"
+        className="aui-mermaid-toolbar border-border/50 bg-muted/50 text-muted-foreground flex items-center justify-between gap-1 rounded-t-xl border border-b-0 px-3.5 py-1.5 text-xs"
       >
-        <Maximize2 className="size-3.5" />
-      </button>
+        <span className="aui-mermaid-language font-medium lowercase">mermaid</span>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            onClick={() => zoomInline(ZOOM_OUT_FACTOR)}
+            className="hover:text-foreground cursor-pointer rounded-sm p-1.5"
+          >
+            <Minus className="size-4" />
+          </button>
+          <span
+            data-slot="mermaid-zoom-percent"
+            className="min-w-9 text-center text-2xs tabular-nums"
+          >
+            {Math.round(transform.scale * 100)}%
+          </span>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            onClick={() => zoomInline(ZOOM_IN_FACTOR)}
+            className="hover:text-foreground cursor-pointer rounded-sm p-1.5"
+          >
+            <Plus className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Reset zoom"
+            onClick={resetZoom}
+            className="hover:text-foreground cursor-pointer rounded-sm p-1.5"
+          >
+            <RotateCcw className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Download SVG"
+            onClick={downloadSvg}
+            className="hover:text-foreground cursor-pointer rounded-sm p-1.5"
+          >
+            <Download className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Copy source"
+            onClick={() => copyToClipboard(sourceCode)}
+            className="hover:text-foreground cursor-pointer rounded-sm p-1.5"
+          >
+            {isCopied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
+          </button>
+          <button
+            ref={triggerRef}
+            type="button"
+            data-slot="mermaid-zoom-trigger"
+            aria-label="Expand diagram"
+            onClick={() => setIsOpen(true)}
+            className="aui-mermaid-zoom-trigger hover:text-foreground cursor-pointer rounded-sm p-1.5"
+          >
+            <Maximize2 className="size-4" />
+          </button>
+        </div>
+      </div>
+      <div
+        ref={scrollRef}
+        data-slot="mermaid-diagram"
+        className="aui-mermaid-diagram bg-muted/30 border-border/50 overflow-x-auto rounded-b-xl border border-t-0 p-2"
+      >
+        <div
+          data-slot="mermaid-diagram-scale"
+          className="[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+          style={{ width: `${transform.scale * 100}%` }}
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+      </div>
       {isOpen &&
         createPortal(
           <div
@@ -573,7 +686,7 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
               <button
                 type="button"
                 aria-label="Zoom in"
-                onClick={() => zoomBy(1.25)}
+                onClick={() => zoomBy(ZOOM_IN_FACTOR)}
                 className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
               >
                 <Plus className="size-4" />
@@ -581,7 +694,7 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
               <button
                 type="button"
                 aria-label="Zoom out"
-                onClick={() => zoomBy(0.8)}
+                onClick={() => zoomBy(ZOOM_OUT_FACTOR)}
                 className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
               >
                 <Minus className="size-4" />
@@ -589,10 +702,18 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
               <button
                 type="button"
                 aria-label="Reset zoom"
-                onClick={() => setTransform({ x: 0, y: 0, scale: 1 })}
+                onClick={resetZoom}
                 className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
               >
                 <RotateCcw className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Download SVG"
+                onClick={downloadSvg}
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1.5"
+              >
+                <Download className="size-4" />
               </button>
               <button
                 type="button"

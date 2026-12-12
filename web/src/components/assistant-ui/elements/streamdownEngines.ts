@@ -27,8 +27,11 @@ import { cjk } from "@streamdown/cjk";
 /** The one Shiki theme pair: feeds both the code plugin and `shikiTheme`. */
 export const SHIKI_THEME = ["github-light", "github-dark"] as const;
 
-export type EngineName = "code" | "math" | "mermaid";
-export type EngineState = "idle" | "loading" | "ready" | "error";
+type EngineName = "code" | "math" | "mermaid";
+type EngineState = "idle" | "loading" | "ready" | "error";
+
+/** Idle budget for warmup/preload scheduling (ms). */
+const IDLE_TIMEOUT_MS = 3000;
 
 /** Plugins object handed to the primitive. Keys appear only when ready. */
 export interface StreamdownPlugins {
@@ -78,7 +81,7 @@ function bumpEngineVersion(): void {
 }
 
 /** Re-renders when any engine settles (ready/error). */
-export function useEngineVersion(): number {
+function useEngineVersion(): number {
   return useSyncExternalStore(subscribeEngines, getEngineVersion, getServerEngineVersion);
 }
 
@@ -131,7 +134,7 @@ function scheduleGrammarPreload(plugin: CodeHighlighterPlugin): void {
   if (typeof window !== "undefined") {
     const idleWindow = window as Window & IdleWindow;
     if (typeof idleWindow.requestIdleCallback === "function") {
-      idleWindow.requestIdleCallback(run, { timeout: 3000 });
+      idleWindow.requestIdleCallback(run, { timeout: IDLE_TIMEOUT_MS });
       return;
     }
   }
@@ -234,6 +237,12 @@ const TRIGGER_OVERLAP_CHARS = 64;
  * otherwise the cursor resets and a full scan runs (first sight only).
  */
 function scanTriggers(text: string, cursor: TriggerCursor): EngineName[] {
+  // An engine in `error` must be re-triggerable by the next fence: drop
+  // its seen entry so the scan re-reports it (ensureEngine still enforces
+  // the one-retry budget).
+  for (const name of cursor.seen) {
+    if (engines[name].state === "error") cursor.seen.delete(name);
+  }
   const fresh: EngineName[] = [];
   const consider = (names: Iterable<EngineName>) => {
     for (const name of names) {
@@ -327,9 +336,9 @@ function installWarmupListeners(): void {
   window.addEventListener("keydown", warmCodeEngine, { once: true });
   const idleWindow = window as Window & IdleWindow;
   if (typeof idleWindow.requestIdleCallback === "function") {
-    warmupIdleId = idleWindow.requestIdleCallback(warmCodeEngine, { timeout: 3000 });
+    warmupIdleId = idleWindow.requestIdleCallback(warmCodeEngine, { timeout: IDLE_TIMEOUT_MS });
   } else {
-    warmupTimer = setTimeout(warmCodeEngine, 3000);
+    warmupTimer = setTimeout(warmCodeEngine, IDLE_TIMEOUT_MS);
   }
 }
 

@@ -123,14 +123,20 @@ describe("stable-prefix DOM identity", () => {
     let setText: (text: string) => void = () => {};
     let setRunning: (running: boolean) => void = () => {};
     function StatefulScene() {
-      const [text, setTextState] = useState("First settled paragraph.\n\nSecond block here.");
+      const [text, setTextState] = useState(
+        "First settled paragraph.\n\n<details open><summary>More</summary>Hidden body</details>\n\nSecond block here.",
+      );
       const [running, setRunningState] = useState(true);
       setText = setTextState;
       setRunning = setRunningState;
       return <Scene text={text} running={running} />;
     }
 
-    const { container } = await mount(<StatefulScene />);
+    const { container } = await mount(
+      <div data-testid="stable-scroller" style={{ height: "120px", overflowY: "auto" }}>
+        <StatefulScene />
+      </div>,
+    );
     expect(await waitFor(() => (container.textContent ?? "").includes("First settled"))).toBe(true);
 
     const firstPara = Array.from(container.querySelectorAll("p")).find((p) =>
@@ -140,12 +146,27 @@ describe("stable-prefix DOM identity", () => {
     const firstChild = firstPara!.firstChild;
     expect(firstChild).not.toBeNull();
 
-    // Scroll position on the scrollable ancestor survives the append.
-    const scroller = container.querySelector<HTMLElement>("[data-aui-thread-root]") ?? container;
-    scroller.scrollTop = 42;
+    // Real scrollable ancestor (the test's own scroller, not thread-root
+    // chrome): position must survive append + settlement.
+    const scroller = container.querySelector<HTMLElement>('[data-testid="stable-scroller"]');
+    expect(scroller).not.toBeNull();
+    scroller!.scrollTop = 42;
+
+    // Selection anchored in the settled block survives the append.
+    const selection = document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(firstPara!);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const details = container.querySelector("details");
+    expect(details).not.toBeNull();
+    expect(details!.hasAttribute("open")).toBe(true);
 
     await act(async () => {
-      setText("First settled paragraph.\n\nSecond block here.\n\nAppended tail block.");
+      setText(
+        "First settled paragraph.\n\n<details open><summary>More</summary>Hidden body</details>\n\nSecond block here.\n\nAppended tail block.",
+      );
     });
     expect(await waitFor(() => (container.textContent ?? "").includes("Appended tail"))).toBe(true);
 
@@ -172,7 +193,14 @@ describe("stable-prefix DOM identity", () => {
     // (animatePlugin presence flip): the measured settle repaint.
     expect(firstParaAfter!.firstChild).not.toBe(firstChild);
     expect(firstParaAfter!.textContent).toContain("First settled");
-    expect(scroller.scrollTop).toBe(42);
+    expect(scroller!.scrollTop).toBe(42);
+    // Selection anchored in the settled block is still connected, and the
+    // open <details> stayed open across append + settlement.
+    expect(selection?.anchorNode).not.toBeNull();
+    expect(firstPara!.contains(selection!.anchorNode)).toBe(true);
+    const detailsAfter = container.querySelector("details");
+    expect(detailsAfter).toBe(details);
+    expect(detailsAfter!.hasAttribute("open")).toBe(true);
   }, 30000);
 });
 

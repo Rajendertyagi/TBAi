@@ -9,10 +9,13 @@
  * present. Plugin highlighting therefore never runs unless we supply this
  * component (Phase 0 BLOCKER, proven in `docs/phase-0-evidence.md`).
  *
- * Contract: `highlight()` is called from an effect (never during render),
- * keyed by code+language+theme+incomplete — never by the fresh
+ * Contract: `highlight()` is called from a layout effect (never during
+ * render), keyed by code+language+theme+incomplete — never by the fresh
  * `components` object identity. Sync results and async callbacks are both
- * handled; stale callbacks are dropped by a lineage guard. The plugin
+ * handled; stale callbacks are dropped by a lineage guard. While a
+ * streaming fence grows by prefix extension, the previous highlighted
+ * result stays on screen until the new one lands (never plain text).
+ * The plugin
  * swallows errors and never calls back on failure, so the callback races
  * `HIGHLIGHT_TIMEOUT_MS` → plain fallback; a late callback after timeout
  * is accepted as an upgrade. The fence budget (`boundCodeFence`) applies
@@ -20,7 +23,7 @@
  * the adapter, so copy fidelity is unchanged.
  */
 
-import { useEffect, useMemo, useState, type CSSProperties, type FC } from "react";
+import { useLayoutEffect, useMemo, useState, type CSSProperties, type FC } from "react";
 import type { SyntaxHighlighterProps } from "@assistant-ui/react-streamdown";
 import type { CodeHighlighterPlugin, HighlightResult } from "@streamdown/code";
 import { useIsCodeFenceIncomplete } from "streamdown";
@@ -37,7 +40,7 @@ import { SHIKI_THEME, useCodePlugin } from "@/components/assistant-ui/elements/s
  * forever. Revisit from Phase 6 CPU profiles if first-fence latency
  * shows up hot.
  */
-export const HIGHLIGHT_TIMEOUT_MS = 3000;
+const HIGHLIGHT_TIMEOUT_MS = 3000;
 
 /** kebab-case style key -> camelCase; `--*` custom properties pass through. */
 function toCamelStyle(htmlStyle: Record<string, string>): CSSProperties {
@@ -117,11 +120,15 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
 
   const [highlighted, setHighlighted] = useState<{
     key: string;
+    code: string;
+    language: string;
     result: HighlightResult;
   } | null>(null);
   const [timedOutKey, setTimedOutKey] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Layout effect (not passive): warm microtask callbacks land before
+  // paint, so a settled fence never flashes plain text for a frame.
+  useLayoutEffect(() => {
     if (!plugin) return;
     let alive = true;
     let settled = false;
@@ -134,7 +141,7 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
       settled = true;
       clearTimeout(timer);
       setTimedOutKey((current) => (current === key ? null : current));
-      setHighlighted({ key, result });
+      setHighlighted({ key, code: displayCode, language, result });
     };
 
     const sync = plugin.highlight(
@@ -158,7 +165,19 @@ export const SyntaxHighlighterWithPlugin: FC<HighlighterInnerProps> = ({
     // identity change would re-tokenize every fence per token.
   }, [plugin, displayCode, language, isIncomplete, key, highlightTimeoutMs]);
 
-  const activeResult = highlighted && highlighted.key === key ? highlighted.result : null;
+  const exactResult = highlighted && highlighted.key === key ? highlighted.result : null;
+  // Streaming append: while the new highlight is in flight, keep showing
+  // the previous result when the new code extends it (prefix growth) —
+  // never regress a coloured fence to plain text on every delta.
+  const prefixKeptResult =
+    !exactResult &&
+    highlighted &&
+    highlighted.language === language &&
+    highlighted.code.length > 0 &&
+    displayCode.startsWith(highlighted.code)
+      ? highlighted.result
+      : null;
+  const activeResult = exactResult ?? prefixKeptResult;
   const showPlain = activeResult === null;
   const highlightState = activeResult ? "ready" : timedOutKey === key ? "timeout" : "pending";
 
