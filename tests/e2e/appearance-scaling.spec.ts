@@ -634,7 +634,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
       timeout: 30000,
     });
 
-    const prose = page.locator(".aui-md-p").first();
+    const prose = page.locator(".aui-md p").first();
     await expect(prose).toBeVisible({ timeout: 30000 });
     const proseLineHeightBefore = await prose.evaluate((el) => getComputedStyle(el).lineHeight);
 
@@ -644,7 +644,7 @@ test.describe("Typography & Root REM Scaling Compatibility", () => {
 
     await seedTypography(page, { ...V3_DEFAULTS, readingLineHeight: 1.65 }, request);
 
-    const proseAfter = page.locator(".aui-md-p").first();
+    const proseAfter = page.locator(".aui-md p").first();
     await expect(proseAfter).toBeVisible({ timeout: 30000 });
     const proseLineHeightAfter = await proseAfter.evaluate((el) => getComputedStyle(el).lineHeight);
     expect(proseLineHeightAfter).not.toBe(proseLineHeightBefore);
