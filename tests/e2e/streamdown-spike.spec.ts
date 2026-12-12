@@ -100,12 +100,15 @@ test("TS fence token spans + dark computed color resolves --shiki-dark", async (
   test.setTimeout(120_000);
   await openSpikePage(page);
 
-  // Shiki token spans with inline color styles (async grammar load).
-  await page.waitForSelector('span[style*="color"]', { timeout: 30_000 });
+  // Native Shiki token spans carry the dual-theme custom properties inline
+  // (the custom highlighter that wrote plain `color:` styles is gone).
+  await page.waitForSelector('span[style*="--shiki-dark"]', { timeout: 30_000 });
 
   const info = await page.evaluate(() => {
     const spans = Array.from(document.querySelectorAll<HTMLElement>("span[style]"));
-    const el = spans.find((s) => s.textContent === "const");
+    const el = spans.find(
+      (s) => s.textContent === "const" && s.getAttribute("style")?.includes("--shiki-dark"),
+    );
     if (!el) return null;
     const style = el.getAttribute("style") ?? "";
     const darkVar = /--shiki-dark:\s*(#[0-9a-f]{6})/i.exec(style)?.[1] ?? "";
@@ -120,8 +123,8 @@ test("TS fence token spans + dark computed color resolves --shiki-dark", async (
   const hex = info!.darkVar;
   const n = parseInt(hex.slice(1), 16);
   const expectedRgb = `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
-  // Under .dark the plan's dark:text-[var(--shiki-dark)]! rule wins over
-  // the inline light color: computed color equals the --shiki-dark value.
+  // Under .dark the native dark:text-[var(--shiki-dark, ...)] rule wins over
+  // the light custom property: computed color equals the --shiki-dark value.
   expect(info!.after).toBe(expectedRgb);
   expect(info!.before).not.toBe(info!.after);
 });

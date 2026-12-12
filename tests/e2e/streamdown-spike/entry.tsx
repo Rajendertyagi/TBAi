@@ -44,17 +44,16 @@ const mathPlugin = createMathPlugin({ singleDollarTextMath: false });
 const codePlugin = createCodePlugin({ themes: ["github-light", "github-dark"] });
 
 /**
- * Minimal `.dark` rules equivalent to the plan's Tailwind utilities
- * (`dark:text-[var(--shiki-dark)]!`, `dark:bg-[var(--shiki-dark-bg)]!`).
+ * Minimal `.dark` rule equivalent to the plan's Tailwind utility
+ * (`dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]`).
  * The spike page has no Tailwind build; utility generation itself was
  * proven in Phase 0 §3 (`@source`). Here we prove the computed-style
- * mechanism: inline light `color` overridden under `.dark` by the
- * `--shiki-dark` custom property carried on each token span.
+ * mechanism: the token span carries the `--shiki-dark` custom property
+ * inline, and a `.dark` rule resolves it.
  */
 const darkStyle = document.createElement("style");
 darkStyle.textContent =
-  ".dark .dark\\:text-\\[var\\(--shiki-dark\\)\\]\\!{color:var(--shiki-dark)!important}" +
-  ".dark .dark\\:bg-\\[var\\(--shiki-dark-bg\\)\\]\\!{background-color:var(--shiki-dark-bg)!important}";
+  '.dark [data-streamdown="code-block-body"] span[style*="--shiki-dark"]{color:var(--shiki-dark)!important}';
 document.head.append(darkStyle);
 
 /** kebab-case style key -> camelCase; `--*` custom properties pass through. */
