@@ -141,8 +141,10 @@ export const toolsConfig = {
         lines > 0
           ? `…${lines} more line${lines === 1 ? "" : "s"} not shown${
               chars > 0 ? ", and the last line is cut short" : ""
-            } — this block was cut for display. Copying still gives the full code.`
-          : `…that line was cut short — this block was cut for display. Copying still gives the full code.`,
+            } — this block was cut for display. The header copy gets the shown part only; Copy full gets the whole code.`
+          : `…that line was cut short — this block was cut for display. The header copy gets the shown part only; Copy full gets the whole code.`,
+      /** Label of the control that copies the whole fence beside a bounded block. */
+      codeFenceCopyFull: "Copy full",
       /**
        * A tool RESULT body that was cut before it was painted. Deliberately
        * says nothing about copying: unlike a code fence, a result body has no

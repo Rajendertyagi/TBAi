@@ -240,9 +240,12 @@ describe("caret suppression in incomplete fences", () => {
 
     const pre = container.querySelector("pre");
     expect(pre).not.toBeNull();
-    // The fence wrapper (container's last child) carries the suppression
-    // marker, so the ::after caret cannot land inside the fence.
-    expect(container.querySelector(".aui-code-block[data-sd-caret-hidden]")).not.toBeNull();
+    // Some ancestor of the fence carries the suppression marker, so the
+    // ::after caret cannot land inside it.
+    const hidden = Array.from(container.querySelectorAll("[data-sd-caret-hidden]")).find(
+      (el) => pre !== null && el.contains(pre),
+    );
+    expect(hidden).not.toBeUndefined();
     const insidePre = caretElements(container).filter((el) => pre?.contains(el));
     expect(insidePre).toHaveLength(0);
   }, 30000);

@@ -67,11 +67,14 @@ describe("reply Markdown renderer (Streamdown)", () => {
     expect(source).not.toContain("MermaidSyntaxHighlighter");
   });
 
-  it("keeps link routing module-scope and mermaid on the custom renderer", () => {
+  it("keeps link routing module-scope and code behind the dispatcher", () => {
     expect(source).toContain("a: MarkdownLink");
     expect(source).toContain("const MarkdownLink");
-    expect(source).toContain("componentsByLanguage");
-    expect(source).toContain("StreamdownMermaidRenderer");
-    expect(source).toContain("StreamdownSyntaxHighlighter");
+    expect(source).toContain("code: StreamdownCode");
+    // The dispatcher owns diff/mermaid routing now; the adapter triggers
+    // (CodeHeader/SyntaxHighlighter/componentsByLanguage) must stay out.
+    expect(source).not.toContain("componentsByLanguage");
+    expect(source).not.toContain("CodeHeader");
+    expect(source).not.toContain("SyntaxHighlighter");
   });
 });

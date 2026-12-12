@@ -86,7 +86,7 @@ const codeBudgetSource = readFileSync(
     "components",
     "assistant-ui",
     "elements",
-    "streamdownSyntaxHighlighter.tsx",
+    "streamdownCode.tsx",
   ),
   "utf8",
 );
@@ -276,7 +276,8 @@ describe("globals.css — ownership rules (source-text guards)", () => {
     expect(globalsCss).toContain('[data-slot="code-diff"]');
     expect(globalsCss).toContain(".aui-md-pre");
     expect(globalsCss).toContain(".aui-code-block pre");
-    expect(globalsCss).toContain(".aui-md-inline-code");
+    expect(globalsCss).toContain('[data-streamdown="code-block-body"] pre');
+    expect(globalsCss).toContain('[data-streamdown="inline-code"]');
     expect(globalsCss).toContain("var(--code-font-family)");
     expect(globalsCss).toContain("var(--code-font-size)");
     expect(globalsCss).toContain("var(--code-font-weight)");

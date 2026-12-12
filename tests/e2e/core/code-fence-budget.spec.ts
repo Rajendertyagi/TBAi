@@ -6,7 +6,7 @@ import { removeConversation, seedConversation } from "../helpers/seedConversatio
  * A settled Markdown code fence is bounded BEFORE it reaches the highlighter.
  *
  * This is the browser proof for the code-fence budget
- * (`codeFenceBudget.ts` + `streamdownSyntaxHighlighter.tsx`). Everything else about that
+ * (`codeFenceBudget.ts` + `streamdownCode.tsx`). Everything else about that
  * fix is a pure-function or source-level test, and both of those kinds can be
  * green while the marker never reaches the screen - a wrapper that computes a
  * bound and forgets to render it, or a slot registered somewhere the library
@@ -131,10 +131,10 @@ test("a fence at the budget renders complete, and one over is cut with a visible
     // The note belongs to its own block, not floating in the message.
     await expect(marker.locator("xpath=..")).toHaveClass(/aui-code-block/);
 
-    // The marker is honest about what is missing, and says the copy button is
-    // unaffected - which assertion 5 then confirms rather than assumes.
+    // The marker is honest about what is missing, and names the control that
+    // copies the whole fence.
     await expect(marker).toContainText("500 more lines");
-    await expect(marker).toContainText("Copying still gives the full code");
+    await expect(marker).toContainText("Copy full gets the whole code");
 
     const rendered = (await page.locator(".aui-md").innerText()) ?? "";
 
@@ -152,32 +152,29 @@ test("a fence at the budget renders complete, and one over is cut with a visible
     expect(rendered).toContain("Prose before both blocks.");
     expect(rendered).toContain("Prose after both blocks.");
 
-    // The truncated prefix still went through the highlighter rather than
-    // being swapped for a plain pre - the tempting shortcut. Asserted on the
-    // Shiki container and its per-line rows: the library's unhighlighted
-    // fallback (`DefaultCodeBlockContent`) renders a bare <pre><code> with
-    // neither, so their presence is what distinguishes the two.
+    // The truncated prefix still went through the native highlighter rather
+    // than being swapped for a plain pre - the tempting shortcut. Asserted on
+    // Shiki token spans: the unhighlighted fallback renders text without
+    // inline-styled spans, so their presence is what distinguishes the two.
     //
-    // Polled, not read once: Shiki loads a WASM tokenizer, and until it
-    // resolves the element renders plain code by design. Reading once caught
-    // that race and reported zero rows on some browsers.
+    // Polled, not read once: Shiki loads languages asynchronously, and until
+    // they resolve the element renders plain code by design. Reading once
+    // caught that race and reported zero spans on some browsers.
     const truncatedBlock = marker.locator("xpath=..");
-    // Scoped to the block itself: `.line` descendants (the block root is
-    // `.aui-code-block`, so a descendant combinator would never match).
-    const highlightedLines = truncatedBlock.locator(".line");
-    await expect.poll(() => highlightedLines.count(), { timeout: 60000 }).toBeGreaterThan(0);
-    expect(await highlightedLines.count()).toBeLessThanOrEqual(
+    const tokenSpans = truncatedBlock.locator("span[style]");
+    await expect.poll(() => tokenSpans.count(), { timeout: 60000 }).toBeGreaterThan(0);
+
+    // And the budget really bounded the rows the highlighter saw.
+    const boundedText = (await truncatedBlock.locator("code").innerText()) ?? "";
+    expect(boundedText.split("\n").length).toBeLessThanOrEqual(
       toolsConfig.limits.codeBlockMaxLines,
     );
 
-    // Copy still yields the whole fence, omitted lines included. The LAST copy
-    // button, not the first: the library renders each fence's header as a
-    // sibling of the code rather than inside a shared container, so the only
-    // way to pick a specific block's button is by position. The message is
-    // built above in a known order, so the last button belongs to the oversized
-    // fence - which is the one whose completeness is being claimed.
+    // "Copy full" yields the whole fence, omitted lines included. The native
+    // header copy button only sees the bounded text it renders, which is why
+    // this control exists and why the marker names it.
     await page.evaluate(() => navigator.clipboard.writeText(""));
-    await page.getByRole("button", { name: /copy/i }).last().click();
+    await page.getByRole("button", { name: "Copy full" }).click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toContain(firstOmitted);
@@ -215,11 +212,13 @@ test("ordinary small code is untouched - no marker, no truncation", async ({ pag
     await expect(page.getByText("const b = 2;")).toBeVisible();
 
     // Still highlighted, and the language label is unchanged. Polled for the
-    // same WASM reason as the other spec.
+    // same async-language reason as the other spec.
     await expect
-      .poll(() => page.locator(".aui-code-block .line").count(), { timeout: 30000 })
-      .toBe(2);
-    await expect(page.locator(".aui-code-header-language")).toHaveText("ts");
+      .poll(() => page.locator('[data-streamdown="code-block"] span[style]').count(), {
+        timeout: 30000,
+      })
+      .toBeGreaterThan(0);
+    await expect(page.locator('[data-streamdown="code-block-header"] span')).toHaveText("ts");
   } finally {
     await removeConversation(request, conversationId);
   }

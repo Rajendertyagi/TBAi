@@ -4,7 +4,6 @@ import path from "node:path";
 import { toolsConfig } from "@web/config/tools";
 import { stripComments } from "@web/testing/source-scope";
 import { boundCodeFence } from "@web/components/assistant-ui/elements/codeFenceBudget.ts";
-import { StreamdownSyntaxHighlighter } from "@web/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx";
 
 /**
  * The code-fence budget, and the ordering claim that makes it a safety fix.
@@ -222,10 +221,12 @@ describe("code-fence budget: the marker is honest", () => {
     expect(note(3)).toMatch(/cut for display/);
   });
 
-  it("says copying is unaffected, because it is", () => {
-    // Without this the note reads as data loss and teaches readers to distrust
-    // the copy button, which still returns the complete fence.
-    expect(note(3)).toMatch(/Copying still gives the full code/);
+  it("says what the header copy does, because it now copies only the shown part", () => {
+    // The native header control copies the bounded text it renders. The note
+    // must not repeat the old "copying is unaffected" claim, and must point at
+    // the control that does copy the whole fence.
+    expect(note(3)).toMatch(/Copy full gets the whole code/);
+    expect(note(3)).not.toMatch(/Copying still gives the full code/);
   });
 
   it("never says a line count of zero, whatever it is handed", () => {
@@ -251,7 +252,7 @@ describe("code-fence budget: the marker is honest", () => {
   });
 });
 
-describe("code-fence budget: the bound is wired BEFORE the highlighter", () => {
+describe("code-fence budget: the bound is wired BEFORE the native code component", () => {
   let source = "";
   let budgetSource = "";
   let chatSource = "";
@@ -260,10 +261,7 @@ describe("code-fence budget: the bound is wired BEFORE the highlighter", () => {
   beforeAll(async () => {
     source = stripComments(
       await Bun.file(
-        path.join(
-          REPO_ROOT,
-          "web/src/components/assistant-ui/elements/streamdownSyntaxHighlighter.tsx",
-        ),
+        path.join(REPO_ROOT, "web/src/components/assistant-ui/elements/streamdownCode.tsx"),
       ).text(),
     );
     budgetSource = stripComments(
@@ -281,22 +279,21 @@ describe("code-fence budget: the bound is wired BEFORE the highlighter", () => {
     );
   });
 
-  it("passes the bounded value to highlight(), not the raw fence", () => {
-    // The ordering claim. If this ever regresses to highlighting the raw
-    // fence the budget is computed and thrown away, every pure test above
-    // still passes, and the freeze comes back.
-    // displayCode is bounded.code minus one trailing newline (fence
-    // syntax, not a row) — the bound still lands before highlight().
-    expect(source).toContain("code: displayCode");
-    expect(source).toContain("bounded.code.replace");
-    expect(source).not.toContain("code: props.code");
+  it("hands the native code component the bounded value, not the raw fence", () => {
+    // The ordering claim. If this ever regresses to rendering the raw fence
+    // the budget is computed and thrown away, every pure test above still
+    // passes, and the freeze comes back. The raw text is still reachable for
+    // the copy control, so the assertion is about what DefaultCode RECEIVES.
+    expect(source).toContain("boundCodeFence(text)");
+    expect(source).toMatch(/<DefaultCode[^>]*>\{bounded\.code\}<\/DefaultCode>/);
+    expect(source).not.toMatch(/<DefaultCode[^>]*>\{text\}<\/DefaultCode>/);
   });
 
-  it("delegates to the plugin highlight(), not a plain pre", () => {
-    // A truncation that disabled highlighting would be a different
-    // regression, and a tempting shortcut: bounding by not-highlighting.
-    // The plugin call is what proves real tokenization still happens.
-    expect(source).toContain("plugin.highlight(");
+  it("delegates block rendering to the native component, not a plain pre", () => {
+    // A truncation that dropped the native pipeline would be a different
+    // regression, and a tempting shortcut: bounding by not-rendering.
+    // The DefaultCode call is what proves the native path still owns it.
+    expect(source).toContain("<DefaultCode");
   });
 
   it("renders the marker beside the block, not inside the code", () => {
@@ -312,15 +309,14 @@ describe("code-fence budget: the bound is wired BEFORE the highlighter", () => {
   });
 
   it("is what every chat surface renders (no ChatWindow override remains)", async () => {
-    // Phase 2 ownership: ChatWindow no longer overrides the highlighter or
-    // routes diffs — markdown-text defaults own both. The historical
-    // regression (default registered but overridden by an unbounded path)
-    // cannot recur while no override exists.
+    // Phase 2 ownership: ChatWindow no longer overrides the code path.
+    // markdown-text hands code to the dispatcher and nothing else.
     expect(chatSource).not.toContain("HighlightingSyntax");
     expect(chatSource).not.toContain("BoundedSyntaxHighlighter");
-    expect(markdownSource).toContain("StreamdownSyntaxHighlighter");
-    expect(markdownSource).toContain("DiffSyntaxHighlighter");
-    expect(markdownSource).toContain("componentsByLanguage");
+    expect(markdownSource).toContain("StreamdownCode");
+    expect(markdownSource).not.toContain("componentsByLanguage");
+    expect(markdownSource).not.toContain("CodeHeader");
+    expect(markdownSource).not.toContain("SyntaxHighlighter");
   });
 });
 
@@ -344,17 +340,5 @@ describe("code-fence budget: markdown structure is not disturbed", () => {
     const two = boundCodeFence(lines(codeBlockMaxLines + 1));
     expect(one.code).toBe(two.code);
     expect(one.omitted.lines).toBe(two.omitted.lines);
-  });
-});
-
-describe("code-fence budget: the registered component renders a real element", () => {
-  it("is a component, so the slot registration is not a no-op", () => {
-    expect(typeof StreamdownSyntaxHighlighter).toBe("function");
-  });
-
-  it("carries its display name (end-to-end render lives in the DOM suite)", () => {
-    // Behavioural rendering (tokens, marker, timeout) is proven in
-    // streamdown-syntax-highlighter.test.tsx; here we only pin identity.
-    expect(StreamdownSyntaxHighlighter.displayName).toBe("StreamdownSyntaxHighlighter");
   });
 });

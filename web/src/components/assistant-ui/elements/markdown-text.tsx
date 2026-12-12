@@ -4,9 +4,6 @@ import "streamdown/styles.css";
 
 import {
   StreamdownTextPrimitive,
-  useIsStreamdownCodeBlock,
-  type CodeHeaderProps,
-  type ComponentsByLanguage,
   type StreamdownTextComponents,
 } from "@assistant-ui/react-streamdown";
 import {
@@ -24,19 +21,14 @@ import {
   useRef,
 } from "react";
 import { toast } from "sonner";
-import { CheckIcon, CopyIcon } from "lucide-react";
 
-import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
-import { StreamdownSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownSyntaxHighlighter";
-import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
-import { DiffSyntaxHighlighter } from "@/components/assistant-ui/elements/streamdownDiff";
+import { StreamdownCode } from "@/components/assistant-ui/elements/streamdownCode";
 import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
 import {
   SHIKI_THEME,
   useEngineWarmup,
   useStreamdownPlugins,
 } from "@/components/assistant-ui/elements/streamdownEngines";
-import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -61,8 +53,7 @@ const useShallowStable = <T extends Record<string, unknown> | undefined>(value: 
 
 /**
  * Strips the adapter/core-supplied `node` prop (core passes `node` to every
- * component, `passNode: true`) before props reach a DOM element. Every
- * override below routes through this helper.
+ * component, `passNode: true`) before props reach a DOM element.
  */
 function stripNode<P extends { node?: unknown }>(props: P): Omit<P, "node"> {
   const { node: _node, ...rest } = props;
@@ -129,16 +120,6 @@ const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
 };
 
 /**
- * Language-specific renderers (module scope, stable identity). Mermaid goes
- * through the custom renderer (the adapter bypasses core mermaid); diff
- * fences go through the existing CodeDiff stack (Phase 2 ownership move).
- */
-const componentsByLanguage: ComponentsByLanguage = {
-  mermaid: { SyntaxHighlighter: StreamdownMermaidRenderer },
-  diff: { SyntaxHighlighter: DiffSyntaxHighlighter },
-};
-
-/**
  * Remark plugin composition (exported for tests): Streamdown defaults
  * always; the math rewrite joins only once the math engine is ready, so
  * delimiters stay literal text until KaTeX can actually render them.
@@ -184,80 +165,19 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components }) => {
       plugins={plugins}
       shikiTheme={[...SHIKI_THEME]}
       components={markdownComponents}
-      componentsByLanguage={componentsByLanguage}
     />
   );
 };
 
 export const MarkdownText = memo(MarkdownTextImpl);
 
-const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
-  const { isCopied, copyToClipboard } = useCopyToClipboard();
-  const onCopy = () => {
-    if (!code || isCopied) return;
-    copyToClipboard(code);
-  };
-
-  // Mermaid blocks own their whole header surface (label, zoom, download,
-  // copy source, expand) in `streamdownMermaid.tsx`. Rendering the generic
-  // strip above them would duplicate the controls and split one diagram's
-  // chrome across two places.
-  if (language === "mermaid") return null;
-
-  return (
-    <div className="aui-code-header-root border-border/50 bg-muted/50 mt-3 flex items-center justify-between rounded-t-xl border border-b-0 px-3.5 py-1.5 text-xs">
-      <span className="aui-code-header-language text-muted-foreground font-medium lowercase">
-        {language}
-      </span>
-      <TooltipIconButton tooltip="Copy" onClick={onCopy}>
-        {!isCopied && <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />}
-        {isCopied && <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />}
-      </TooltipIconButton>
-    </div>
-  );
-};
-
-// Upstream `StreamdownTextComponents` intersects an index signature
-// (`ComponentType<Record<string, unknown> & ExtraProps>`) with the typed
-// `SyntaxHighlighter` slot; under strictFunctionTypes no correctly-typed
-// highlighter satisfies both halves. The runtime adapter resolves slots by
-// key (Phase 0 verified), so the single assertion below is the honest
-// boundary — everything inside the object stays fully typed.
+/**
+ * The one code entry: native Streamdown for ordinary blocks, with diff and
+ * Mermaid routing and the pre-tokenization fence budget layered in.
+ */
 const defaultComponents = {
-  /**
-   * The universal code-block highlighter (bounded before tokenizing; see
-   * `streamdownSyntaxHighlighter.tsx`). `componentsByLanguage` has no
-   * catch-all, so this fallback slot is what makes the bound universal.
-   * Mermaid still wins via `componentsByLanguage`.
-   */
-  SyntaxHighlighter: StreamdownSyntaxHighlighter,
-  CodeHeader,
   a: MarkdownLink,
-  pre: (props) => {
-    const { className, ...rest } = stripNode(props);
-    return (
-      <pre
-        className={cn(
-          "aui-md-pre border-border/50 bg-muted/30 overflow-x-auto rounded-t-none rounded-b-xl border border-t-0 p-3.5 leading-relaxed",
-          className,
-        )}
-        {...rest}
-      />
-    );
-  },
-  code: function Code(props) {
-    const isCodeBlock = useIsStreamdownCodeBlock();
-    const { className, ...rest } = stripNode(props);
-    return (
-      <code
-        className={cn(
-          !isCodeBlock && "aui-md-inline-code bg-muted rounded-md px-1.5 py-0.5 font-mono",
-          className,
-        )}
-        {...rest}
-      />
-    );
-  },
+  code: StreamdownCode,
   img: (props) => {
     const { loading, decoding, ...rest } = stripNode(props);
     // Compose Streamdown's built-in img (alt handling, sizing) instead of
