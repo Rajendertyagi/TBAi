@@ -9246,6 +9246,53 @@ Entry gzip +8.47% vs pre-migration baseline (828,341 B vs 763,629 B),
 heavy engines in async chunks. `modulePreload` polyfill retained
 (decision in `docs/phase-1-evidence.md`).
 
+## ADR: Direct Streamdown substrate + Mermaid parity NO-GO (2026-12-13)
+
+**Supersedes** the wrapper half of the 2026-12-12 Streamdown adoption
+entry: the assistant-text surface is now core `<Streamdown>` from
+`streamdown` directly, NOT `@assistant-ui/react-streamdown`. The
+`streamdown` core, plugin packages and the Shiki/KaTeX/CJK/remend stack
+from that entry stand unchanged.
+
+**Decision (a) - direct substrate.** `markdown-text.tsx` renders
+`<Streamdown>` itself (`7c243d0`), and the wrapper dependency is removed
+(`18f2a5f`; `@assistant-ui/react-markdown` and `react-markdown` leave the
+tree with it). What TBAi now owns explicitly, because the wrapper used to:
+`mode="streaming"` is constant (flipping it on completion remounts every
+block); liveness is `isAnimating` + `parseIncompleteMarkdown`, both
+`running`-only (a terminal `incomplete` part is final text and is not
+repaired); `className`/`data-status` go straight on the root; `plugins`
+and `remarkPlugins` are memoized module constants or `useMemo` on loader
+identity; `shikiTheme` is a module constant; `useDeferredValue` replaces
+the wrapper's `defer`; in-page `#` footnote links are followed by our `a`
+(prefixed id first); `linkSafety` is disabled because our `a` owns link
+routing. The rehype chain is owned as one module constant: native
+`raw`/`sanitize`/`undoubleClobberPrefix` kept, `harden` narrowed to
+`https`/`mailto` with `allowDataImages: false` (D6 - the native default
+allows `*` protocols and data images). `plugins.renderers` now carries the
+`diff` renderer (native API; the wrapper's `mergePlugins` could not
+forward it), so the code dispatcher delegates renderer-owned languages
+unchanged and their own budget applies once.
+
+**Decision (b) - Mermaid parity NO-GO.** The custom Mermaid renderer is
+RETAINED. Native Streamdown Mermaid (`plugins.mermaid` + `controls.mermaid`
++ `mermaid.config`) fails the standard the renderer exists for, measured in
+a real Chromium parity page (8/8 Playwright cases; full matrix in
+`docs/2026-12-13-mermaid-parity-evaluation.md`): zoom is
+`transform: translate(...) scale()` (the blur defect) vs our width-based
+scale; no dark-theme subscription (the native SVG does not change) and
+oklch theme colors are rejected silently; it renders an incomplete fence
+while streaming; a failed re-render keeps the old SVG with no notice (and
+a failed new source shows the previous diagram); the default error card
+has no Retry (only a host `errorComponent` adds one). At parity: pan,
+fullscreen, copy, off-screen deferral. Native is better only at download
+formats (SVG/PNG/MMD vs SVG).
+
+**Consequences.** Entry gzip 831,960 B vs the 763,629 B baseline
+(+8.95%). Revisit Mermaid replacement when upstream fixes zoom
+rasterization, incomplete-fence gating, failure surfacing and theme
+colors.
+
 ## Tracked follow-up: Mermaid v13 (2026-12-12)
 
 v13 is beta (`13.0.0-beta.5`); upstream guidance is not to use it in
