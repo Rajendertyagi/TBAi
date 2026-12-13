@@ -616,6 +616,23 @@ interface AssistantFooterCustom {
 }
 
 /**
+ * Whether the THREAD is doing real work.
+ *
+ * OpenCode reports actual session work through the runtime extras
+ * (`projection.hasActiveSessionWork`); Direct has only `thread.isRunning`.
+ * Composer Stop availability is deliberately not used: it can be true while a
+ * permission waits, and false while a turn still drains.
+ */
+function deriveThreadHasActiveWork(threadIsRunning: boolean, threadExtras: unknown): boolean {
+  return threadExtras &&
+    typeof threadExtras === "object" &&
+    (threadExtras as { kind?: unknown }).kind === "tbai-opencode-v2"
+    ? ((threadExtras as { projection?: { hasActiveSessionWork?: boolean } }).projection
+        ?.hasActiveSessionWork ?? false)
+    : threadIsRunning;
+}
+
+/**
  * The message's closing footer.
  *
  * One line, in reading order: what answered (model details), how (agent, Code
@@ -663,15 +680,12 @@ function AssistantTurnFooter() {
   // completed message looked live for as long as any turn was streaming — a
   // spinner on all history, and the provenance row hidden behind it.
   const isRunningMessage = useAuiState((s) => s.message.status?.type === "running");
+  // Kept here on purpose: the footer's live clock reads this too (`liveAnchor`),
+  // so it is not indicator-only. The indicator's own gate lives in
+  // `ThreadThinkingIndicator`.
   const threadIsRunning = useAuiState((s) => s.thread.isRunning);
   const threadExtras = useAuiState((s) => s.thread.extras);
-  const threadHasActiveWork =
-    threadExtras &&
-    typeof threadExtras === "object" &&
-    (threadExtras as { kind?: unknown }).kind === "tbai-opencode-v2"
-      ? ((threadExtras as { projection?: { hasActiveSessionWork?: boolean } }).projection
-          ?.hasActiveSessionWork ?? false)
-      : threadIsRunning;
+  const threadHasActiveWork = deriveThreadHasActiveWork(threadIsRunning, threadExtras);
   const custom = useAuiState(
     (s) =>
       (s.message.role === "assistant"
@@ -864,21 +878,6 @@ function AssistantPart({
   >[0]["part"];
   children?: ReactNode;
 }) {
-  // Thread-level, so it is read here rather than threaded down from the message:
-  // the streaming affordance below is about the THREAD still working, and the
-  // library's per-message condition would keep it lit forever after an errored
-  // turn that produced no text. For OpenCode, "working" is actual session work,
-  // not Composer Stop availability.
-  const threadIsRunning = useAuiState((s) => s.thread.isRunning);
-  const threadExtras = useAuiState((s) => s.thread.extras);
-  const threadHasActiveWork =
-    threadExtras &&
-    typeof threadExtras === "object" &&
-    (threadExtras as { kind?: unknown }).kind === "tbai-opencode-v2"
-      ? ((threadExtras as { projection?: { hasActiveSessionWork?: boolean } }).projection
-          ?.hasActiveSessionWork ?? false)
-      : threadIsRunning;
-
   switch (part.type) {
     case "group-reasoning": {
       // `counts` rather than one part's status: a run of reasoning stays marked
@@ -927,10 +926,10 @@ function AssistantPart({
     case "data":
       return part.name === DIRECT_COMPACT_DATA_NAME ? <CompactionDivider {...part} /> : null;
     // Trailing streaming affordance emitted by GroupedParts (default mode
-    // "no-text"). Gated on the THREAD (see above) so it can only appear while
-    // work is real.
+    // "no-text"). Gated on the THREAD by the wrapper so it can only appear
+    // while work is real.
     case "indicator":
-      return threadHasActiveWork ? <ThinkingIndicator /> : null;
+      return <ThreadThinkingIndicator />;
     default:
       return null;
   }
@@ -966,6 +965,27 @@ function AutoOpenToolGroup({
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
   );
+}
+
+/**
+ * The indicator's thread-level gate.
+ *
+ * `thread.isRunning`/`thread.extras` are subscribed HERE, not in
+ * `AssistantPart`: every mounted part of every message would otherwise
+ * re-render on each thread-level change just to decide whether this synthetic
+ * part shows. The streaming affordance is about the THREAD still working (the
+ * library's per-message condition would stay lit after an errored turn that
+ * produced no text), and for OpenCode "working" is actual session work, not
+ * Composer Stop availability.
+ *
+ * Exported for the subscription-scope DOM suite: the virtualized transcript's
+ * row selector never emits the synthetic indicator part, so the gate is
+ * measured directly rather than through `ChatRow`.
+ */
+export function ThreadThinkingIndicator() {
+  const threadIsRunning = useAuiState((s) => s.thread.isRunning);
+  const threadExtras = useAuiState((s) => s.thread.extras);
+  return deriveThreadHasActiveWork(threadIsRunning, threadExtras) ? <ThinkingIndicator /> : null;
 }
 
 /**
