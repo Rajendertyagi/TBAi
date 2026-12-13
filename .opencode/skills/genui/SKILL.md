@@ -13,10 +13,10 @@ UI materially improves the answer:
 3. Inside it, emit RFC 6902 JSONL patch lines that build the tree
    progressively: `/root`, then `/elements/<key>` entries, then `/state/*`
    for form defaults.
-4. Use only catalogued components and exact prop names. The vocabulary is the
-   shared catalog in `src/shared/genui/catalog.ts` (36 standard shadcn
-   components); the full generated guidance is `GENUI_INSTRUCTIONS` in
-   `src/shared/genui/prompt.ts` - read it instead of guessing.
+4. Use only catalogued components and exact prop names. The complete
+   vocabulary, prop names and generation rules are bundled beside this skill at
+   `references/catalog.md` - read it instead of guessing (it is generated from
+   the same catalog the renderer uses).
 5. Keep prose outside the fence; never put explanations inside the patch
    block.
 6. Finish the fence before the end of the response.

@@ -54,6 +54,31 @@ import {
 import { ModelChip, ThinkingChip } from "./composer/DirectChips";
 import { ComposerAlerts } from "./composer/ComposerAlerts";
 
+/**
+ * Visible ON state for the GenUI toggle.
+ *
+ * ON injects the ~25.5 KB (~6.5-7k token) catalog guidance into EVERY Direct
+ * turn, so the active state must be visible in the composer bar - and one
+ * click turns it off without reopening the paperclip menu.
+ */
+function GenUiChip() {
+  const enabled = useGenUiToggleStore((state) => state.enabled);
+  const toggle = useGenUiToggleStore((state) => state.toggle);
+  if (!enabled) return null;
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-pressed={true}
+      data-genui-chip=""
+      title="Generate UI is on: catalog guidance is added to every Direct turn. Click to turn off."
+      className="text-muted-foreground hover:text-foreground border-border/60 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
+    >
+      GenUI <span aria-hidden="true">×</span>
+    </button>
+  );
+}
+
 function AttachDropdown() {
   const genUiEnabled = useGenUiToggleStore((state) => state.enabled);
   const toggleGenUi = useGenUiToggleStore((state) => state.toggle);
@@ -581,6 +606,7 @@ function Composer({
             {/* Left: attach */}
             <div className="flex items-end gap-1.5">
               <AttachDropdown />
+              <GenUiChip />
             </div>
 
             {/* Right: thinking, model, voice, send/stop (single slot) */}

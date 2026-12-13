@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { GENUI_FENCE_LANGUAGES } from "@backend/shared/genui/catalog.ts";
+import { buildGenUiSkillReference } from "@backend/shared/genui/prompt.ts";
 import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
 import { REPO_ROOT } from "../../../helpers/repo-root";
 
@@ -27,10 +28,17 @@ describe("GenUI OpenCode skill", () => {
     expect(source).toContain("`json`");
   });
 
-  it("points at the catalog and prompt instead of duplicating them", () => {
-    expect(source).toContain("src/shared/genui/catalog.ts");
-    expect(source).toContain("src/shared/genui/prompt.ts");
-    expect(source).toContain("GENUI_INSTRUCTIONS");
+  it("bundles a self-contained reference that matches the catalog", () => {
+    // The skill must work in ANY workspace: no repo source paths, a bundled
+    // generated reference instead.
+    expect(source).toContain("references/catalog.md");
+    expect(source).not.toContain("src/shared/genui/catalog.ts");
+    expect(source).not.toContain("src/shared/genui/prompt.ts");
+    const reference = fs.readFileSync(
+      path.join(REPO_ROOT, ".opencode", "skills", "genui", "references", "catalog.md"),
+      "utf8",
+    );
+    expect(reference).toBe(buildGenUiSkillReference());
   });
 
   it("carries no second hand-maintained component list", () => {

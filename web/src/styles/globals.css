@@ -651,6 +651,17 @@ pre,
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Defensive narrow-pane rules for the package's own layout wrappers: a
+   progress bar fills the column instead of a fixed track, and a table's
+   scroll wrapper (already overflow-x-auto upstream) cannot widen its parent. */
+.genui-surface [role="progressbar"] {
+  width: 100%;
+  min-width: 0;
+}
+.genui-surface [data-slot="table-container"],
+.genui-surface .overflow-x-auto {
+  max-width: 100%;
+}
 
 /* Terminal output — the selected terminal font, size and weight. The card body
    carries `terminal-block`; the status lines below it (`exit 1`, a timeout) are
