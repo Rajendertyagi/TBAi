@@ -95,6 +95,27 @@ function looksLikePatchStream(trimmed: string): boolean {
   return /^\{\s*"op"\s*:/.test(firstLine) || isPatchLine(firstLine);
 }
 
+/** Whether the text is one complete JSON object (a finished single-line spec). */
+function isCompleteJsonObject(text: string): boolean {
+  try {
+    return isRecord(JSON.parse(text));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a single line could still grow into a patch line.
+ *
+ * Only used before the mode is latched: `{"op` is a prefix of the patch
+ * header, while `{not json` is not and must be reported as invalid JSON.
+ */
+function couldBecomePatchLine(text: string): boolean {
+  const compact = text.trim().replace(/\s+/g, "");
+  const header = '{"op"';
+  return header.startsWith(compact) || compact.startsWith(header);
+}
+
 /** One raw element as a typed UI element, or null when its shape is unusable. */
 function toElement(raw: unknown): UIElement | null {
   if (!isRecord(raw)) return null;
@@ -296,7 +317,28 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
       compiler = null;
       mode = null;
     }
-    mode ??= looksLikePatchStream(trimmed) ? "jsonl" : "json";
+    if (mode === null) {
+      // A first delta may end before the colon of `{"op":` - latching "json"
+      // there would make the fence a JSON object forever. While the only
+      // evidence is a single line that could still become a patch line, stay
+      // undecided (and report nothing usable). Anything else latches now: a
+      // completed patch line, a JSON object, a line break, or text that can
+      // no longer be a patch prefix.
+      const stillGrowingPatch =
+        !trimmed.includes("\n") &&
+        !isCompleteJsonObject(trimmed) &&
+        !looksLikePatchStream(trimmed) &&
+        couldBecomePatchLine(trimmed);
+      if (stillGrowingPatch) {
+        // Feed the compiler anyway - it only buffers - so the prefix is not
+        // lost if this line turns out to be a patch.
+        compiler ??= createSpecStreamCompiler();
+        compiler.push(delta);
+        return { status: "empty" };
+      }
+      mode = looksLikePatchStream(trimmed) ? "jsonl" : "json";
+      if (mode === "json") compiler = null;
+    }
 
     try {
       if (mode === "jsonl") {

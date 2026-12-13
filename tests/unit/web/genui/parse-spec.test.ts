@@ -19,7 +19,8 @@ describe("accepted formats", () => {
   it("is empty before anything usable arrives", () => {
     expect(parser().push("").status).toBe("empty");
     expect(parser().push("```none")).toBeDefined();
-    expect(parser().push("{").status).toBe("invalid");
+    // A lone `{` may still become a patch line: nothing usable, not a failure.
+    expect(parser().push("{").status).toBe("empty");
   });
 
   it("parses JSONL patches", () => {
@@ -129,9 +130,36 @@ describe("incremental streaming", () => {
     if (state?.status === "invalid") expect(state.lastGood?.root).toBe("main");
   });
 
+  it("does not latch the parse mode from an incomplete first line", () => {
+    const p = parser();
+    // Ends before the colon of the op key: it could still become a patch line.
+    expect(p.push('{"op')).toEqual({ status: "empty" });
+    // ...and it does: the buffered prefix is not lost.
+    const recovered = p.push(
+      '{"op":"add","path":"/root","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}',
+    );
+    expect(recovered.status).toBe("ready");
+    if (recovered.status === "ready") {
+      expect(recovered.spec.root).toBe("main");
+      expect(recovered.spec.elements.main?.type).toBe("Card");
+    }
+  });
+
   it("returns invalid instead of throwing on malformed nested JSON", () => {
     const p = parser();
-    expect(() => p.push('{"type":"Card","props":{},"children":[{"props":{}}]}')).not.toThrow();
+    let state: ReturnType<typeof p.push> | undefined;
+    expect(() => {
+      state = p.push('{"type":"Card","props":{},"children":[{"props":{}}]}');
+    }).not.toThrow();
+    // nestedToFlat tolerates the malformed child and drops it: the parent is
+    // still renderable, so the state is ready with exactly one element.
+    expect(state?.status).toBe("ready");
+    if (state?.status === "ready") {
+      expect(Object.keys(state.spec.elements)).toHaveLength(1);
+      expect((state.spec.elements as Record<string, { type: string }>)[state.spec.root]?.type).toBe(
+        "Card",
+      );
+    }
   });
 
   it("holds the block on a received type the catalog does not know", () => {
