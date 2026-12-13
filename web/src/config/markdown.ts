@@ -1,10 +1,12 @@
 /**
- * Markdown rendering policy: Mermaid resource limits.
+ * Markdown rendering policy: Mermaid resource limits and image hosts.
  *
  * Owner: `web/src/config/` (shared configuration). Consumers:
- * `streamdownMermaid.tsx`. Rationale:
- * `docs/2026-12-13-streamdown-audit-remediation-plan.md`.
+ * `markdown-text.tsx` (rehype chain), `streamdownMermaid.tsx` (engine limits).
+ * Rationale and decisions: `docs/2026-12-13-streamdown-audit-remediation-plan.md`.
  */
+
+import { defaultRehypePlugins, type StreamdownProps } from "streamdown";
 
 /**
  * Mermaid's own text cap, pinned as ours.
@@ -17,3 +19,71 @@ export const MERMAID_MAX_CHARS = 50_000;
 
 /** Mermaid's flowchart edge cap, pinned as ours (upstream default 500). */
 export const MERMAID_MAX_EDGES = 500;
+
+/**
+ * Hosts allowed to serve markdown images.
+ *
+ * Empty by default: every remote image is denied. A model-authored image URL
+ * is a passive beacon (the webview fetches it with no click), and this is a
+ * local-first desktop app with no need for remote markdown images. Add a host
+ * here only with a concrete need; attachments are not affected.
+ */
+export const MARKDOWN_IMAGE_HOSTS: readonly string[] = [];
+
+/** Thrown when an image allowlist is configured without an origin to resolve it. */
+export class MarkdownOriginRequiredError extends Error {
+  constructor() {
+    super("MARKDOWN_IMAGE_HOSTS is non-empty but no origin is available for rehype-harden");
+    this.name = "MarkdownOriginRequiredError";
+  }
+}
+
+/**
+ * The rehype chain for chat markdown.
+ *
+ * Passing `rehypePlugins` REPLACES Streamdown's defaults, so every native step
+ * is kept explicitly and only `harden`'s policy is narrowed:
+ * - protocols: https/mailto (links are click-routed by our `a` anyway);
+ * - no data images;
+ * - images only from `hosts`, never the `"*"` default.
+ *
+ * `defaultOrigin` is added ONLY when `hosts` is non-empty - the only case
+ * `rehype-harden` requires it - so importing this module in a DOM-less test
+ * environment never needs `window`. A configured allowlist without an origin
+ * is a real misconfiguration and fails loudly.
+ *
+ * @param hosts Image hosts to allow (empty denies every remote image).
+ * @param origin The app origin, or null when no DOM exists.
+ * @returns The rehype plugin list.
+ * @throws {MarkdownOriginRequiredError} when `hosts` is non-empty and `origin` is null.
+ */
+export function buildRehypePlugins(
+  hosts: readonly string[],
+  origin: string | null,
+): NonNullable<StreamdownProps["rehypePlugins"]> {
+  const allowedImagePrefixes = hosts.map((host) => `https://${host}`);
+  if (allowedImagePrefixes.length > 0 && origin === null) throw new MarkdownOriginRequiredError();
+  // `defaultRehypePlugins` is typed as Record<string, Pluggable>, which erases
+  // the `[plugin, options]` tuple of `harden`; read it back to override only
+  // its options. `defaultOrigin` is destructured OUT so the key is truly
+  // absent when there is nothing to resolve against (its native value is
+  // `undefined`; an explicit `defaultOrigin: undefined` is equivalent, but the
+  // absence is what the empty-allowlist contract states).
+  const harden = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
+  const { defaultOrigin: _nativeDefaultOrigin, ...hardenOptions } = harden[1];
+  return [
+    defaultRehypePlugins.raw,
+    defaultRehypePlugins.sanitize,
+    defaultRehypePlugins.undoubleClobberPrefix,
+    [
+      harden[0],
+      {
+        ...hardenOptions,
+        allowDataImages: false,
+        allowedProtocols: ["https", "mailto"],
+        allowedImagePrefixes,
+        ...(origin !== null && allowedImagePrefixes.length > 0 ? { defaultOrigin: origin } : {}),
+      },
+    ],
+  ] as NonNullable<StreamdownProps["rehypePlugins"]>;
+}

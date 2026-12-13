@@ -205,6 +205,26 @@ describe("direct Streamdown substrate", () => {
     expect(resolveFragmentTarget(document.createElement("div"), "note")).toBeNull();
   });
 
+  it("denies remote, relative and data images while ordinary links still render", async () => {
+    const entry = await mountText(
+      [
+        "![remote](https://evil.example/x.png)",
+        "",
+        "![relative](/local.png)",
+        "",
+        "![data](data:image/png;base64,iVBORw0KGgo=)",
+        "",
+        "[link](https://example.com/page)",
+      ].join("\n"),
+    );
+    expect(await waitFor(() => entry.container.querySelector("a") !== null)).toBe(true);
+    // Harden's image policy: no image element survives any of the three.
+    expect(entry.container.querySelector("img")).toBeNull();
+    // An ordinary https LINK is still an anchor: links keep the D6 routing
+    // posture, only passive image fetches are denied.
+    expect(entry.container.querySelector('a[href="https://example.com/page"]')).not.toBeNull();
+  });
+
   it("renders deferred text once it settles", async () => {
     const entry = await mountText("first version");
     await entry.render({ text: "second version" });

@@ -48,13 +48,13 @@ describe("reply Markdown renderer (Streamdown)", () => {
     expect(source).not.toContain("smooth");
   });
 
-  it("owns the rehype chain as one module constant with the D6 harden override", () => {
-    expect(source).toMatch(/const REHYPE_PLUGINS = \[/);
-    expect(source).toContain("defaultRehypePlugins.raw");
-    expect(source).toContain("defaultRehypePlugins.sanitize");
-    expect(source).toContain("defaultRehypePlugins.undoubleClobberPrefix");
-    expect(source).toContain("allowDataImages: false");
-    expect(source).toContain('allowedProtocols: ["https", "mailto"]');
+  it("binds the owned rehype chain and passes it to Streamdown", () => {
+    // The chain itself (native steps kept, D6 harden narrowing) is built and
+    // unit-tested in `config/markdown.ts`; here we pin that this module uses
+    // that one builder and hands the result to the primitive.
+    expect(source).toContain("buildRehypePlugins(");
+    expect(source).toContain("MARKDOWN_IMAGE_HOSTS");
+    expect(source).toContain('typeof window === "undefined" ? null : window.location.origin');
     const element = source.match(PRIMITIVE)?.[0] ?? "";
     expect(element).toContain("rehypePlugins={REHYPE_PLUGINS}");
   });
@@ -80,6 +80,7 @@ describe("reply Markdown renderer (Streamdown)", () => {
     expect(source).toContain("a: MarkdownLink");
     expect(source).toContain("const MarkdownLink");
     expect(source).toContain("code: StreamdownCode");
+    // Inline code uses the documented virtual component, not a code probe.
     expect(source).not.toContain("componentsByLanguage");
     expect(source).not.toContain("CodeHeader");
     expect(source).not.toContain("SyntaxHighlighter:");

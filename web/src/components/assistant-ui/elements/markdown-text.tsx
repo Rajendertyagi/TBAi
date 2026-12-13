@@ -4,7 +4,6 @@ import "streamdown/styles.css";
 
 import {
   defaultComponents as streamdownDefaultComponents,
-  defaultRehypePlugins,
   defaultRemarkPlugins,
   Streamdown,
   type ExtraProps,
@@ -29,6 +28,7 @@ import {
   SHIKI_THEME,
   useStreamdownPlugins,
 } from "@/components/assistant-ui/elements/streamdownPlugins";
+import { buildRehypePlugins, MARKDOWN_IMAGE_HOSTS } from "@/config/markdown";
 import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -188,28 +188,17 @@ export function remarkPluginsForMath(mathReady: boolean) {
 }
 
 /**
- * The rehype chain, owning the native defaults explicitly.
+ * The rehype chain: native defaults explicitly kept, D6 posture narrowed.
+ * The policy lives in `config/markdown.ts` (pure and unit-tested there); this
+ * constant is just the app's binding of it.
  *
- * Passing `rehypePlugins` REPLACES Streamdown's defaults, so every default step
- * is kept and only `harden`'s policy is narrowed to TBAi's D6 posture
- * (https/mailto only, no data images). `defaultRehypePlugins` is typed as
- * `Record<string, Pluggable>`, which erases the `[plugin, options]` tuple of
- * `harden`; the tuple is read back here to override only its options.
+ * The origin read is guarded: this module is imported by DOM-less unit tests,
+ * and with the default empty allowlist no origin is needed at all.
  */
-const HARDEN = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
-const REHYPE_PLUGINS = [
-  defaultRehypePlugins.raw,
-  defaultRehypePlugins.sanitize,
-  defaultRehypePlugins.undoubleClobberPrefix,
-  [
-    HARDEN[0],
-    {
-      ...HARDEN[1],
-      allowDataImages: false,
-      allowedProtocols: ["https", "mailto"],
-    },
-  ],
-] as NonNullable<StreamdownProps["rehypePlugins"]>;
+const REHYPE_PLUGINS = buildRehypePlugins(
+  MARKDOWN_IMAGE_HOSTS,
+  typeof window === "undefined" ? null : window.location.origin,
+);
 
 /** Module constant: `remend` is value-compared, but one literal is clearer. */
 const REMEND_OPTIONS = { linkMode: "text-only" } as const;

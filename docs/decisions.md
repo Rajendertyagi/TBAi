@@ -9293,6 +9293,28 @@ formats (SVG/PNG/MMD vs SVG).
 rasterization, incomplete-fence gating, failure surfacing and theme
 colors.
 
+## ADR: markdown images denied by default (2026-12-13)
+
+**Decision.** Remote markdown images are denied by `rehype-harden` unless
+their host is listed in `MARKDOWN_IMAGE_HOSTS` (`web/src/config/markdown.ts`,
+developer config, default empty). `allowDataImages` stays false. Ordinary
+links keep the D6 routing posture (our `a` opens only https/mailto).
+
+**Reason.** A markdown image is fetched passively by the webview, so a
+model-authored URL tells an arbitrary host that the reply was read - a
+tracking beacon. TBAi is a local-first desktop app and no product surface
+needs remote markdown images (attachments are not affected).
+
+**Alternatives rejected.** Keeping the native `"*"` prefix posture (the
+beacon remains); a user-facing settings entry (no user need, and it would
+add backend schema/validation/UI for a rare escape hatch).
+
+**Consequences.** Blocked images render as harden's indicator with the alt
+text, never an `<img>`. A user who wants a host edits config and rebuilds.
+`blob:` image URLs remain allowed by rehype-harden (they can only name
+in-memory objects); relative/local images are blocked like any host not on
+the list. Plan: `docs/2026-12-13-streamdown-audit-remediation-plan.md`.
+
 ## Tracked follow-up: Mermaid v13 (2026-12-12)
 
 v13 is beta (`13.0.0-beta.5`); upstream guidance is not to use it in
