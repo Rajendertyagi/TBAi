@@ -1,0 +1,137 @@
+/**
+ * Phase 6: a spec fence in an OpenCode assistant message renders GenUI.
+ *
+ * The OpenCode v2 assistant content union is text | reasoning | tool - there is
+ * no structured GenUI payload - so the supported path is the ordinary Markdown
+ * fence through the shared MarkdownText surface. This drives the REAL
+ * projection and then the real text renderer; no OpenCode runtime file changes.
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  AssistantRuntimeProvider,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useExternalStoreRuntime,
+  type ThreadMessageLike,
+} from "@assistant-ui/react";
+import { createInitialV2ThreadState } from "@web/features/opencode/v2Events.ts";
+import { projectV2RepositoryItems } from "@web/features/opencode/v2MessageProjection.ts";
+import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
+
+const SPEC_TEXT = [
+  "```spec",
+  '{"op":"add","path":"/root","value":"main"}',
+  '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"From OpenCode"},"children":["text"]}}',
+  '{"op":"add","path":"/elements/text","value":{"type":"Text","props":{"text":"projected body"},"children":[]}}',
+  "```",
+].join("\n");
+
+/** One OpenCode assistant message whose text part contains the fence. */
+function projectedMessages(): ThreadMessageLike[] {
+  const state = {
+    ...createInitialV2ThreadState("ses_genui_phase6"),
+    messages: {
+      msg_assistant_genui: {
+        id: "msg_assistant_genui",
+        parentId: "msg_user_1",
+        role: "assistant" as const,
+        createdAt: 10,
+        parts: [
+          {
+            kind: "text" as const,
+            id: "text:msg_assistant_genui:0",
+            order: 0,
+            value: SPEC_TEXT,
+            status: "complete" as const,
+          },
+        ],
+        source: null,
+      },
+    },
+    messageOrder: ["msg_assistant_genui"],
+  };
+  return projectV2RepositoryItems(state as never).map((item) => item.message);
+}
+
+function TextPart() {
+  return <MarkdownText />;
+}
+
+function Message() {
+  return (
+    <MessagePrimitive.Root>
+      <MessagePrimitive.Parts components={{ Text: TextPart }} />
+    </MessagePrimitive.Root>
+  );
+}
+
+function Scene({ messages }: { messages: ThreadMessageLike[] }) {
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages,
+    isRunning: false,
+    convertMessage: (message) => message,
+    onNew: async () => {},
+  });
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadPrimitive.Root>
+        <ThreadPrimitive.Messages components={{ Message }} />
+      </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
+  );
+}
+
+const mounted: Array<{ root: Root; container: HTMLElement }> = [];
+
+afterEach(() => {
+  for (const entry of mounted.splice(0)) {
+    act(() => entry.root.unmount());
+    entry.container.remove();
+  }
+});
+
+async function waitFor(predicate: () => boolean, budgetMs = 60000): Promise<boolean> {
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+  return predicate();
+}
+
+describe("OpenCode GenUI fence (Phase 6)", () => {
+  it("keeps the fence verbatim through the real projection", () => {
+    const messages = projectedMessages();
+    const text = messages
+      .flatMap((message) =>
+        typeof message.content === "string"
+          ? [message.content]
+          : message.content.filter((part) => part.type === "text").map((part) => part.text),
+      )
+      .join("");
+    expect(text).toContain("```spec");
+    expect(text).toContain("/elements/main");
+  }, 30000);
+
+  it("renders the projected fence as generated UI through MarkdownText", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    mounted.push({ root, container });
+    await act(async () => {
+      root.render(<Scene messages={projectedMessages()} />);
+    });
+
+    expect(await waitFor(() => container.querySelector("[data-genui-surface]") !== null)).toBe(
+      true,
+    );
+    expect(await waitFor(() => (container.textContent ?? "").includes("projected body"))).toBe(
+      true,
+    );
+    expect(container.textContent).toContain("From OpenCode");
+  }, 180000);
+});
