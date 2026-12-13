@@ -65,4 +65,24 @@ describe("GenUI state cache", () => {
     expect(blockStateKey("msg_a", "fence:0")).not.toBe(blockStateKey("msg_b", "fence:0"));
     expect(blockStateKey("msg_a", "fence:0")).toBe("msg_a:fence:0");
   });
+
+  it("protects a user-created path that had no prior value", () => {
+    const cache = createGenUIStateCache(4);
+    const entry = cache.ensure("block");
+    // A path the spec never declared: created by the user.
+    entry.store.set("/nickname", "Grace");
+    expect(entry.editedPaths.has("/nickname")).toBe(true);
+    // A late spec default must not overwrite it.
+    cache.seed("block", { nickname: "Ada" });
+    expect(entry.store.get("/nickname")).toBe("Grace");
+  });
+
+  it("clears every block of one message and leaves other messages", () => {
+    const cache = createGenUIStateCache(8);
+    cache.ensure("msg_a:fence:0");
+    cache.ensure("msg_a:fence:2");
+    cache.ensure("msg_b:fence:0");
+    cache.clearMessage("msg_a");
+    expect(cache.keys).toEqual(["msg_b:fence:0"]);
+  });
 });

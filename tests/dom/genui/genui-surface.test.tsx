@@ -14,6 +14,7 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { GenUIReasoningContext } from "@web/features/genui/context.ts";
+import { __resetGenUIStateForTests } from "@web/features/genui/GenUIFence.tsx";
 import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
 
 function TextPart() {
@@ -79,6 +80,8 @@ interface Mounted {
 const mounted: Mounted[] = [];
 
 afterEach(() => {
+  // The per-block LRU is process-wide and the test message id repeats.
+  __resetGenUIStateForTests();
   for (const entry of mounted.splice(0)) {
     act(() => entry.root.unmount());
     entry.container.remove();
@@ -240,6 +243,88 @@ describe("GenUI fence through MarkdownText", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(await waitFor(() => (entry.container.textContent ?? "").includes("Grace"))).toBe(true);
+  }, 180000);
+
+  const STATEFUL_SPEC = [
+    "```spec",
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Stack","props":{},"children":["field"]}}',
+    '{"op":"add","path":"/elements/field","value":{"type":"Input","props":{"label":"Name","name":"genui-name","value":{"$bindState":"/name"}},"children":[]}}',
+    '{"op":"add","path":"/state","value":{"name":"Ada"}}',
+    "```",
+  ].join("\n");
+
+  async function editName(container: HTMLElement, value: string): Promise<void> {
+    const input = container.querySelector<HTMLInputElement>('input[name="genui-name"]')!;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("Reset State returns the spec's declared default", async () => {
+    const entry = await mount(<Scene text={STATEFUL_SPEC} />);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    expect(
+      await waitFor(
+        () => entry.container.querySelector<HTMLInputElement>("input")?.value === "Ada",
+      ),
+    ).toBe(true);
+    await editName(entry.container, "Grace");
+    expect(entry.container.querySelector<HTMLInputElement>("input")?.value).toBe("Grace");
+
+    const reset = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Reset State",
+    );
+    await act(async () => {
+      reset?.click();
+    });
+    expect(
+      await waitFor(
+        () => entry.container.querySelector<HTMLInputElement>("input")?.value === "Ada",
+      ),
+    ).toBe(true);
+  }, 180000);
+
+  it("Copy Spec writes the raw source to the clipboard", async () => {
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value: string) => void writes.push(value) },
+    });
+    const entry = await mount(<Scene text={SPEC_TEXT} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    const copy = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Copy Spec",
+    );
+    await act(async () => {
+      copy?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("/elements/main");
+  }, 180000);
+
+  it("keeps input state across a UI -> Raw -> UI round trip", async () => {
+    const entry = await mount(<Scene text={STATEFUL_SPEC} />);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    await editName(entry.container, "Grace");
+
+    const clickToolbar = async (label: string) => {
+      const button = [...entry.container.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === label,
+      );
+      await act(async () => {
+        button?.click();
+      });
+    };
+    await clickToolbar("Raw");
+    expect(entry.container.querySelector("[data-genui-raw]")).not.toBeNull();
+    await clickToolbar("UI");
+    expect(entry.container.querySelector<HTMLInputElement>("input")?.value).toBe("Grace");
   }, 180000);
 });
 

@@ -22,8 +22,8 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
-import { useAuiState } from "@assistant-ui/react";
-import { autoFixSpec, type Spec, validateSpec } from "@json-render/core";
+import { useAui, useAuiState } from "@assistant-ui/react";
+import { autoFixSpec, validateSpec } from "@json-render/core";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
 import {
@@ -53,6 +53,11 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(genUiComponentPropN
 /** Process-wide bounded per-block state. UI state only, never persisted. */
 const stateCache = createGenUIStateCache(GENUI_STATE_LRU_SIZE);
 
+/** @internal Test-only: drops every cached block store (process-wide LRU). */
+export function __resetGenUIStateForTests(): void {
+  stateCache.clearAll();
+}
+
 /** At most one render per animation frame; the final value always lands. */
 function useFrameThrottled(value: string): string {
   const [shown, setShown] = useState(value);
@@ -75,24 +80,7 @@ function useFrameThrottled(value: string): string {
   return shown;
 }
 
-/**
- * Empty Card/Stack/Grid shells hidden while streaming.
- *
- * A hole in a streamed spec renders as a stray bordered box; the shells come
- * back as soon as their children arrive. The Raw view keeps the original spec.
- */
-export function pruneEmptyShells(spec: Spec): Spec {
-  const shells = new Set(["Card", "Stack", "Grid"]);
-  const elements = { ...spec.elements };
-  for (const [key, element] of Object.entries(elements)) {
-    if (key === spec.root || !shells.has(element.type)) continue;
-    const props = element.props as Record<string, unknown>;
-    const hasContent =
-      (element.children?.length ?? 0) > 0 || props.title !== undefined || props.text !== undefined;
-    if (!hasContent) delete elements[key];
-  }
-  return { ...spec, elements };
-}
+import { pruneEmptyShells } from "./pruneShells";
 
 interface BoundaryProps {
   readonly source: string;
@@ -158,20 +146,51 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const [settleWarnings, setSettleWarnings] = useState<readonly string[]>([]);
   /** The last source the settle pass ran for (it must not run per delta). */
   const settledSource = useRef<string | null>(null);
+  const aui = useAui();
+
+  const bounded = useMemo(() => boundCodeFence(code), [code]);
+  const capped =
+    parsed.status === "invalid" &&
+    parsed.errors.some(
+      (error) => error.code === "oversized-source" || error.code === "too-many-elements",
+    );
+  // Only a block that can actually mount the provider may own a store entry:
+  // reasoning, Raw and capped fences render no UI.
+  const rendersProvider = identity !== null && spec !== null && view === "ui" && !capped;
+
+  // LRU lifecycle: an entry must survive a virtualized remount (the message is
+  // still in the thread) but must die with its message. Checked after unmount
+  // against the live runtime, so scroll-away and removal are told apart.
+  useEffect(() => {
+    if (messageId === "") return;
+    return () => {
+      queueMicrotask(() => {
+        const stillThere = aui.thread
+          .getState()
+          .messages.some((message) => message.id === messageId);
+        if (!stillThere) stateCache.clearMessage(messageId);
+      });
+    };
+  }, [aui, messageId]);
 
   // Late /state paths merge into this block's store; seeded or edited paths
   // never move again.
   useEffect(() => {
-    if (stateKey !== null && spec?.state !== undefined) stateCache.seed(stateKey, spec.state);
-  }, [stateKey, spec?.state]);
+    if (!rendersProvider || stateKey === null || spec?.state === undefined) return;
+    stateCache.seed(stateKey, spec.state);
+  }, [rendersProvider, stateKey, spec?.state]);
 
   // Non-blocking settle pass: warnings only, never a render block. Runs once
   // per settled source - not on a running->complete ref transition, because
   // Streamdown may REMOUNT the fence when it completes; the source identity is
-  // what makes it run exactly once either way.
+  // what makes it run exactly once either way. Warnings describe ONE source,
+  // so a new source clears them until its own pass runs.
   useEffect(() => {
-    if (isIncomplete || spec === null) return;
     if (settledSource.current === code) return;
+    if (isIncomplete || spec === null) {
+      setSettleWarnings((current) => (current.length === 0 ? current : []));
+      return;
+    }
     settledSource.current = code;
     const fixed = autoFixSpec(spec, { lossy: false });
     const structural = validateSpec(fixed.spec);
@@ -185,16 +204,14 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     ]);
   }, [isIncomplete, code, spec]);
 
-  // No memo: `ensure` is an idempotent LRU touch, and a reset just cleared the
-  // entry so this recreates it. `resetKey` remounts the provider below.
-  const storeEntry = stateKey === null ? null : stateCache.ensure(stateKey);
-
-  const bounded = useMemo(() => boundCodeFence(code), [code]);
-  const capped =
-    parsed.status === "invalid" &&
-    parsed.errors.some(
-      (error) => error.code === "oversized-source" || error.code === "too-many-elements",
-    );
+  // `ensure` creates an entry only when the provider is actually rendered;
+  // otherwise an existing entry is merely touched.
+  const storeEntry =
+    stateKey === null
+      ? null
+      : rendersProvider
+        ? stateCache.ensure(stateKey)
+        : (stateCache.get(stateKey) ?? null);
 
   const copySpec = (): void => {
     void navigator.clipboard?.writeText(code).then(() => {
@@ -204,7 +221,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   };
 
   const resetState = (): void => {
-    if (stateKey !== null) stateCache.clear(stateKey);
+    if (stateKey !== null) {
+      stateCache.clear(stateKey);
+      // Recreated SEEDED from the spec's declared defaults: the seed effect
+      // above will not re-run (its inputs are unchanged).
+      if (spec?.state !== undefined) stateCache.seed(stateKey, spec.state);
+    }
     setResetKey((value) => value + 1);
   };
 
@@ -272,14 +294,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     </div>
   );
 
-  const showRaw = view === "raw" || spec === null || storeEntry === null || capped;
+  const canRenderUi = view === "ui" && spec !== null && storeEntry !== null && !capped;
 
   return (
     <div className="genui-surface @container min-w-0" data-genui-surface>
       {toolbar}
-      {showRaw ? (
-        rawView
-      ) : (
+      {canRenderUi ? (
         <div className="border-border/50 min-w-0 rounded-b-lg border p-3">
           <GenUIErrorBoundary source={code}>
             <JSONUIProvider
@@ -296,6 +316,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             </JSONUIProvider>
           </GenUIErrorBoundary>
         </div>
+      ) : (
+        rawView
       )}
       {isIncomplete ? (
         <p aria-busy className="text-muted-foreground px-1 py-0.5 text-2xs">

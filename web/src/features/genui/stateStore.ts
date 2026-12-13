@@ -35,6 +35,8 @@ export interface GenUIStateCache {
   seed(key: string, specState: Record<string, unknown> | undefined): void;
   /** Drop one block (message removed, or Reset State). */
   clear(key: string): void;
+  /** Drop every block belonging to one message (the message was removed). */
+  clearMessage(messageId: string): void;
   clearAll(): void;
   readonly size: number;
   readonly keys: readonly string[];
@@ -73,7 +75,11 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
     store.subscribe(() => {
       const current = flattenToPointers(store.getSnapshot() as Record<string, unknown>);
       for (const [path, value] of Object.entries(current)) {
-        if (known.has(path) && known.get(path) !== value) entry.editedPaths.add(path);
+        // A path that did not exist before and was not seeded is a user
+        // creation: it must be protected too, or a later /state patch would
+        // overwrite it. Seeded writes record their value in `known` BEFORE the
+        // store update, so they never look like edits.
+        if (!known.has(path) || known.get(path) !== value) entry.editedPaths.add(path);
         known.set(path, value);
       }
     });
@@ -110,6 +116,12 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
     },
     clear(key) {
       entries.delete(key);
+    },
+    clearMessage(messageId) {
+      const prefix = `${messageId}:`;
+      for (const key of [...entries.keys()]) {
+        if (key.startsWith(prefix)) entries.delete(key);
+      }
     },
     clearAll() {
       entries.clear();
