@@ -32,11 +32,13 @@ import {
   GENUI_STATE_LRU_SIZE,
 } from "@/config/markdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
+import { useAvailabilityStore } from "@/features/availability/availabilityStore";
 import { logger } from "@/lib/logger";
 import { GenUIFallback, registry } from "./registry";
 import { GenUIReasoningContext } from "./context";
 import { createSpecParser } from "./parseSpec";
 import { blockStateKey, createGenUIStateCache } from "./stateStore";
+import { createSubmitResponseHandler, type GenUISubmitStatus } from "./submitResponse";
 
 export interface GenUIFenceProps {
   readonly code: string;
@@ -147,6 +149,37 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   /** The last source the settle pass ran for (it must not run per delta). */
   const settledSource = useRef<string | null>(null);
   const aui = useAui();
+
+  // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
+  const isRunning = useAuiState((s) => s.thread.isRunning);
+  const isSendDisabled = useAuiState((s) => s.thread.isSendDisabled);
+  const isOffline = useAvailabilityStore((s) => s.status === "offline");
+  const [submitStatus, setSubmitStatus] = useState<GenUISubmitStatus>({ kind: "idle" });
+  /** Idempotency across handler recreations: one submit per block. */
+  const sentRef = useRef(false);
+  /**
+   * Live gate values. `ActionProvider` keeps the handlers from its first
+   * render, so the handler must read current state through a ref instead of
+   * closing over it - otherwise a run that settled later still looks active.
+   */
+  const submitGate = useRef({ isRunning, isSendDisabled, isOffline });
+  submitGate.current = { isRunning, isSendDisabled, isOffline };
+  const handlers = useMemo(
+    () => ({
+      submitResponse: async (params: Record<string, unknown> | undefined) => {
+        if (sentRef.current) return;
+        await createSubmitResponseHandler({
+          aui: aui as never,
+          ...submitGate.current,
+          onStatus: (status) => {
+            if (status.kind === "sent") sentRef.current = true;
+            setSubmitStatus(status);
+          },
+        })(params);
+      },
+    }),
+    [aui],
+  );
 
   const bounded = useMemo(() => boundCodeFence(code), [code]);
   const capped =
@@ -311,6 +344,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               key={`${identity}:${resetKey}`}
               store={storeEntry.store}
               registry={registry}
+              handlers={handlers}
             >
               <Renderer
                 spec={isIncomplete ? pruneEmptyShells(spec) : spec}
@@ -320,6 +354,24 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               />
             </JSONUIProvider>
           </GenUIErrorBoundary>
+          {submitStatus.kind !== "idle" ? (
+            <p
+              data-genui-submit-status={submitStatus.kind}
+              className={
+                submitStatus.kind === "sent"
+                  ? "text-muted-foreground mt-2 text-2xs"
+                  : "text-destructive mt-2 text-2xs"
+              }
+            >
+              {submitStatus.kind === "sent"
+                ? "Response sent."
+                : submitStatus.kind === "blocked"
+                  ? submitStatus.reason
+                  : submitStatus.kind === "error"
+                    ? submitStatus.message
+                    : null}
+            </p>
+          ) : null}
         </div>
       ) : (
         rawView

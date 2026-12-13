@@ -1,0 +1,135 @@
+/**
+ * The form-to-chat bridge for generated UI (Phase 4B).
+ *
+ * Owner: `web/src/features/genui/`. ONE app-owned action, `submitResponse`:
+ * it serializes the collected decisions into one readable user message and
+ * appends it through the CURRENT host's established thread API. It never
+ * executes a tool, MCP call, filesystem command or scheduler action - the
+ * ordinary assistant run handles whatever the user's message asks for.
+ */
+
+/** What the fence shows about the last submit. */
+export type GenUISubmitStatus =
+  | { readonly kind: "idle" }
+  | { readonly kind: "sent" }
+  | { readonly kind: "blocked"; readonly reason: string }
+  | { readonly kind: "error"; readonly message: string };
+
+export interface SubmitResponseParams {
+  readonly title?: string;
+  readonly fields: Record<string, unknown>;
+}
+
+function isEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.filter((item) => !isEmptyValue(item)).length === 0;
+  return false;
+}
+
+/** One field value as readable text (booleans and lists included). */
+function formatValue(value: unknown): string {
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => !isEmptyValue(item))
+      .map((item) => formatValue(item))
+      .join(", ");
+  }
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return value.trim();
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * The user message for a submit, or null when nothing meaningful was filled in.
+ *
+ * Labels are the keys as the spec author wrote them; empty fields are trimmed,
+ * and multi-select / checkbox values are joined rather than dumped raw.
+ * Takes the untyped action params: every field is narrowed here.
+ */
+export function serializeResponse(
+  params: { title?: unknown; fields?: unknown } | undefined,
+): string | null {
+  if (!params) return null;
+  const fields = params.fields;
+  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) return null;
+  const lines: string[] = [];
+  for (const [label, value] of Object.entries(fields as Record<string, unknown>)) {
+    if (isEmptyValue(value)) continue;
+    const text = formatValue(value);
+    if (text === "") continue;
+    lines.push(`- ${label.trim()}: ${text}`);
+  }
+  if (lines.length === 0) return null;
+  const heading = typeof params.title === "string" ? params.title.trim() : "";
+  return [...(heading ? [heading] : []), ...lines].join("\n");
+}
+
+export interface SubmitResponseOptions {
+  /** The CURRENT host's AUI handle (never a module-global one). */
+  readonly aui: {
+    thread(): { append(message: unknown): void };
+    composer: { getState(): { runConfig: unknown } };
+  };
+  /** A run is in flight in this thread. */
+  readonly isRunning: boolean;
+  /** The thread's own send gate (offline, historical window, ...). */
+  readonly isSendDisabled: boolean;
+  /** Network availability, read live. */
+  readonly isOffline: boolean;
+  /** Receives the outcome for the inline status. */
+  readonly onStatus: (status: GenUISubmitStatus) => void;
+}
+
+/**
+ * Creates the `submitResponse` handler bound to one host.
+ *
+ * Returns a handler that refuses while the thread cannot accept a send,
+ * refuses empty responses, and is idempotent after a successful append.
+ * The entered values are never cleared here - the provider's store owns them.
+ */
+export function createSubmitResponseHandler(options: SubmitResponseOptions) {
+  const { aui, isRunning, isSendDisabled, isOffline, onStatus } = options;
+  let sent = false;
+
+  return async (params: Record<string, unknown> | undefined): Promise<void> => {
+    if (sent) return;
+    if (isRunning) {
+      onStatus({ kind: "blocked", reason: "Wait for the current response to finish." });
+      return;
+    }
+    if (isOffline) {
+      onStatus({ kind: "blocked", reason: "You are offline. Reconnect to send." });
+      return;
+    }
+    if (isSendDisabled) {
+      onStatus({ kind: "blocked", reason: "This thread cannot accept a message right now." });
+      return;
+    }
+    const text = serializeResponse(params);
+    if (text === null) {
+      onStatus({ kind: "error", message: "Fill in at least one field before sending." });
+      return;
+    }
+    try {
+      aui.thread().append({
+        role: "user",
+        content: [{ type: "text", text }],
+        runConfig: aui.composer.getState().runConfig,
+        startRun: true,
+      });
+      sent = true;
+      onStatus({ kind: "sent" });
+    } catch (error) {
+      onStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Could not send the response.",
+      });
+    }
+  };
+}

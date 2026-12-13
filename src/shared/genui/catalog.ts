@@ -17,6 +17,18 @@
 import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
+import { z } from "zod";
+
+/**
+ * Params of the ONE app-owned GenUI action.
+ *
+ * `fields` carries the form's collected decisions (label -> value); the
+ * handler serializes them into one readable user message.
+ */
+export const SUBMIT_RESPONSE_PARAMS = z.object({
+  title: z.string().optional(),
+  fields: z.record(z.string(), z.unknown()),
+});
 
 /**
  * The fence tags that carry a spec. `spec` is canonical, `ui-spec` the
@@ -42,8 +54,15 @@ export const genUiCatalog = defineCatalog(schema, {
   components: {
     ...shadcnComponentDefinitions,
   },
-  // No TBAi action until the form-to-chat phase owns a real one.
-  actions: {},
+  // The one app-owned action. It never executes a tool: it appends a normal
+  // user message, and the ordinary assistant run decides what happens next.
+  actions: {
+    submitResponse: {
+      params: SUBMIT_RESPONSE_PARAMS,
+      description:
+        "Send the completed form or decisions back to the chat as ONE ordinary user message. Never executes tools or commands.",
+    },
+  },
 });
 
 /**

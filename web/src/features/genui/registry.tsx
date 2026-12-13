@@ -173,4 +173,11 @@ export const { registry } = defineRegistry(genUiCatalog, {
     Avatar: GuardedAvatar,
     Link: GuardedLink,
   },
+  actions: {
+    // The real handler is bound to its chat host by the fence; this default
+    // exists only because the catalog declares the action, and fails closed.
+    submitResponse: async () => {
+      throw new Error("submitResponse must be bound to a chat host");
+    },
+  },
 });
