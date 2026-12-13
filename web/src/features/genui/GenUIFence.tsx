@@ -106,7 +106,7 @@ function useFrameThrottled(value: string, flush = false): string {
 import { pruneEmptyShells } from "./pruneShells";
 import { applyRepeatBudget } from "./repeatBudget";
 import { shouldRunSettlePass } from "./settleDecision";
-import { hostIdFor } from "./hostIdentity";
+import { hostIdFor, useGenUIHostId } from "./hostIdentity";
 
 interface BoundaryProps {
   readonly source: string;
@@ -179,7 +179,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   // is stable for one provider instance (so a virtualized remount restores
   // state) and differs between hosts (so two panes never share it).
   const aui = useAui();
-  const hostId = hostIdFor(aui);
+  // One id per runtime host: context first, then the (remount-unstable) fallback.
+  const hostId = useGenUIHostId() ?? hostIdFor(aui);
   const conversationId = resolveThreadConversationId(useAuiState((s) => s.threadListItem));
   const messageId = useAuiState((s) => s.message.id);
   const stateKey =
