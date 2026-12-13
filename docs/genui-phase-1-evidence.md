@@ -1,0 +1,58 @@
+# GenUI Phase 1 evidence and corrected exit-criterion report
+
+Phase 1 commit: `b904a97` (`feat(genui): phase 1 catalog, registry and
+shadcn foundation`), base `7df5719`. Recorded 2026-12-13 after the
+independent audit.
+
+## Corrected exit criteria (the earlier report overstated two)
+
+| Criterion (plan Phase 1) | Claimed | Corrected verdict | Evidence |
+|---|---|---|---|
+| Full catalog passes schema validation | PASS | **PASS** | Catalog built and prompt generated for all 36 components. |
+| ...with an `example` on every definition | PASS | **PARTIAL - OPEN** | Upstream `shadcnComponentDefinitions` ship examples for only 12/36. Task 7 remains open; not suppressed. |
+| Full registry renders fixture specs | PASS | **PARTIAL** | All 36 entries exist and are name-synced (`registry.test.tsx` 36 = 36), but the fixture renders only 3 implementations (Card/Text/Badge). |
+| Full shadcn set selectable by the model prompt | PASS | **PASS** | `catalog.test.ts` asserts every one of the 36 names appears in `GENUI_INSTRUCTIONS`. |
+| Component gallery passes theme/layout tests incl. narrow-pane container queries | PARTIAL | **PARTIAL** | Structural fixture render only; no browser gallery and no container-query test yet. |
+
+## Round-8 addendum tasks - deferred, recorded
+
+These are in the plan's Phase 1 addendum but are not in `b904a97`; they are
+deferred deliberately to the phase that owns their files:
+
+- Prop-alias normalizer + unknown-prop Raw-view diagnostics + catalog
+  examples -> **Phase 2** (parser, `parseSpec.ts`).
+- Narrow-pane hardening (`min-w-0`, `@container` grid collapse, hide empty
+  shells while streaming) -> **Phase 3** (surface, `GenUIFence.tsx`).
+- Structured-props prompt rule -> **Phase 2** (prompt delivery).
+
+## Audit findings recorded (not yet fixed)
+
+- `GuardedLink` intercepts `click` but not middle-click (`auxclick`),
+  unlike D6's `MarkdownLink`.
+- The ADR promises a zero-React source-guard test that does not exist yet.
+- `@shared/*` runtime resolution in Bun tests is implied (979 DOM pass)
+  but not directly proven.
+- The reported entry gzip (833.82 kB) was measured on the working tree
+  with later-phase code; at `b904a97` nothing imports the registry, so
+  this commit's bundle impact should be zero.
+- `genUiComponentPropNames` assumes every definition's props is a
+  ZodObject (true today, fragile for future TBAi definitions).
+
+## Gates (real numbers, from the Phase 1 job)
+
+- `bun run typecheck` - exit 0
+- `bun run lint` / `format:check` - fail only on the uncommitted
+  later-phase `tests/dom/genui/genui-surface.test.tsx`; every committed
+  file passes (auditor re-ran Biome on the six committed files: clean)
+- `bun run test:locations` - exit 0
+- `bun run test:dom` - **979 pass / 0 fail**, 115 files (excluding the
+  uncommitted later-phase file)
+- `bun run build:web` - exit 0; GenUI stack in async chunk
+  `GenUIFence-CO1OMH7f.js` (232,944 B), not the entry
+
+## Scope note
+
+The working tree still holds the uncommitted Phase 2/3 work from the
+interrupted bundled run (GenUIFence, parseSpec, stateStore, types,
+identity, context, streamdownGenUI, renderer registration, reasoning
+wiring, markdown caps and their tests). It was left untouched.
