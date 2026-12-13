@@ -327,4 +327,36 @@ describe("GenUI submitResponse (Phase 4B)", () => {
       entry.container.querySelector<HTMLInputElement>("input[name='submit-name']")?.value,
     ).toBe("Grace");
   }, 180000);
+
+  it("clears the submit outcome on Reset State and allows a new submit", async () => {
+    const entry = await mountText(SUBMIT_SPEC);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    await typeName(entry.container, "Grace");
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+    expect(
+      await waitFor(
+        () => entry.container.querySelector('[data-genui-submit-status="sent"]') !== null,
+      ),
+    ).toBe(true);
+
+    const reset = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Reset State",
+    );
+    await act(async () => {
+      reset?.click();
+    });
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-submit-status]") === null),
+    ).toBe(true);
+
+    await typeName(entry.container, "Ada");
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 2)).toBe(true);
+    expect(appended[1]?.text).toContain("Name: Ada");
+  }, 180000);
 });

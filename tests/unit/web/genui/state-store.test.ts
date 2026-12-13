@@ -66,6 +66,21 @@ describe("GenUI state cache", () => {
     expect(blockStateKey("msg_a", "fence:0")).toBe("msg_a:fence:0");
   });
 
+  it("render-safe reads and inserts never evict; sweep does", () => {
+    const cache = createGenUIStateCache(2);
+    cache.ensure("a");
+    cache.ensure("b");
+    // A render-time read must not reorder the LRU.
+    cache.peek("a");
+    expect(cache.keys).toEqual(["a", "b"]);
+    // A render-time insert must not evict another block.
+    cache.create("c");
+    expect(cache.size).toBe(3);
+    // Eviction is deferred to the effect.
+    cache.sweep();
+    expect(cache.keys).toEqual(["b", "c"]);
+  });
+
   it("protects a user-created path that had no prior value", () => {
     const cache = createGenUIStateCache(4);
     const entry = cache.ensure("block");

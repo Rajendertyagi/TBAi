@@ -39,6 +39,18 @@ export interface GenUIStateCache {
   ensure(key: string, initialState?: Record<string, unknown>): GenUIStateEntry;
   /** Read without creating. Touches the LRU. */
   get(key: string): GenUIStateEntry | undefined;
+  /**
+   * Read without creating OR touching: safe during React render, where an
+   * aborted/concurrent render must not reorder the LRU.
+   */
+  peek(key: string): GenUIStateEntry | undefined;
+  /**
+   * The entry, created if absent but WITHOUT eviction: the render-safe insert.
+   * Pair with {@link sweep} from an effect so eviction never runs in render.
+   */
+  create(key: string, initialState?: Record<string, unknown>): GenUIStateEntry;
+  /** Evicts down to capacity. Call from an effect, never from render. */
+  sweep(): void;
   /** Merge the spec's state defaults into the block store. */
   seed(key: string, specState: Record<string, unknown> | undefined): void;
   /** Drop one block (message removed, or Reset State). */
@@ -93,20 +105,33 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
       }
     });
     entries.set(key, entry);
+    return entry;
+  }
+
+  function sweep(): void {
     while (entries.size > capacity) {
       const oldest = entries.keys().next().value;
       if (oldest === undefined) break;
       entries.delete(oldest);
     }
-    return entry;
   }
 
   return {
-    ensure,
+    ensure(key, initialState) {
+      const entry = ensure(key, initialState);
+      sweep();
+      return entry;
+    },
     get: (key) => {
       const entry = entries.get(key);
       return entry === undefined ? undefined : touch(key, entry);
     },
+    peek: (key) => entries.get(key),
+    create(key, initialState) {
+      const existing = entries.get(key);
+      return existing ?? ensure(key, initialState);
+    },
+    sweep,
     seed(key, specState) {
       const entry = ensure(key);
       const known = knownValues.get(entry);

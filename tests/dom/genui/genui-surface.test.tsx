@@ -158,12 +158,33 @@ describe("GenUI fence through MarkdownText", () => {
     expect(entry.container.textContent).toContain("/elements/main");
   }, 180000);
 
+  it("renders known components and the fallback for unknown ones", async () => {
+    const text = [
+      "```spec",
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Mixed"},"children":["metric"]}}',
+      '{"op":"add","path":"/elements/metric","value":{"type":"Metric","props":{"label":"CPU"},"children":[]}}',
+      "```",
+    ].join("\n");
+    const entry = await mount(<Scene text={text} />);
+    // The known Card renders, the unknown Metric gets the readable fallback,
+    // and the block is NOT dropped to Raw.
+    expect(
+      await waitFor(() => entry.container.querySelector('[data-genui-fallback="Metric"]') !== null),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("Mixed");
+    expect(entry.container.textContent).toContain("CPU");
+    expect(entry.container.querySelector("[data-genui-raw]")).toBeNull();
+  }, 180000);
+
   it("renders a spec fence as plain code inside a reasoning panel", async () => {
     const entry = await mount(<Scene text={SPEC_TEXT} reasoning />);
     expect(
       await waitFor(() => entry.container.querySelector("[data-genui-reasoning-code]") !== null),
     ).toBe(true);
     expect(entry.container.querySelector("[data-genui-surface]")).toBeNull();
+    // The reasoning check runs before the lazy import: no loading state.
+    expect(entry.container.querySelector('[data-testid="genui-loading"]')).toBeNull();
   }, 180000);
 
   it("keeps the last good spec when a later patch is invalid", async () => {

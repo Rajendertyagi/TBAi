@@ -254,9 +254,13 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
     return { status: "invalid", errors, lastGood };
   }
 
-  function ready(spec: Spec, dropped: number): GenUIReadyState {
+  function ready(
+    spec: Spec,
+    dropped: number,
+    extraWarnings: readonly GenUIDiagnostic[] = [],
+  ): GenUIReadyState {
     const merged = mergeLastValid({ ...spec.elements }, lastGoodElements);
-    const warnings = normalizeProps(merged);
+    const warnings = [...extraWarnings, ...normalizeProps(merged)];
     const finalSpec: Spec = { ...spec, elements: merged };
     lastGood = finalSpec;
     lastGoodElements = merged;
@@ -282,16 +286,20 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
       return { status: "empty" };
     }
     if (knownTypes !== undefined) {
+      // Unknown types are RENDERABLE: the registry's GenUIFallback stands in
+      // for them. Only a spec where nothing at all is known is rejected.
+      const unknown: GenUIDiagnostic[] = [];
+      let knownCount = 0;
       for (const [key, element] of Object.entries(spec.elements)) {
-        if (!knownTypes.has(element.type)) {
-          return invalid([
-            {
-              code: "unsupported-format",
-              message: `Element "${key}" has unknown type "${element.type}"`,
-            },
-          ]);
-        }
+        if (knownTypes.has(element.type)) knownCount += 1;
+        else
+          unknown.push({
+            code: "unsupported-format",
+            message: `Element "${key}" has unknown type "${element.type}"`,
+          });
       }
+      if (knownCount === 0) return invalid(unknown);
+      return ready(spec, dropped, unknown);
     }
     return ready(spec, dropped);
   }

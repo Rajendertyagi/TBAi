@@ -7,11 +7,17 @@
  * fences. It owns the dynamic import of the GenUI stack (so it never enters the
  * startup chunk) and the mermaid-style failure contract: a load failure is an
  * error state with Retry, never an empty block.
+ *
+ * The reasoning check lives HERE, before the import: a spec fence inside a
+ * reasoning panel is plain code, and must neither download the GenUI chunk nor
+ * flash a loading state.
  */
 
-import { useEffect, useState, type ComponentType, type FC } from "react";
+import { useContext, useEffect, useState, type ComponentType, type FC } from "react";
 import { useMessagePartText } from "@assistant-ui/react";
 import type { CustomRendererProps } from "streamdown";
+import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
+import { GenUIReasoningContext } from "@/features/genui/context";
 import type { GenUIFenceProps } from "@/features/genui/GenUIFence";
 import { resolveFenceIdentity } from "@/features/genui/identity";
 
@@ -29,6 +35,7 @@ function loadFence(): Promise<ComponentType<GenUIFenceProps>> {
 }
 
 export const StreamdownGenUIRenderer: FC<CustomRendererProps> = ({ code, isIncomplete }) => {
+  const inReasoning = useContext(GenUIReasoningContext);
   const messageText = useMessagePartText().text;
   const identity = resolveFenceIdentity(messageText, code);
   const [Fence, setFence] = useState<ComponentType<GenUIFenceProps> | null>(null);
@@ -36,6 +43,8 @@ export const StreamdownGenUIRenderer: FC<CustomRendererProps> = ({ code, isIncom
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    // No download at all for a reasoning fence.
+    if (inReasoning) return;
     let alive = true;
     // A retry starts over: drop the previous component before re-importing.
     if (attempt > 0) setFence(null);
@@ -50,7 +59,15 @@ export const StreamdownGenUIRenderer: FC<CustomRendererProps> = ({ code, isIncom
     return () => {
       alive = false;
     };
-  }, [attempt]);
+  }, [attempt, inReasoning]);
+
+  if (inReasoning) {
+    return (
+      <pre data-genui-reasoning-code className="overflow-x-auto text-xs">
+        {boundCodeFence(code).code}
+      </pre>
+    );
+  }
 
   if (error !== null) {
     return (

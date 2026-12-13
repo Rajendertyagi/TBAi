@@ -211,14 +211,16 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     ]);
   }, [isIncomplete, code, spec]);
 
-  // `ensure` creates an entry only when the provider is actually rendered;
-  // otherwise an existing entry is merely touched.
+  // `create` inserts without evicting; the sweep effect below owns eviction, so
+  // an aborted/concurrent render can never reorder or evict other blocks.
   const storeEntry =
-    stateKey === null
+    stateKey === null || !rendersProvider
       ? null
-      : rendersProvider
-        ? stateCache.ensure(stateKey)
-        : (stateCache.get(stateKey) ?? null);
+      : (stateCache.peek(stateKey) ?? stateCache.create(stateKey));
+
+  useEffect(() => {
+    if (rendersProvider && stateKey !== null) stateCache.sweep();
+  }, [rendersProvider, stateKey]);
 
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
   const isRunning = useAuiState((s) => s.thread.isRunning);
@@ -273,6 +275,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       // its `submitted` flag is false: an explicit reset allows a fresh submit.
       if (spec?.state !== undefined) stateCache.seed(stateKey, spec.state);
     }
+    // The previous submit's outcome no longer describes this block.
+    setSubmitStatus({ kind: "idle" });
     setResetKey((value) => value + 1);
   };
 
