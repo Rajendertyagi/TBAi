@@ -85,6 +85,14 @@ interface SendConfig {
    * tool-call turn joinable by a single operationId.
    */
   operationId: string;
+  /**
+   * The GenUI guidance flag at SEND time.
+   *
+   * Snapshotted with the rest of the send config: a continuation (tool result,
+   * approval resend) must reuse what the original send asked for, even if the
+   * toggle changed since. A new send re-reads the store.
+   */
+  genui: boolean;
 }
 
 const sendConfigs = new Map<string, SendConfig>();
@@ -479,6 +487,10 @@ function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
                 (custom.reasoningLevel as string | undefined) ??
                 undefined,
               operationId,
+              genui: genUiGuidanceFor(
+                useGenUiToggleStore.getState().byConversation,
+                item.remoteId ?? null,
+              ),
             };
             sendConfigs.set(sendKey, sel);
             pruneSendConfigs();
@@ -503,12 +515,7 @@ function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
               // Opt-in only: the backend adds catalog guidance to Layer A for
               // this turn, and nothing when the toggle is off. Read from the
               // per-send snapshot so continuations cannot flip mid-turn.
-              ...(genUiGuidanceFor(
-                useGenUiToggleStore.getState().byConversation,
-                item.remoteId ?? null,
-              )
-                ? { genui: true }
-                : {}),
+              ...(sel.genui ? { genui: true } : {}),
               id,
               messages,
               trigger,

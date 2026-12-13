@@ -1,12 +1,16 @@
 /**
- * GenUI guidance toggle: per-conversation scope (item 4).
+ * GenUI guidance toggle: per-conversation scope (item 4) and per-send
+ * snapshot (item 8).
  */
 import { afterEach, describe, expect, it } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import {
   GENUI_DRAFT_KEY,
   genUiGuidanceFor,
   useGenUiToggleStore,
 } from "@web/features/chat/state/genUiToggle.ts";
+import { REPO_ROOT } from "../../../helpers/repo-root";
 
 afterEach(() => {
   useGenUiToggleStore.setState({ byConversation: {} });
@@ -38,5 +42,16 @@ describe("GenUI guidance scope", () => {
     // The draft flag does not leak into a real conversation.
     expect(genUiGuidanceFor(map, "conv_a")).toBe(false);
     expect(Object.keys(map)).toEqual([GENUI_DRAFT_KEY]);
+  });
+
+  it("snapshots the flag per logical send (runtime reads sel.genui, not the live store)", () => {
+    // Source guard: the request body must read the per-send snapshot, or a
+    // continuation would flip when the user toggles mid-turn.
+    const source = fs.readFileSync(path.join(REPO_ROOT, "web/src/runtime.ts"), "utf8");
+    expect(source).toContain("genui: genUiGuidanceFor(");
+    expect(source).toContain("...(sel.genui ? { genui: true } : {})");
+    // The body site must not read the store again.
+    const bodySite = source.slice(source.indexOf("body: {"));
+    expect(bodySite.slice(0, 1200)).not.toContain("useGenUiToggleStore.getState()");
   });
 });
