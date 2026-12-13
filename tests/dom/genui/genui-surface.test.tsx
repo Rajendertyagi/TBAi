@@ -278,6 +278,31 @@ describe("GenUI fence through MarkdownText", () => {
     ).toBe(true);
   }, 180000);
 
+  it("updates the repeat note when the live store grows past the cap", async () => {
+    const big = Array.from({ length: 60 }, (_, index) => ({ id: `x${index}` }));
+    const lines = [
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Stack","props":{},"children":["rows","grow"]}}',
+      '{"op":"add","path":"/elements/rows","value":{"type":"Stack","props":{},"children":["row"],"repeat":{"statePath":"/items","key":"id"}}}',
+      '{"op":"add","path":"/elements/row","value":{"type":"Text","props":{"text":{"$bindItem":"id"}},"children":[]}}',
+      `{"op":"add","path":"/elements/grow","value":{"type":"Button","props":{"label":"Grow","variant":"outline"},"children":[],"on":{"press":{"action":"setState","params":{"statePath":"/items","value":${JSON.stringify(big)}}}}}}`,
+      '{"op":"add","path":"/state","value":{"items":[]}}',
+    ];
+    const entry = await mount(<Scene text={["```spec", ...lines, "```"].join("\n")} />);
+    const growButton = () =>
+      [...entry.container.querySelectorAll<HTMLElement>("button")].find(
+        (button) => button.textContent === "Grow",
+      );
+    expect(await waitFor(() => growButton() !== undefined)).toBe(true);
+    await act(async () => {
+      growButton()?.click();
+    });
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-repeat-live]") !== null),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("showing first 50 of 60 items");
+  }, 180000);
+
   it("keeps state-bound input interactivity", async () => {
     const text = [
       "```spec",

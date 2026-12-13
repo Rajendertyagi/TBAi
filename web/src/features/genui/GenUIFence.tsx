@@ -178,6 +178,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const [view, setView] = useState<"ui" | "raw">("ui");
   const [resetKey, setResetKey] = useState(0);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  /** A cap applied to the LIVE store after mount (pushState growth). */
+  const [liveRepeatNote, setLiveRepeatNote] = useState<string | null>(null);
   const [settleWarnings, setSettleWarnings] = useState<readonly string[]>([]);
   /** The last source the settle pass ran for (it must not run per delta). */
   const settledSource = useRef<string | null>(null);
@@ -319,6 +321,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         const value = storeEntry.store.get(path);
         if (Array.isArray(value) && value.length > GENUI_MAX_REPEAT_ITEMS) {
           storeEntry.store.set(path, value.slice(0, GENUI_MAX_REPEAT_ITEMS));
+          // The view is capped: say so, with the real total.
+          setLiveRepeatNote(`showing first ${GENUI_MAX_REPEAT_ITEMS} of ${value.length} items`);
         }
       }
     };
@@ -471,6 +475,15 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               />
             </JSONUIProvider>
           </GenUIErrorBoundary>
+          {liveRepeatNote ? (
+            <p
+              data-genui-repeat-note
+              data-genui-repeat-live
+              className="text-muted-foreground mt-1 text-2xs"
+            >
+              {liveRepeatNote}
+            </p>
+          ) : null}
           {budgeted?.notes.map((note) => (
             <p
               key={note.path}

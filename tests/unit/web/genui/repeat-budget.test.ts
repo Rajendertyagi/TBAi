@@ -1,15 +1,16 @@
 /** Repeat budget: immutable capping and its documented limits. */
 import { describe, expect, it } from "bun:test";
+import type { Spec, UIElement } from "@json-render/core";
 import { applyRepeatBudget } from "@web/features/genui/repeatBudget.ts";
 
 const rows = Array.from({ length: 500 }, (_, index) => ({ id: `r${index}` }));
 
-function spec(state: Record<string, unknown>, repeat: unknown): never {
+function spec(state: Record<string, unknown>, repeat: UIElement["repeat"]): Spec {
   return {
     root: "main",
     elements: { main: { type: "Stack", props: {}, children: ["row"], repeat } },
     state,
-  } as never;
+  };
 }
 
 describe("applyRepeatBudget", () => {
