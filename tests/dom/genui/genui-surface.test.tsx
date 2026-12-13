@@ -1,7 +1,7 @@
 /**
- * The GenUI fence through the real MarkdownText (Phase 2 scope): a `spec`
- * fence renders generated UI, `json` is never claimed, and a spec fence inside
- * a reasoning panel renders plain code.
+ * The GenUI surface through the real MarkdownText: a `spec` fence renders
+ * generated UI, `json` is never claimed, the Raw/Raw toggle works, and a spec
+ * fence inside a reasoning panel renders plain code.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
@@ -36,17 +36,27 @@ function Message({ reasoning = false }: { reasoning?: boolean }) {
   );
 }
 
-function Scene({ text, reasoning = false }: { text: string; reasoning?: boolean }) {
+function Scene({
+  text,
+  reasoning = false,
+  running = false,
+}: {
+  text: string;
+  reasoning?: boolean;
+  running?: boolean;
+}) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
       {
         id: "assistant_genui",
         role: "assistant",
-        status: { type: "complete", reason: "stop" },
-        content: [{ type: "text", text }],
+        status: running ? { type: "running" } : { type: "complete", reason: "stop" },
+        content: [
+          { type: "text", text, status: running ? { type: "running" } : { type: "complete" } },
+        ],
       },
     ],
-    isRunning: false,
+    isRunning: running,
     convertMessage: (message) => message,
     onNew: async () => {},
   });
@@ -98,13 +108,13 @@ async function mount(node: React.ReactNode): Promise<Mounted> {
   return entry;
 }
 
-const SPEC_TEXT = [
-  "```spec",
+const SPEC_LINES = [
   '{"op":"add","path":"/root","value":"main"}',
   '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Generated"},"children":["text"]}}',
   '{"op":"add","path":"/elements/text","value":{"type":"Text","props":{"text":"Body from the spec"},"children":[]}}',
-  "```",
-].join("\n");
+];
+
+const SPEC_TEXT = ["```spec", ...SPEC_LINES, "```"].join("\n");
 
 describe("GenUI fence through MarkdownText", () => {
   it("renders a spec fence as generated UI", async () => {
@@ -129,6 +139,22 @@ describe("GenUI fence through MarkdownText", () => {
     expect(entry.container.querySelector("[data-genui-surface]")).toBeNull();
   }, 180000);
 
+  it("switches to the Raw view from the toolbar", async () => {
+    const entry = await mount(<Scene text={SPEC_TEXT} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    const rawButton = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Raw",
+    );
+    expect(rawButton).toBeDefined();
+    await act(async () => {
+      rawButton?.click();
+    });
+    expect(entry.container.querySelector("[data-genui-raw]")).not.toBeNull();
+    expect(entry.container.textContent).toContain("/elements/main");
+  }, 180000);
+
   it("renders a spec fence as plain code inside a reasoning panel", async () => {
     const entry = await mount(<Scene text={SPEC_TEXT} reasoning />);
     expect(
@@ -136,4 +162,92 @@ describe("GenUI fence through MarkdownText", () => {
     ).toBe(true);
     expect(entry.container.querySelector("[data-genui-surface]")).toBeNull();
   }, 180000);
+
+  it("keeps the last good spec when a later patch is invalid", async () => {
+    const text = [
+      "```spec",
+      ...SPEC_LINES,
+      '{"op":"test","path":"/root","value":"not-main"}',
+      "```",
+    ].join("\n");
+    const entry = await mount(<Scene text={text} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    // The last good tree still renders; the failure did not blank or raw it.
+    expect(await waitFor(() => (entry.container.textContent ?? "").includes("Generated"))).toBe(
+      true,
+    );
+    expect(entry.container.querySelector("[data-genui-raw]")).toBeNull();
+  }, 180000);
+
+  it("degrades an oversized spec to the raw view", async () => {
+    const huge = `{"op":"add","path":"/pad","value":"${"x".repeat(130_000)}"}`;
+    const entry = await mount(<Scene text={`\`\`\`spec\n${huge}\n\`\`\``} />);
+    expect(await waitFor(() => entry.container.querySelector("[data-genui-raw]") !== null)).toBe(
+      true,
+    );
+    expect(entry.container.textContent).toContain("Copy Spec");
+  }, 180000);
+
+  it("falls back to raw code when the same fence appears twice", async () => {
+    const entry = await mount(<Scene text={`${SPEC_TEXT}\n\n${SPEC_TEXT}`} />);
+    expect(
+      await waitFor(() => entry.container.querySelectorAll("[data-genui-raw]").length === 2),
+    ).toBe(true);
+    // Ambiguous identity never shares interactive state.
+    expect(entry.container.querySelectorAll("[data-genui-surface]").length).toBe(0);
+  }, 180000);
+
+  it("surfaces settle warnings in the Raw view without blocking the UI", async () => {
+    const lines = [
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Gen"},"children":["ghost"]}}',
+    ];
+    const open = `\`\`\`spec\n${lines.join("\n")}`;
+    const entry = await mount(<Scene text={open} running />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    // The fence closes and the message settles: the settle pass runs.
+    await rerender(entry, <Scene text={`${open}\n\`\`\``} />);
+    const rawButton = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Raw",
+    );
+    await act(async () => {
+      rawButton?.click();
+    });
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-settle-warnings]") !== null),
+    ).toBe(true);
+  }, 180000);
+
+  it("keeps state-bound input interactivity", async () => {
+    const text = [
+      "```spec",
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Stack","props":{},"children":["field","echo"]}}',
+      '{"op":"add","path":"/elements/field","value":{"type":"Input","props":{"label":"Name","name":"genui-name","value":{"$bindState":"/name"}},"children":[]}}',
+      '{"op":"add","path":"/elements/echo","value":{"type":"Text","props":{"text":{"$state":"/name"}},"children":[]}}',
+      "```",
+    ].join("\n");
+    const entry = await mount(<Scene text={text} />);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    const input = entry.container.querySelector<HTMLInputElement>("input")!;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "Grace");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(await waitFor(() => (entry.container.textContent ?? "").includes("Grace"))).toBe(true);
+  }, 180000);
 });
+
+async function rerender(entry: Mounted, node: React.ReactNode): Promise<void> {
+  await act(async () => {
+    entry.root.render(node);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}

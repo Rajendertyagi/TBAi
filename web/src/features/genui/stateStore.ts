@@ -1,0 +1,124 @@
+/**
+ * Per-block GenUI state.
+ *
+ * Owner: `web/src/features/genui/`. Each fence block gets its own
+ * `createStateStore` instance, kept in a bounded in-memory LRU so a
+ * virtualized remount restores form state. Seeding is NOT one-shot: `/state/*`
+ * patches usually arrive after `/root`, so every spec change merges only newly
+ * arrived pointers the user has not edited (`seededPaths` + `editedPaths`).
+ *
+ * This is UI state only - never persisted conversation content.
+ */
+
+import { createStateStore, type StateStore } from "@json-render/core";
+import { flattenToPointers } from "@json-render/core/store-utils";
+
+/** The per-block state key: a fence identity is only unique within a message. */
+export function blockStateKey(messageId: string, identity: string): string {
+  return `${messageId}:${identity}`;
+}
+
+export interface GenUIStateEntry {
+  readonly store: StateStore;
+  /** Paths written from the spec's own defaults. */
+  readonly seededPaths: Set<string>;
+  /** Paths the user (or an action) changed away from the seeded value. */
+  readonly editedPaths: Set<string>;
+}
+
+export interface GenUIStateCache {
+  /** The entry for a block, creating (and evicting) if needed. Touches the LRU. */
+  ensure(key: string, initialState?: Record<string, unknown>): GenUIStateEntry;
+  /** Read without creating. Touches the LRU. */
+  get(key: string): GenUIStateEntry | undefined;
+  /** Merge the spec's state defaults into the block store. */
+  seed(key: string, specState: Record<string, unknown> | undefined): void;
+  /** Drop one block (message removed, or Reset State). */
+  clear(key: string): void;
+  clearAll(): void;
+  readonly size: number;
+  readonly keys: readonly string[];
+}
+
+/**
+ * Creates the bounded per-block state cache.
+ *
+ * @param capacity Maximum live stores; the least recently used is evicted.
+ * @returns The cache.
+ */
+export function createGenUIStateCache(capacity: number): GenUIStateCache {
+  const entries = new Map<string, GenUIStateEntry>();
+  /** Last value this cache knows for a path: a difference means an edit. */
+  const knownValues = new WeakMap<GenUIStateEntry, Map<string, unknown>>();
+
+  function touch(key: string, entry: GenUIStateEntry): GenUIStateEntry {
+    entries.delete(key);
+    entries.set(key, entry);
+    return entry;
+  }
+
+  function ensure(key: string, initialState?: Record<string, unknown>): GenUIStateEntry {
+    const existing = entries.get(key);
+    if (existing) return touch(key, existing);
+    const store = createStateStore(initialState ?? {});
+    const entry: GenUIStateEntry = {
+      store,
+      seededPaths: new Set<string>(),
+      editedPaths: new Set<string>(),
+    };
+    const known = new Map<string, unknown>(
+      Object.entries(flattenToPointers(store.getSnapshot() as Record<string, unknown>)),
+    );
+    knownValues.set(entry, known);
+    store.subscribe(() => {
+      const current = flattenToPointers(store.getSnapshot() as Record<string, unknown>);
+      for (const [path, value] of Object.entries(current)) {
+        if (known.has(path) && known.get(path) !== value) entry.editedPaths.add(path);
+        known.set(path, value);
+      }
+    });
+    entries.set(key, entry);
+    while (entries.size > capacity) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) break;
+      entries.delete(oldest);
+    }
+    return entry;
+  }
+
+  return {
+    ensure,
+    get: (key) => {
+      const entry = entries.get(key);
+      return entry === undefined ? undefined : touch(key, entry);
+    },
+    seed(key, specState) {
+      const entry = ensure(key);
+      const known = knownValues.get(entry);
+      const updates: Record<string, unknown> = {};
+      for (const [path, value] of Object.entries(flattenToPointers(specState ?? {}))) {
+        if (entry.seededPaths.has(path) || entry.editedPaths.has(path)) continue;
+        updates[path] = value;
+        // Recorded BEFORE the update: the subscription must not read the
+        // seeded value as a user edit.
+        known?.set(path, value);
+      }
+      const paths = Object.keys(updates);
+      if (paths.length === 0) return;
+      entry.store.update(updates);
+      for (const path of paths) entry.seededPaths.add(path);
+    },
+    clear(key) {
+      entries.delete(key);
+    },
+    clearAll() {
+      entries.clear();
+    },
+    get size() {
+      return entries.size;
+    },
+    get keys() {
+      return [...entries.keys()];
+    },
+  };
+}

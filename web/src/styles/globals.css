@@ -640,6 +640,18 @@ pre,
   font-weight: var(--code-font-weight);
 }
 
+/* Generated UI inside a chat message must survive a narrow column. */
+.genui-surface {
+  container-type: inline-size;
+}
+/* One column under 30rem. The two-class selector outranks the shadcn grid's
+   own grid-cols-* utilities, so no !important is needed. */
+@container (max-width: 30rem) {
+  .genui-surface .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Terminal output — the selected terminal font, size and weight. The card body
    carries `terminal-block`; the status lines below it (`exit 1`, a timeout) are
    part of the same output and must not fall back to the generic monospace. */

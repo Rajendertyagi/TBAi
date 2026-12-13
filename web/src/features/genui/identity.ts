@@ -14,8 +14,12 @@
  * @returns A stable identity, or null when the fence cannot be told apart.
  */
 export function resolveFenceIdentity(messageText: string, fenceText: string): string | null {
-  const first = messageText.indexOf(fenceText);
+  // The rendered fence text may carry a trailing newline the message text does
+  // not (the code element's children end with one); that is not a difference.
+  const needle = fenceText.replace(/\n+$/, "");
+  if (needle === "") return null;
+  const first = messageText.indexOf(needle);
   if (first < 0) return null;
-  if (messageText.indexOf(fenceText, first + 1) >= 0) return null;
+  if (messageText.indexOf(needle, first + 1) >= 0) return null;
   return `fence:${first}`;
 }

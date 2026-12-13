@@ -45,4 +45,8 @@ describe("fence identity", () => {
   it("returns null when the fence is not in the text", () => {
     expect(resolveFenceIdentity("nothing here", "```spec\n{}```")).toBeNull();
   });
+
+  it("tolerates the rendered fence's trailing newline", () => {
+    expect(resolveFenceIdentity("before ```spec\n{}``` after", "```spec\n{}```\n")).toBe("fence:7");
+  });
 });
