@@ -48,17 +48,17 @@ function Message() {
   );
 }
 
-function Scene({ text }: { text: string }) {
+function Scene({ text, running = false }: { text: string; running?: boolean }) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
       {
         id: "assistant_renderer_registry",
         role: "assistant",
-        status: { type: "complete", reason: "stop" },
+        status: running ? { type: "running" } : { type: "complete", reason: "stop" },
         content: [{ type: "text", text }],
       },
     ],
-    isRunning: false,
+    isRunning: running,
     convertMessage: (message) => message,
     onNew: async () => {},
   });
@@ -137,6 +137,52 @@ describe("renderer registry", () => {
       // keeps its trailing newline.
       expect(renders).toHaveLength(1);
       expect(renders[0]?.trimEnd()).toBe(source);
+    } finally {
+      globalThis.IntersectionObserver = originalIO;
+    }
+  }, 30000);
+
+  it("passes an incomplete mermaid fence to the entry, which waits for the close", async () => {
+    const originalIO = globalThis.IntersectionObserver;
+    class ImmediateIO {
+      constructor(
+        private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void,
+      ) {}
+      observe(): void {
+        this.callback([{ isIntersecting: true }]);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.IntersectionObserver = ImmediateIO as unknown as typeof IntersectionObserver;
+    renders.length = 0;
+    const open = "```mermaid\nflowchart TD\n  A-->B";
+    try {
+      const entry = await mount(<Scene text={open} running />);
+
+      // The entry got isIncomplete=true: the skeleton renders and the engine is
+      // NOT enqueued. (An entry that ignored the flag would call render() here -
+      // the skeleton alone would still show while that promise is pending, so
+      // the enqueue count is the decisive assertion.)
+      expect(
+        await waitFor(
+          () =>
+            entry.container.querySelector('[data-testid="streamdown-mermaid-loading"]') !== null,
+        ),
+      ).toBe(true);
+      expect(renders).toEqual([]);
+
+      // The fence closes: the entry re-renders with isIncomplete=false.
+      await act(async () => {
+        entry.root.render(<Scene text={`${open}\n\`\`\``} running />);
+      });
+      expect(
+        await waitFor(
+          () => entry.container.querySelector('[data-slot="mermaid-diagram"]') !== null,
+        ),
+      ).toBe(true);
+      expect(renders).toHaveLength(1);
+      expect(renders[0]).toContain("flowchart TD");
     } finally {
       globalThis.IntersectionObserver = originalIO;
     }
