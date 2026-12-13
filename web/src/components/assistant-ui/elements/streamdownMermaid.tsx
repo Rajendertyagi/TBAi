@@ -50,6 +50,7 @@ import {
   type CustomRendererProps,
 } from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownPlugins";
+import { MERMAID_MAX_CHARS, MERMAID_MAX_EDGES } from "@/config/markdown";
 import {
   centeredScrollLeft,
   clampPanOffset,
@@ -148,6 +149,11 @@ export function buildMermaidConfig(
     startOnLoad: false,
     securityLevel: "strict",
     suppressErrorRendering: true,
+    // Pinned, not inherited: these are Mermaid's own resource caps and an
+    // upstream default change must not move them silently. They are in
+    // Mermaid's `secure` list, so a diagram cannot raise them either.
+    maxTextSize: MERMAID_MAX_CHARS,
+    maxEdges: MERMAID_MAX_EDGES,
     theme: effectiveDark ? "dark" : "default",
     fontFamily: readVar("--font-sans").trim() || "monospace",
     themeVariables,
@@ -250,6 +256,10 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   }, [code]);
 
   const near = viewportNear ?? nearFromObserver;
+  // Mermaid itself substitutes a placeholder above maxTextSize, so an
+  // oversized fence can never become a real diagram. Refuse before the
+  // engine (no parse, no render) and show the source instead.
+  const oversized = code.length > MERMAID_MAX_CHARS;
 
   useEffect(() => {
     if (viewportNear !== undefined) return;
@@ -283,7 +293,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
       setError(null);
       setStaleError(false);
     }
-    if (isIncomplete || !near) {
+    if (isIncomplete || !near || oversized) {
       return;
     }
     let alive = true;
@@ -321,7 +331,30 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
     return () => {
       alive = false;
     };
-  }, [code, attempt, isIncomplete, near, config, loadPlugin]);
+  }, [code, attempt, isIncomplete, near, config, loadPlugin, oversized]);
+
+  if (oversized) {
+    // No Retry: retrying cannot change the size. The source is disclosed so
+    // the reader can still read or copy the diagram text.
+    return (
+      <div
+        ref={hostRef}
+        data-slot="mermaid-too-large"
+        className="border-border/50 bg-muted/30 rounded-b-xl border border-t-0 p-3.5"
+      >
+        <p role="alert" className="text-muted-foreground text-sm">
+          Diagram is too large to render ({code.length.toLocaleString()} characters; the limit is{" "}
+          {MERMAID_MAX_CHARS.toLocaleString()}).
+        </p>
+        <details className="mt-2">
+          <summary className="text-muted-foreground cursor-pointer text-xs">Source</summary>
+          <Pre>
+            <Code>{code}</Code>
+          </Pre>
+        </details>
+      </div>
+    );
+  }
 
   if (svg) {
     return (

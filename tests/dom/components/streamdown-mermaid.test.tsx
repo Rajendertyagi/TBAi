@@ -12,6 +12,7 @@ import {
   buildMermaidConfig,
   MermaidRendererInner,
 } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
+import { MERMAID_MAX_CHARS, MERMAID_MAX_EDGES } from "@web/config/markdown.ts";
 
 const PlainPre: FC<Record<string, unknown>> = (props) => <pre {...props} />;
 const PlainCode: FC<Record<string, unknown>> = (props) => <code {...props} />;
@@ -171,6 +172,38 @@ describe("mermaid renderer streaming guards", () => {
     await flush();
     expect(container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
   }, 30000);
+
+  it("refuses an oversized diagram before the engine and shows the source", async () => {
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const oversized = `graph TD;\n${"A-->B;\n".repeat(9000)}`;
+    expect(oversized.length).toBeGreaterThan(MERMAID_MAX_CHARS);
+    const { container } = await mount(renderer(oversized, false, loadPlugin));
+    await flush();
+
+    // The engine was never asked: no parse, no render.
+    expect(fake.calls).toEqual([]);
+    const notice = container.querySelector('[data-slot="mermaid-too-large"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain("too large");
+    expect(notice?.textContent).toContain("A-->B");
+    // No Retry: retrying cannot change the size.
+    expect(
+      Array.from(container.querySelectorAll("button")).map((b) => b.textContent),
+    ).not.toContain("Retry");
+  }, 30000);
+
+  it("renders a diagram exactly at the limit", async () => {
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const atLimit = `graph TD;\n${"A-->B;\n".repeat(9000)}`.slice(0, MERMAID_MAX_CHARS);
+    expect(atLimit.length).toBe(MERMAID_MAX_CHARS);
+    await mount(renderer(atLimit, false, loadPlugin));
+    await flush();
+    expect(fake.calls).toEqual([atLimit]);
+    fake.pending.get(atLimit)?.resolve({ svg: "<svg>ok</svg>" });
+    await flush();
+  }, 30000);
 });
 
 /** Immediate-resolve fake recording every config handed to getMermaid. */
@@ -208,6 +241,11 @@ async function waitFor(predicate: () => boolean, budgetMs = 10000): Promise<bool
 }
 
 describe("buildMermaidConfig color normalization", () => {
+  it("pins the mermaid resource caps as ours", () => {
+    const config = buildMermaidConfig(false, () => "");
+    expect(config.maxTextSize).toBe(MERMAID_MAX_CHARS);
+    expect(config.maxEdges).toBe(MERMAID_MAX_EDGES);
+  });
   it("never passes oklch() through to mermaid (normalized or dropped)", () => {
     const config = buildMermaidConfig(false, (name) =>
       name === "--background" ? "oklch(96.74% .0013 286.4)" : "",
