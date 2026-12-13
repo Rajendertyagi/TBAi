@@ -47,6 +47,24 @@ export const genUiCatalog = defineCatalog(schema, {
 });
 
 /**
+ * Prop names of a component definition, defensively.
+ *
+ * A definition's `props` is a Zod object today (`.shape`), but a future TBAi
+ * definition could be a scalar or a union - which has no shape. Those yield an
+ * empty list instead of throwing at module import.
+ *
+ * @param definition A catalog definition (only `props` is read).
+ * @returns The declared prop names, or an empty list.
+ */
+export function propNamesOf(definition: { readonly props?: unknown }): readonly string[] {
+  const props = definition.props;
+  if (props === null || typeof props !== "object" || !("shape" in props)) return [];
+  const shape = (props as { shape?: unknown }).shape;
+  if (shape === null || typeof shape !== "object") return [];
+  return Object.keys(shape);
+}
+
+/**
  * Each component's prop names, read from its own Zod schema.
  *
  * Zero-React and derived from the same definitions the catalog and prompt use,
@@ -56,6 +74,6 @@ export const genUiComponentPropNames: Readonly<Record<string, readonly string[]>
   Object.fromEntries(
     Object.entries(shadcnComponentDefinitions).map(([name, definition]) => [
       name,
-      Object.keys(definition.props.shape),
+      propNamesOf(definition),
     ]),
   );

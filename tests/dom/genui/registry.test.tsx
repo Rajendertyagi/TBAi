@@ -1,26 +1,80 @@
 /**
- * Phase 1 registry contract: every catalog component has a registry
- * implementation, and a fixture spec renders through the real
- * `JSONUIProvider` + `Renderer` with TBAi's registry.
+ * Phase 1 registry contract, hardened by the audit:
+ *  - every catalog component has an implementation;
+ *  - a fixture spec renders through the real provider + renderer;
+ *  - URL-bearing wrappers block type-confused props (an array `src` would be
+ *    coerced by the DOM and beacon), keep the upstream placeholder for
+ *    null/absent values, and route allowed links externally;
+ *  - a link opens exactly ONCE per middle-click (click + auxclick), through the
+ *    same normalized target the guard accepted.
  */
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
-import { GenUIFallback, registry } from "@web/features/genui/registry.tsx";
+
+const logged: Array<{ scope: string; event: string }> = [];
+const toasts: string[] = [];
+
+mock.module("@web/lib/logger.ts", () => ({
+  logger: {
+    error: (scope: string, event: string) => logged.push({ scope, event }),
+    warn: () => {},
+    info: () => {},
+    debug: () => {},
+  },
+}));
+mock.module("sonner", () => ({
+  toast: {
+    error: (message: string) => toasts.push(message),
+    success: () => {},
+    info: () => {},
+  },
+}));
+
+const { GenUIFallback, registry } = await import("@web/features/genui/registry.tsx");
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function mount(node: React.ReactNode): { root: Root; container: HTMLElement } {
+function renderSpec(spec: unknown): HTMLElement {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  act(() => root.render(node));
-  const entry = { root, container };
-  mounted.push(entry);
-  return entry;
+  act(() =>
+    root.render(
+      <JSONUIProvider registry={registry}>
+        <Renderer registry={registry} fallback={GenUIFallback} spec={spec as never} />
+      </JSONUIProvider>,
+    ),
+  );
+  mounted.push({ root, container });
+  return container;
 }
+
+/** One-element spec with the given component type and props. */
+function one(type: string, props: Record<string, unknown>): unknown {
+  return { root: "main", elements: { main: { type, props, children: [] } } };
+}
+
+let openCalls: string[] = [];
+const originalOpen = window.open;
+
+beforeEach(() => {
+  openCalls = [];
+  window.open = ((url: string) => {
+    openCalls.push(String(url));
+    return { opener: null } as unknown as Window;
+  }) as typeof window.open;
+});
+
+afterEach(() => {
+  window.open = originalOpen;
+  for (const entry of mounted.splice(0)) {
+    act(() => entry.root.unmount());
+    entry.container.remove();
+  }
+});
 
 describe("GenUI registry", () => {
   it("registers an implementation for every catalog component", () => {
@@ -31,51 +85,107 @@ describe("GenUI registry", () => {
   });
 
   it("renders a fixture spec through the real provider and renderer", () => {
-    const { container } = mount(
-      <JSONUIProvider registry={registry}>
-        <Renderer
-          registry={registry}
-          fallback={GenUIFallback}
-          spec={
-            {
-              root: "main",
-              elements: {
-                main: {
-                  type: "Card",
-                  props: { title: "Fixture card", description: "rendered" },
-                  children: ["text", "badge"],
-                },
-                text: { type: "Text", props: { text: "Hello from the registry" } },
-                badge: { type: "Badge", props: { text: "ok" } },
-              },
-            } as never
-          }
-        />
-      </JSONUIProvider>,
-    );
+    const container = renderSpec({
+      root: "main",
+      elements: {
+        main: {
+          type: "Card",
+          props: { title: "Fixture card", description: "rendered" },
+          children: ["text", "badge"],
+        },
+        text: { type: "Text", props: { text: "Hello from the registry" } },
+        badge: { type: "Badge", props: { text: "ok" } },
+      },
+    });
     expect(container.textContent).toContain("Fixture card");
     expect(container.textContent).toContain("Hello from the registry");
     expect(container.textContent).toContain("ok");
   });
 
   it("renders the readable fallback for an unknown component type", () => {
-    const { container } = mount(
-      <JSONUIProvider registry={registry}>
-        <Renderer
-          registry={registry}
-          fallback={GenUIFallback}
-          spec={
-            {
-              root: "main",
-              elements: {
-                main: { type: "NotARealComponent", props: { title: "Mystery" }, children: [] },
-              },
-            } as never
-          }
-        />
-      </JSONUIProvider>,
-    );
+    const container = renderSpec(one("NotARealComponent", { title: "Mystery" }));
     expect(container.querySelector('[data-genui-fallback="NotARealComponent"]')).not.toBeNull();
     expect(container.textContent).toContain("Mystery");
+  });
+
+  it("blocks a type-confused image src instead of coercing it", () => {
+    const container = renderSpec(one("Image", { src: ["https://evil.example/x.png"], alt: "x" }));
+    expect(container.querySelector('[data-genui-blocked-url="image"]')).not.toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("blocks a type-confused avatar src", () => {
+    const container = renderSpec(one("Avatar", { src: 42, name: "Ada Lovelace" }));
+    expect(container.querySelector('[data-genui-blocked-url="image"]')).not.toBeNull();
+  });
+
+  it("blocks a type-confused link href", () => {
+    const container = renderSpec(
+      one("Link", { label: "go", href: { url: "https://example.com" } }),
+    );
+    expect(container.querySelector('[data-genui-blocked-url="link"]')).not.toBeNull();
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("keeps the upstream placeholder for an absent image src", () => {
+    const container = renderSpec(one("Image", { src: null, alt: "placeholder alt" }));
+    // The library's own empty state: no img, the alt text shown.
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("placeholder alt");
+  });
+
+  it("keeps the dead anchor for an absent link href", () => {
+    const container = renderSpec(one("Link", { label: "nowhere", href: null }));
+    const anchor = container.querySelector("a");
+    expect(anchor).not.toBeNull();
+    expect(anchor?.getAttribute("href")).toBe("#");
+    act(() => {
+      anchor?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(openCalls).toEqual([]);
+  });
+
+  it("opens an allowed link exactly once per middle-click", () => {
+    const container = renderSpec(one("Link", { label: "go", href: "https://example.com/page" }));
+    const anchor = container.querySelector("a");
+    expect(anchor).not.toBeNull();
+    act(() => {
+      // A browser may deliver both for button 1: only auxclick may open.
+      anchor?.dispatchEvent(
+        new MouseEvent("click", { button: 1, bubbles: true, cancelable: true }),
+      );
+      anchor?.dispatchEvent(
+        new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(openCalls).toEqual(["https://example.com/page"]);
+  });
+
+  it("opens a normalized link the string-prefix check would have missed", () => {
+    const container = renderSpec(one("Link", { label: "go", href: "HTTPS://EXAMPLE.COM" }));
+    const anchor = container.querySelector("a");
+    expect(anchor).not.toBeNull();
+    act(() => {
+      anchor?.dispatchEvent(
+        new MouseEvent("click", { button: 0, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(openCalls).toEqual(["https://example.com/"]);
+  });
+
+  it("reports a blocked popup through the logger and a toast", async () => {
+    window.open = (() => null) as typeof window.open;
+    const container = renderSpec(one("Link", { label: "go", href: "https://example.com" }));
+    act(() => {
+      container
+        .querySelector("a")
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    // The open failure settles in a microtask.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(logged.some((entry) => entry.event === "genui_link_open_failed")).toBe(true);
+    expect(toasts).toContain("Could not open link.");
   });
 });

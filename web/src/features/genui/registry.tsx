@@ -13,9 +13,13 @@
 import { type ComponentRenderProps, defineRegistry } from "@json-render/react";
 import { shadcnComponents } from "@json-render/shadcn";
 import { genUiCatalog } from "@shared/genui/catalog";
+import { toast } from "sonner";
 import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
-import { isAllowedGenUiUrl } from "./urlPolicy";
+import { isAllowedGenUiUrl, genUiLinkOpenTarget } from "./urlPolicy";
+
+/** Prop names the fallback will show as a label, in preference order. */
+const FALLBACK_TEXT_PROP_NAMES = ["title", "label", "heading", "text", "value"] as const;
 
 /** Says a URL was refused, with the URL kept for the Raw view/debugging. */
 function BlockedUrl({ url, kind }: { readonly url: string; readonly kind: string }) {
@@ -23,51 +27,102 @@ function BlockedUrl({ url, kind }: { readonly url: string; readonly kind: string
     <span
       data-genui-blocked-url={kind}
       title={url}
-      className="text-muted-foreground inline-block text-xs"
+      className="text-muted-foreground inline-block max-w-full text-xs break-all"
     >
       Blocked {kind}: {url}
     </span>
   );
 }
 
-/** The URL a renderer element carries, whatever its prop is called. */
-function urlProp(props: Record<string, unknown>, name: string): string {
-  const value = props[name];
-  return typeof value === "string" ? value : "";
+/**
+ * What a URL-bearing prop holds.
+ *
+ * `absent` (undefined or null) is passed upstream on purpose: the library then
+ * renders its own placeholder (an image placeholder, an initials avatar, a `#`
+ * anchor). `invalid` is a present NON-string value - the DOM would coerce it
+ * (`src={["https://evil/x.png"]}` fetches that URL), so it is blocked, never
+ * treated as empty.
+ */
+type UrlProp =
+  | { readonly kind: "absent" }
+  | { readonly kind: "invalid"; readonly value: unknown }
+  | { readonly kind: "string"; readonly value: string };
+
+function readUrlProp(props: Record<string, unknown> | undefined, name: string): UrlProp {
+  const value = props?.[name];
+  if (value === undefined || value === null) return { kind: "absent" };
+  if (typeof value === "string") return { kind: "string", value };
+  return { kind: "invalid", value };
+}
+
+/** A non-string value as readable text (the Raw view and the notice). */
+function describeValue(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/** Opens an allowed GenUI link outside the webview, surfacing failures. */
+function openGenUiLink(target: string): void {
+  openExternalUrl(target).catch((cause: unknown) => {
+    logger.error("chat", "genui_link_open_failed", {
+      url: target,
+      error: cause instanceof Error ? cause.message : String(cause),
+    });
+    // Mirrors D6's MarkdownLink: a blocked popup is reported, never silent.
+    toast.error("Could not open link.");
+  });
 }
 
 const ShadcnImage = shadcnComponents.Image;
 const GuardedImage: typeof ShadcnImage = (props) => {
-  const src = urlProp(props.props as Record<string, unknown>, "src");
-  if (src !== "" && !isAllowedGenUiUrl(src, "image")) return <BlockedUrl url={src} kind="image" />;
+  const src = readUrlProp(props.props as Record<string, unknown> | undefined, "src");
+  if (src.kind === "invalid") return <BlockedUrl url={describeValue(src.value)} kind="image" />;
+  if (src.kind === "string" && !isAllowedGenUiUrl(src.value, "image"))
+    return <BlockedUrl url={src.value} kind="image" />;
   return <ShadcnImage {...props} />;
 };
 
 const ShadcnAvatar = shadcnComponents.Avatar;
 const GuardedAvatar: typeof ShadcnAvatar = (props) => {
-  const src = urlProp(props.props as Record<string, unknown>, "src");
-  if (src !== "" && !isAllowedGenUiUrl(src, "image")) return <BlockedUrl url={src} kind="image" />;
+  const src = readUrlProp(props.props as Record<string, unknown> | undefined, "src");
+  if (src.kind === "invalid") return <BlockedUrl url={describeValue(src.value)} kind="image" />;
+  if (src.kind === "string" && !isAllowedGenUiUrl(src.value, "image"))
+    return <BlockedUrl url={src.value} kind="image" />;
   return <ShadcnAvatar {...props} />;
 };
 
 const ShadcnLink = shadcnComponents.Link;
 const GuardedLink: typeof ShadcnLink = (props) => {
-  const href = urlProp(props.props as Record<string, unknown>, "href");
-  if (href !== "" && !isAllowedGenUiUrl(href, "link")) return <BlockedUrl url={href} kind="link" />;
+  const href = readUrlProp(props.props as Record<string, unknown> | undefined, "href");
+  if (href.kind === "invalid") return <BlockedUrl url={describeValue(href.value)} kind="link" />;
+  const raw = href.kind === "string" ? href.value : "";
+  // ONE source of truth: the same normalized target the guard accepted is
+  // what the click handler opens.
+  const target = genUiLinkOpenTarget(raw);
+  if (href.kind === "string" && raw.trim() !== "" && target === null)
+    return <BlockedUrl url={raw} kind="link" />;
+
+  const open = (): void => {
+    if (target !== null) openGenUiLink(target);
+  };
+
   return (
     <span
       className="contents"
       onClickCapture={(event) => {
-        // The webview must never navigate itself (Tauri); route externally.
+        // Middle-click is handled by auxclick; ignoring it here keeps exactly
+        // one open (the D6 MarkdownLink contract).
+        if (event.button === 1) return;
         event.preventDefault();
-        if (href.startsWith("https://") || href.startsWith("mailto:")) {
-          openExternalUrl(href).catch((cause: unknown) => {
-            logger.error("chat", "genui_link_open_failed", {
-              url: href,
-              error: cause instanceof Error ? cause.message : String(cause),
-            });
-          });
-        }
+        open();
+      }}
+      onAuxClickCapture={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        open();
       }}
     >
       <ShadcnLink {...props} />
@@ -77,10 +132,10 @@ const GuardedLink: typeof ShadcnLink = (props) => {
 
 /** Readable stand-in for a component type the registry does not know. */
 export function GenUIFallback({ element, children }: ComponentRenderProps) {
-  const props = element.props as Record<string, unknown>;
-  const text = ["title", "label", "heading", "text", "value"]
-    .map((name) => props[name])
-    .find((value): value is string => typeof value === "string" && value.length > 0);
+  const props = (element.props ?? {}) as Record<string, unknown>;
+  const text = FALLBACK_TEXT_PROP_NAMES.map((name) => props[name]).find(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
   return (
     <div
       data-genui-fallback={element.type}

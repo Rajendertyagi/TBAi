@@ -11,7 +11,9 @@ import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
 import {
   GENUI_FENCE_LANGUAGES,
   genUiCatalog,
+  genUiComponentPropNames,
   isGenUiFenceLanguage,
+  propNamesOf,
 } from "@backend/shared/genui/catalog.ts";
 import { GENUI_INSTRUCTIONS } from "@backend/shared/genui/prompt.ts";
 
@@ -41,6 +43,22 @@ describe("shared GenUI catalog", () => {
     expect(isGenUiFenceLanguage("Spec")).toBe(false);
     expect(isGenUiFenceLanguage("json")).toBe(false);
     expect(isGenUiFenceLanguage("jsonl")).toBe(false);
+  });
+
+  it("extracts prop names defensively from any definition shape", () => {
+    expect(propNamesOf({ props: { shape: { a: {}, b: {} } } })).toEqual(["a", "b"]);
+    // A non-object schema has no shape: empty, never a throw.
+    expect(propNamesOf({ props: {} })).toEqual([]);
+    expect(propNamesOf({ props: null })).toEqual([]);
+    expect(propNamesOf({})).toEqual([]);
+    expect(propNamesOf({ props: "not-a-schema" })).toEqual([]);
+  });
+
+  it("yields prop names for all 36 real definitions", () => {
+    for (const name of Object.keys(shadcnComponentDefinitions)) {
+      expect(genUiComponentPropNames[name]?.length ?? 0).toBeGreaterThan(0);
+    }
+    expect(genUiComponentPropNames.Card).toContain("title");
   });
 });
 

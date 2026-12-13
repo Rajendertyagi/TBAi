@@ -56,3 +56,20 @@ The working tree still holds the uncommitted Phase 2/3 work from the
 interrupted bundled run (GenUIFence, parseSpec, stateStore, types,
 identity, context, streamdownGenUI, renderer registration, reasoning
 wiring, markdown caps and their tests). It was left untouched.
+
+## Correction (2026-12-13, after the optimization/durability audit)
+
+- **"This commit's bundle impact should be zero" is wrong.** The Tailwind
+  `@source` globs for `@json-render/shadcn` are unconditional: the scanner
+  generates the package's utilities whether or not any JS imports the registry.
+  Measured cost: CSS **457.60 -> 481.92 kB** raw, **76.99 -> 80.80 kB** gzip
+  (~24 kB / ~3.8 kB gzip), while the entry JS gzip is essentially unchanged
+  (832.34 -> 832.49 kB). The CSS cost is the price of the shadcn vocabulary and
+  is paid at first render, not at first GenUI fence.
+- **The 232,944 B `GenUIFence-CO1OMH7f.js` chunk figure is not this commit's.**
+  It was measured on the working tree, which contains uncommitted Phase 2/3
+  code. At `b904a97` nothing imports the registry, so the committed build has
+  no GenUI chunk at all.
+- **Resolved since:** `@shared/*` runtime resolution is now direct - the test
+  tree maps it in `tests/tsconfig.json`, and `tests/dom/genui/registry.test.tsx`
+  imports the registry through it (11 pass / 0 fail).
