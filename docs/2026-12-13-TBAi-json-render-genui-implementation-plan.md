@@ -220,7 +220,7 @@ const genUiInstructions = catalog.prompt({
 
 Use the actual catalog's `prompt()` API. The above is illustrative custom-rule content; tune wording with real model runs rather than hard-coding one model's preferred style. The `className` rule matters because a model-invented Tailwind utility is not in the built CSS unless TBAi already uses it; structured props always resolve.
 
-**Prompt-mode note:** there is no real conflict between `mode: "inline"` and the spec fence - the runtime prompt instructs wrapping patches in a ` ```spec ` fence, and the JSDoc's transform-flow wording is stale. The custom rules above already require the fence; Phase 0 task 16 still asserts the generated prompt says so and proves it with a real-model run.
+**Prompt-mode note:** there is no real conflict between `mode: "inline"` and the spec fence - the runtime prompt instructs wrapping patches in a ` ```spec ` fence, and the JSDoc's transform-flow wording is stale. The custom rules above already require the fence; Phase 0 task 15 still asserts the generated prompt says so and proves it with a real-model run.
 
 **Do not append this to every turn.** The catalog guidance is a token tax on every request that never renders UI - the 36-component prompt is 25,528 characters (measured, Phase 0). Deliver it on demand through two opt-in surfaces:
 
@@ -991,13 +991,13 @@ Folded in from the full audit:
 - **Minor 1 - compiler reset:** push only the append-only delta into `createSpecStreamCompiler`; reset and replay from zero on non-append text (edit/reset/reconnect replay) so patches apply exactly once (§7.5, §9).
 - **Minor 2 - raw view budget:** the raw/oversized view applies `boundCodeFence`; renderer-owned languages skip the dispatcher budget (§7.4).
 - **Minor 3 - LRU capacity:** named `GENUI_STATE_LRU_SIZE` beside the other caps in `web/src/config/markdown.ts` (§4.4, §12).
-- **Minor 4 - stale reference:** the round-3 note pointed at "Phase 0 task 16"; Phase 0 has 15 tasks, so it now points at §4.1 / Phase 0 task 4 (resolved in round 4).
+- **Minor 4 - stale reference:** the round-3 note pointed at "Phase 0 task 16"; Phase 0 has 16 tasks, so it now points at §4.1 / Phase 0 task 4 (resolved in round 4).
 - **Minor 5 - submit action:** §7.1 item 8 no longer tells the model to use a submit action before Phase 4B.
 - **Minor 6 - durable record:** the header now records that this document is the durable record in the repository's `docs/`, committed by the orchestrator.
 
 ### Audit corrections (round 6)
 
-1. **Prompt-mode conflict risk:** `mode: "inline"` guidance targets the transform flow while the fence carrier parses only inside the fence. §4.2 notes the caveat; Phase 0 task 16 asserts the generated prompt contains the fence instruction and runs a real model to prove it emits the fence (the custom rules already require it).
+1. **Prompt-mode conflict risk:** `mode: "inline"` guidance targets the transform flow while the fence carrier parses only inside the fence. §4.2 notes the caveat; Phase 0 task 15 asserts the generated prompt contains the fence instruction and runs a real model to prove it emits the fence (the custom rules already require it).
 2. **Case sensitivity:** fence matching is exact and case-sensitive - only lowercase `spec`/`ui-spec` are claimed and ` ```Spec ` falls through to an ordinary code block (fail-open). Stated in §7.1.
 3. **Store creation:** every creation site now uses `createStateStore(spec.state)`, matching the round-5 seeding fix (§3.1, §4.4, Phase 2, §12).
 4. **Round-2 note:** `SPEC_DATA_PART === "spec"` and `SPEC_DATA_PART_TYPE === "data-spec"` are CONFIRMED in the published `@json-render/core` store-utils d.ts, no longer source-study only.
@@ -1009,9 +1009,9 @@ Folded in from the full audit:
 
 1. **State seeding on an LRU hit:** `/state/*` patches arrive after root/elements and controlled mode ignores `initialState`, so streamed defaults would be dropped. Each LRU entry keeps `seededPaths`; `flattenToPointers` + `store.update(...)` apply only newly arrived, unedited paths (§3.1, §4.4, §8.1); Phase 0 task 8 covers a `/state` patch arriving after root.
 2. **Backend-accessible catalog:** the zero-React catalog and prompt move to `src/shared/genui/` (`catalog.ts`, `prompt.ts`) because the root tsconfig includes only `src`/`scripts`. Both root and web manifests declare the three packages; the backend imports only `@json-render/react/schema` and `@json-render/shadcn/catalog` (§3.2, §3.3, §3.4, §6, Phase 1, §12).
-3. **Deterministic fence ordinal:** Streamdown's `CustomRendererProps` has no ordinal/AST offset. Phase 0 task 17 proves message-text index matching (`useMessagePartText()`) or a counter context; the identical-fence fallback is documented (§4.3).
+3. **Deterministic fence ordinal:** Streamdown's `CustomRendererProps` has no ordinal/AST offset. Phase 0 task 16 proves message-text index matching (`useMessagePartText()`) or a counter context; the identical-fence fallback is documented (§4.3).
 4. **Lazy loading:** `streamdownGenUI.tsx` is the registered thin wrapper, dynamically importing `GenUIFence` with mermaid-style retry; a load failure is an error with retry (§4.3, §7.4, Phase 2 task 8, §12). The startup-chunk bundle assertion is in Phase 2 and the package-integration matrix row.
-5. **Prompt mode cleanup:** the apparent `mode: "inline"` conflict is a stale JSDoc - the runtime prompt already requires the fence. Phase 0 task 16 is kept; the conflict framing is removed (§4.2).
+5. **Prompt mode cleanup:** the apparent `mode: "inline"` conflict is a stale JSDoc - the runtime prompt already requires the fence. Phase 0 task 15 is kept; the conflict framing is removed (§4.2).
 6. **Tailwind `@source`:** explicit `*.js` and `*.mjs` globs follow the existing globals.css pattern (§6).
 7. **Reasoning blocks:** a spec fence inside reasoning renders plain code via a React context flag from `reasoning.aui.tsx`; DOM test in Phase 3 task 8 (§4.3).
 8. **OpenChamber keepers:** parser state union `empty | ready {root, dropped, unused} | invalid {errors}` and JSON/Spec-specific diagnostics in §7.5; salvage restricted to plain display nodes (never expressions or forms) in §7.2.
