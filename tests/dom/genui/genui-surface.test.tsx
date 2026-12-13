@@ -225,6 +225,34 @@ describe("GenUI fence through MarkdownText", () => {
     ).toBe(true);
   }, 180000);
 
+  it("clears settle warnings when a new source arrives", async () => {
+    const body = [
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Gen"},"children":["ghost"]}}',
+    ].join("\n");
+    const closed = `\`\`\`spec\n${body}\n\`\`\``;
+    // The same fence grows again (reconnect/replay): incomplete, new source.
+    const reopened = `\`\`\`spec\n${body}\n{"op":"add","path":"/elements/late","value":{"type":"Text"}`;
+    const entry = await mount(<Scene text={closed} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    const rawButton = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Raw",
+    );
+    await act(async () => {
+      rawButton?.click();
+    });
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-settle-warnings]") !== null),
+    ).toBe(true);
+
+    await rerender(entry, <Scene text={reopened} running />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-settle-warnings]") === null),
+    ).toBe(true);
+  }, 180000);
+
   it("keeps state-bound input interactivity", async () => {
     const text = [
       "```spec",
@@ -288,24 +316,31 @@ describe("GenUI fence through MarkdownText", () => {
   }, 180000);
 
   it("Copy Spec writes the raw source to the clipboard", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writes: string[] = [];
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: async (value: string) => void writes.push(value) },
     });
-    const entry = await mount(<Scene text={SPEC_TEXT} />);
-    expect(
-      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
-    ).toBe(true);
-    const copy = [...entry.container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Copy Spec",
-    );
-    await act(async () => {
-      copy?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toContain("/elements/main");
+    try {
+      const entry = await mount(<Scene text={SPEC_TEXT} />);
+      expect(
+        await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+      ).toBe(true);
+      const copy = [...entry.container.querySelectorAll("button")].find(
+        (button) => button.textContent === "Copy Spec",
+      );
+      await act(async () => {
+        copy?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toContain("/elements/main");
+    } finally {
+      // Restore the stub so later cases see the real environment.
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   }, 180000);
 
   it("keeps input state across a UI -> Raw -> UI round trip", async () => {

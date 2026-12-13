@@ -156,7 +156,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     );
   // Only a block that can actually mount the provider may own a store entry:
   // reasoning, Raw and capped fences render no UI.
-  const rendersProvider = identity !== null && spec !== null && view === "ui" && !capped;
+  const rendersProvider =
+    identity !== null && spec !== null && view === "ui" && !capped && !inReasoning;
 
   // LRU lifecycle: an entry must survive a virtualized remount (the message is
   // still in the thread) but must die with its message. Checked after unmount
@@ -165,10 +166,14 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     if (messageId === "") return;
     return () => {
       queueMicrotask(() => {
-        const stillThere = aui.thread
-          .getState()
-          .messages.some((message) => message.id === messageId);
-        if (!stillThere) stateCache.clearMessage(messageId);
+        try {
+          const stillThere = aui.thread
+            .getState()
+            .messages.some((message) => message.id === messageId);
+          if (!stillThere) stateCache.clearMessage(messageId);
+        } catch {
+          // The runtime was disposed (page teardown): nothing to clear for.
+        }
       });
     };
   }, [aui, messageId]);

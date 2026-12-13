@@ -58,9 +58,22 @@ export function pruneEmptyShells(spec: Spec): Spec {
   const removed = new Set(originalKeys.filter((key) => elements[key] === undefined));
   if (removed.size > 0) {
     for (const [key, element] of Object.entries(elements)) {
-      if (!element.children) continue;
-      const kept = element.children.filter((child) => !removed.has(child));
-      if (kept.length !== element.children.length) elements[key] = { ...element, children: kept };
+      let next = element;
+      if (element.children) {
+        const kept = element.children.filter((child) => !removed.has(child));
+        if (kept.length !== element.children.length) next = { ...next, children: kept };
+      }
+      if (element.slots) {
+        let changed = false;
+        const slots: Record<string, string[]> = {};
+        for (const [name, refs] of Object.entries(element.slots)) {
+          const kept = refs.filter((ref) => !removed.has(ref));
+          if (kept.length !== refs.length) changed = true;
+          slots[name] = kept;
+        }
+        if (changed) next = { ...next, slots };
+      }
+      elements[key] = next;
     }
   }
   return { ...spec, elements };
