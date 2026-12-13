@@ -33,17 +33,19 @@ function Message() {
   );
 }
 
-function Scene({ text }: { text: string }) {
+function Scene({ text, running = false }: { text: string; running?: boolean }) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
       {
         id: "assistant_controls",
         role: "assistant",
-        status: { type: "complete", reason: "stop" },
-        content: [{ type: "text", text }],
+        status: running ? { type: "running" } : { type: "complete", reason: "stop" },
+        content: [
+          { type: "text", text, status: running ? { type: "running" } : { type: "complete" } },
+        ],
       },
     ],
-    isRunning: false,
+    isRunning: running,
     convertMessage: (message) => message,
     onNew: async () => {
       sendCount += 1;
@@ -85,16 +87,26 @@ async function waitFor(predicate: () => boolean, budgetMs = 60000): Promise<bool
   return predicate();
 }
 
-async function mountText(text: string): Promise<Mounted> {
+async function mountText(text: string, running = false): Promise<Mounted> {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<Scene text={text} />);
+    root.render(<Scene text={text} running={running} />);
   });
   const entry = { root, container };
   mounted.push(entry);
   return entry;
+}
+
+/** Re-renders one mounted scene (streaming patches arrive this way). */
+async function rerender(entry: Mounted, text: string, running = false): Promise<void> {
+  await act(async () => {
+    entry.root.render(<Scene text={text} running={running} />);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
 }
 
 type ElementMap = Record<string, Record<string, unknown>>;
@@ -131,6 +143,11 @@ function byRole(container: HTMLElement, role: string, name?: RegExp): HTMLElemen
   );
 }
 
+/** The echo element's exact text: a Text with variant "code" renders <code>. */
+function echoText(container: HTMLElement): string | null {
+  return container.querySelector("code")?.textContent ?? null;
+}
+
 function byText(container: HTMLElement, text: string): HTMLElement | null {
   const candidates = [
     ...container.querySelectorAll<HTMLElement>("button, [role='tab'], [role='radio']"),
@@ -153,7 +170,7 @@ describe("GenUI local controls (Phase 4A)", () => {
           label: "Area",
           name: "text-area",
         }),
-        echo: element("Text", { text: { $state: "/name" } }),
+        echo: element("Text", { text: { $state: "/name" }, variant: "code" }),
       }),
     );
     expect(
@@ -172,7 +189,23 @@ describe("GenUI local controls (Phase 4A)", () => {
             ?.value === "Grace",
       ),
     ).toBe(true);
-    expect(entry.container.textContent).toContain("Grace");
+    expect(echoText(entry.container)).toBe("Grace");
+
+    // The reverse direction: a Textarea write reaches the Input.
+    await act(async () => {
+      setInputValue(
+        entry.container.querySelector<HTMLTextAreaElement>("textarea[name='text-area']")!,
+        "Ada",
+      );
+    });
+    expect(
+      await waitFor(
+        () =>
+          entry.container.querySelector<HTMLInputElement>("input[name='text-input']")?.value ===
+          "Ada",
+      ),
+    ).toBe(true);
+    expect(echoText(entry.container)).toBe("Ada");
     expect(sendCount).toBe(0);
   }, 180000);
 
@@ -218,14 +251,18 @@ describe("GenUI local controls (Phase 4A)", () => {
           label: "Pick",
           name: "choice",
         }),
-        echo: element("Text", { text: { $state: "/choice" } }),
+        echo: element("Text", { text: { $state: "/choice" }, variant: "code" }),
       }),
     );
     expect(await waitFor(() => byRole(entry.container, "radio").length === 2)).toBe(true);
+    // Items render in options order: index 1 is "beta".
     await act(async () => {
-      byRole(entry.container, "radio", /beta/)[0]?.click();
+      byRole(entry.container, "radio")[1]?.click();
     });
-    expect(await waitFor(() => (entry.container.textContent ?? "").includes("beta"))).toBe(true);
+    // The echo element's exact content (it mounts empty), plus the radio's own
+    // checked state - the option label alone satisfied the old assertion.
+    expect(await waitFor(() => echoText(entry.container) === "beta")).toBe(true);
+    expect(byRole(entry.container, "radio")[1]?.getAttribute("aria-checked")).toBe("true");
     expect(sendCount).toBe(0);
   }, 180000);
 
@@ -240,7 +277,7 @@ describe("GenUI local controls (Phase 4A)", () => {
           step: 1,
           label: "Level",
         }),
-        text: element("Text", { text: { $state: "/level" } }),
+        text: element("Text", { text: { $state: "/level" }, variant: "code" }),
       }),
     );
     expect(await waitFor(() => byRole(entry.container, "slider").length === 1)).toBe(true);
@@ -249,7 +286,8 @@ describe("GenUI local controls (Phase 4A)", () => {
       thumb.focus();
       thumb.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
-    expect(await waitFor(() => (entry.container.textContent ?? "").includes("1"))).toBe(true);
+    // Exact: "1", never "10".
+    expect(await waitFor(() => echoText(entry.container) === "1")).toBe(true);
     expect(sendCount).toBe(0);
   }, 180000);
 
@@ -277,7 +315,7 @@ describe("GenUI local controls (Phase 4A)", () => {
           ],
           value: { $bindState: "/group" },
         }),
-        echo: element("Text", { text: { $state: "/group" } }),
+        echo: element("Text", { text: { $state: "/group" }, variant: "code" }),
       }),
     );
     expect(await waitFor(() => byRole(entry.container, "tab").length === 2)).toBe(true);
@@ -304,7 +342,8 @@ describe("GenUI local controls (Phase 4A)", () => {
     await act(async () => {
       byText(entry.container, "Y")?.click();
     });
-    expect(await waitFor(() => (entry.container.textContent ?? "").includes("y"))).toBe(true);
+    // Exact echo content: a bare "y" would also match "yes" or a label.
+    expect(await waitFor(() => echoText(entry.container) === "y")).toBe(true);
     expect(sendCount).toBe(0);
   }, 180000);
 
@@ -414,7 +453,7 @@ describe("GenUI local controls (Phase 4A)", () => {
           label: "Pick",
           name: "picked",
         }),
-        echo: element("Text", { text: { $state: "/picked" } }),
+        echo: element("Text", { text: { $state: "/picked" }, variant: "code" }),
       }),
     );
     expect(await waitFor(() => byRole(entry.container, "combobox").length === 1)).toBe(true);
@@ -431,7 +470,8 @@ describe("GenUI local controls (Phase 4A)", () => {
     await act(async () => {
       option?.click();
     });
-    expect(await waitFor(() => (entry.container.textContent ?? "").includes("beta"))).toBe(true);
+    // Exact echo content, not the trigger's own label.
+    expect(await waitFor(() => echoText(entry.container) === "beta")).toBe(true);
     expect(sendCount).toBe(0);
   }, 180000);
 
@@ -465,17 +505,65 @@ describe("GenUI local controls (Phase 4A)", () => {
   it("has no reply path: a pressed button never sends a message", async () => {
     const entry = await mountText(
       fence({
-        main: element("Stack", {}, ["press"]),
-        press: element("Button", { label: "Press", variant: "outline" }),
+        main: element("Stack", {}, ["press", "badge"]),
+        press: {
+          ...element("Button", { label: "Press", variant: "outline" }),
+          // A real local action, so the send counter is meaningful.
+          on: { press: { action: "setState", params: { statePath: "/pressed", value: true } } },
+        },
+        badge: {
+          ...element("Badge", { text: "pressed" }),
+          visible: { $state: "/pressed", eq: true },
+        },
       }),
     );
     expect(await waitFor(() => byText(entry.container, "Press") !== null)).toBe(true);
     await act(async () => {
       byText(entry.container, "Press")?.click();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    // The action really ran (the badge appeared)...
+    expect(await waitFor(() => (entry.container.textContent ?? "").includes("pressed"))).toBe(true);
+    // ...and nothing was sent.
     expect(sendCount).toBe(0);
+  }, 180000);
+
+  it("preserves an edited value across streaming patches", async () => {
+    const open = [
+      "```spec",
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Stack","props":{},"children":["field"]}}',
+      '{"op":"add","path":"/elements/field","value":{"type":"Input","props":{"label":"Name","name":"stream-input","value":{"$bindState":"/name"}},"children":[]}}',
+      '{"op":"add","path":"/state","value":{"name":"Ada"}}',
+    ].join("\n"); // no closing fence: still streaming
+    const entry = await mountText(open, true);
+    expect(
+      await waitFor(() => entry.container.querySelector("input[name='stream-input']") !== null),
+    ).toBe(true);
+    expect(
+      await waitFor(
+        () =>
+          entry.container.querySelector<HTMLInputElement>("input[name='stream-input']")?.value ===
+          "Ada",
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      setInputValue(
+        entry.container.querySelector<HTMLInputElement>("input[name='stream-input']")!,
+        "Grace",
+      );
+    });
+
+    // More patches arrive, including a later /state default for the same path.
+    await rerender(
+      entry,
+      `${open}\n{"op":"add","path":"/elements/extra","value":{"type":"Text","props":{}}}\n{"op":"replace","path":"/state/name","value":"Changed"}`,
+      true,
+    );
+    expect(await waitFor(() => (entry.container.textContent ?? "").length > 0)).toBe(true);
+    // The user's edit survives both the growing spec and the later default.
+    expect(
+      entry.container.querySelector<HTMLInputElement>("input[name='stream-input']")?.value,
+    ).toBe("Grace");
   }, 180000);
 });
