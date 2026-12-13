@@ -100,6 +100,7 @@ function useFrameThrottled(value: string, flush = false): string {
 
 import { pruneEmptyShells } from "./pruneShells";
 import { applyRepeatBudget } from "./repeatBudget";
+import { shouldRunSettlePass } from "./settleDecision";
 
 interface BoundaryProps {
   readonly source: string;
@@ -251,15 +252,22 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   // what makes it run exactly once either way. Warnings describe ONE source,
   // so a new source clears them until its own pass runs.
   useEffect(() => {
-    // Only the source that is actually rendered may be validated: the frame
-    // throttle can be one delta behind.
-    if (throttledCode !== code) return;
-    if (settledSource.current === throttledCode) return;
-    if (isIncomplete || spec === null) {
-      setSettleWarnings((current) => (current.length === 0 ? current : []));
+    // The decision is pure and unit-tested (`settleDecision.ts`): only the
+    // source that is actually rendered may be validated, and only once.
+    const run = shouldRunSettlePass({
+      throttledSource: throttledCode,
+      source: code,
+      isIncomplete,
+      lastSettledSource: settledSource.current,
+    });
+    if (!run) {
+      if (isIncomplete || spec === null) {
+        setSettleWarnings((current) => (current.length === 0 ? current : []));
+      }
       return;
     }
-    settledSource.current = throttledCode;
+    if (spec === null) return;
+    settledSource.current = code;
     const fixed = autoFixSpec(spec, { lossy: false });
     const structural = validateSpec(fixed.spec);
     const catalog = genUiCatalog.validate(fixed.spec);
