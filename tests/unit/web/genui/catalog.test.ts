@@ -46,7 +46,8 @@ describe("shared GenUI catalog", () => {
 
 describe("shared GenUI prompt", () => {
   it("is generated from the catalog and names its components", () => {
-    for (const name of ["Card", "Stack", "Table", "Input", "Button"]) {
+    // Every catalog component is selectable through the prompt.
+    for (const name of Object.keys(shadcnComponentDefinitions)) {
       expect(GENUI_INSTRUCTIONS).toContain(name);
     }
   });

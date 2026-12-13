@@ -1,0 +1,30 @@
+/** URL/origin policy for generated UI (Phase 1 registry wrappers). */
+import { describe, expect, it } from "bun:test";
+import { isAllowedGenUiUrl } from "@web/features/genui/urlPolicy.ts";
+
+describe("GenUI URL policy", () => {
+  it("allows only https and mailto links", () => {
+    expect(isAllowedGenUiUrl("https://example.com/page", "link")).toBe(true);
+    expect(isAllowedGenUiUrl("mailto:a@b.com", "link")).toBe(true);
+    expect(isAllowedGenUiUrl("http://example.com", "link")).toBe(false);
+    expect(isAllowedGenUiUrl("/relative", "link")).toBe(false);
+    expect(isAllowedGenUiUrl("javascript:alert(1)", "link")).toBe(false);
+    expect(isAllowedGenUiUrl("#fragment", "link")).toBe(false);
+  });
+
+  it("denies every remote image by default", () => {
+    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image")).toBe(false);
+    expect(isAllowedGenUiUrl("/local.png", "image")).toBe(false);
+    expect(isAllowedGenUiUrl("data:image/png;base64,AAAA", "image")).toBe(false);
+    expect(isAllowedGenUiUrl("blob:https://example.com/id", "image")).toBe(false);
+    expect(isAllowedGenUiUrl("http://cdn.example/x.png", "image")).toBe(false);
+  });
+
+  it("allows an https image only from an allowlisted host", () => {
+    const hosts = ["cdn.example"];
+    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image", hosts)).toBe(true);
+    expect(isAllowedGenUiUrl("https://other.example/x.png", "image", hosts)).toBe(false);
+    // A look-alike host is not the allowlisted one.
+    expect(isAllowedGenUiUrl("https://cdn.example.evil/x.png", "image", hosts)).toBe(false);
+  });
+});

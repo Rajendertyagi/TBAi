@@ -9339,6 +9339,30 @@ Plan: `docs/2026-12-13-TBAi-json-render-genui-implementation-plan.md` §3.4.
 the backend may not import React through it. A source guard test in Phase 1
 asserts the zero-React rule.
 
+## ADR: json-render GenUI dependencies (2026-12-13)
+
+**Decision.** Add `@json-render/core`, `@json-render/react` and
+`@json-render/shadcn` at the exact version `0.24.0` in BOTH the root and web
+manifests. The registry at npm confirmed all three published at `0.24.0`
+(latest). Plan: `docs/2026-12-13-TBAi-json-render-genui-implementation-plan.md`.
+
+**Reason.** The GenUI layer (generated interfaces from a catalog) is built on
+json-render: core owns the catalog/spec/JSONL protocol, the React package the
+renderer and providers, and the shadcn package the 36 standard components.
+Exact pins because it is a pre-1.0 active API; no caret ranges.
+
+**Resolved tree (measured with `bun pm ls --all`).** `radix-ui@1.8.1` is a
+single instance, deduped with TBAi's own. `react@19.3.1`, `react-dom@19.3.1`
+and `zod@4.6.7` are single. `lucide-react` does NOT dedupe: TBAi 1.89.0 plus
+`0.564.0` nested under `@json-render/shadcn` - recorded, never aliased away
+without evidence. `tailwindcss@4.3.3` satisfies the package's peer range.
+
+**Consequences.** `web/src/styles/globals.css` adds `@source` globs for
+`@json-render/shadcn/dist/*.js` and `*.mjs` (verified: `vaul-drawer-direction`
+selectors went 0 -> 50 in the built CSS, CSS 457.60 -> 481.92 kB). The GenUI
+renderer is lazily imported from the fence wrapper, so the stack stays out of
+the startup chunk. The backend imports only `/schema` and `/catalog` entries.
+
 ## Tracked follow-up: Mermaid v13 (2026-12-12)
 
 v13 is beta (`13.0.0-beta.5`); upstream guidance is not to use it in

@@ -23,6 +23,7 @@
     "paths": {
       "@/*": ["../src/*"],
       "@backend/*": ["../src/*"],
+      "@shared/*": ["../src/shared/*"],
       "@web/*": ["../web/src/*"],
       "@web/testing/*": ["./helpers/web/*"]
     }

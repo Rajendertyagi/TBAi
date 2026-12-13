@@ -45,3 +45,17 @@ export const genUiCatalog = defineCatalog(schema, {
   // No TBAi action until the form-to-chat phase owns a real one.
   actions: {},
 });
+
+/**
+ * Each component's prop names, read from its own Zod schema.
+ *
+ * Zero-React and derived from the same definitions the catalog and prompt use,
+ * so the parser's unknown-prop diagnostics cannot drift from the vocabulary.
+ */
+export const genUiComponentPropNames: Readonly<Record<string, readonly string[]>> =
+  Object.fromEntries(
+    Object.entries(shadcnComponentDefinitions).map(([name, definition]) => [
+      name,
+      Object.keys(definition.props.shape),
+    ]),
+  );

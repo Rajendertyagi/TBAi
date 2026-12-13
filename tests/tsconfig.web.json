@@ -60,6 +60,7 @@
       // Relative to THIS file, so `./helpers/web/*` - previously written as
       // "../tests/helpers/web/*" against the old `baseUrl: "../web"`.
       "@web/testing/*": ["./helpers/web/*"],
+      "@shared/*": ["../src/shared/*"],
       "@backend/*": ["../src/*"]
     }
   },
