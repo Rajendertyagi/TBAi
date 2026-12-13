@@ -68,6 +68,20 @@ function describeValue(value: unknown): string {
   }
 }
 
+/**
+ * Props as upstream should see them.
+ *
+ * Upstream branches on TRUTHINESS (`props.src`), so a whitespace-only value
+ * would render an `img` with `src="   "` instead of the placeholder. An
+ * absent-because-whitespace value is rewritten to `""` (falsy) so the
+ * placeholder / initials / anchor behavior is the one the tests assert.
+ */
+function upstreamUrlProps<P extends { readonly props?: unknown }>(props: P, name: string): P {
+  const value = (props.props as Record<string, unknown> | undefined)?.[name];
+  if (typeof value !== "string" || value.trim() !== "") return props;
+  return { ...props, props: { ...(props.props as Record<string, unknown>), [name]: "" } };
+}
+
 /** Opens an allowed GenUI link outside the webview, surfacing failures. */
 function openGenUiLink(target: string): void {
   openExternalUrl(target).catch((cause: unknown) => {
@@ -86,7 +100,7 @@ const GuardedImage: typeof ShadcnImage = (props) => {
   if (src.kind === "invalid") return <BlockedUrl url={describeValue(src.value)} kind="image" />;
   if (src.kind === "string" && !isAllowedGenUiUrl(src.value, "image"))
     return <BlockedUrl url={src.value} kind="image" />;
-  return <ShadcnImage {...props} />;
+  return <ShadcnImage {...upstreamUrlProps(props, "src")} />;
 };
 
 const ShadcnAvatar = shadcnComponents.Avatar;
@@ -95,7 +109,7 @@ const GuardedAvatar: typeof ShadcnAvatar = (props) => {
   if (src.kind === "invalid") return <BlockedUrl url={describeValue(src.value)} kind="image" />;
   if (src.kind === "string" && !isAllowedGenUiUrl(src.value, "image"))
     return <BlockedUrl url={src.value} kind="image" />;
-  return <ShadcnAvatar {...props} />;
+  return <ShadcnAvatar {...upstreamUrlProps(props, "src")} />;
 };
 
 const ShadcnLink = shadcnComponents.Link;
@@ -129,7 +143,7 @@ const GuardedLink: typeof ShadcnLink = (props) => {
         open();
       }}
     >
-      <ShadcnLink {...props} />
+      <ShadcnLink {...upstreamUrlProps(props, "href")} />
     </span>
   );
 };

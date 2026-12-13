@@ -45,10 +45,16 @@ deferred deliberately to the phase that owns their files:
 - `genUiComponentPropNames` assumes every definition's props is a
   ZodObject (true today, fragile for future TBAi definitions). **RESOLVED**
   in `6729761` via the defensive `propNamesOf`.
-- Duplicate `normalizeImageHosts` in `urlPolicy.ts` and the uncommitted
-  `config/markdown.ts`: **OPEN** - the second copy lives in Phase 2/3
-  working-tree work that this round may not touch; dedupe belongs to that
-  phase's commit.
+- Duplicate `normalizeImageHosts` in `urlPolicy.ts` and `config/markdown.ts`:
+  **RESOLVED (Phase 2 carry-over)**. Both copies were COMMITTED (the earlier
+  "uncommitted config" rationale was false), and their contracts diverged -
+  config threw on a scheme/path but kept case, the GenUI copy lowercased and
+  never threw. Now one owner: `config/markdown.ts` normalizes (trim, lowercase,
+  drop empties, throw on scheme/path) and `urlPolicy.ts` imports it.
+- Whitespace-only URL values: **RESOLVED** - upstream branches on truthiness,
+  so `src="   "` would render an `img`. The wrappers now rewrite a
+  whitespace-only value to `""` before delegating, and a DOM case asserts the
+  placeholder / initials / anchor behavior.
 
 ## Gates (real numbers, from the Phase 1 job)
 

@@ -8,14 +8,9 @@
  * the guard and the handler cannot disagree about what is openable.
  */
 
-import { MARKDOWN_IMAGE_HOSTS } from "@/config/markdown";
+import { MARKDOWN_IMAGE_HOSTS, normalizeImageHosts } from "@/config/markdown";
 
 export type GenUiUrlKind = "image" | "link";
-
-/** Bare host normalization (trim + lowercase): config and injected lists. */
-export function normalizeImageHosts(hosts: readonly string[]): string[] {
-  return hosts.map((host) => host.trim().toLowerCase()).filter((host) => host.length > 0);
-}
 
 /**
  * The normalized URL a GenUI link may open, or null when it must not.

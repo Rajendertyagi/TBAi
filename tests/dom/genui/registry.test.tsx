@@ -171,6 +171,20 @@ describe("GenUI registry", () => {
     expect(openCalls).toEqual([]);
   });
 
+  it("treats a whitespace-only URL as absent (upstream sees an empty string)", () => {
+    // Upstream branches on truthiness, so "   " would render an img; the
+    // wrapper rewrites it to "" first.
+    const image = renderSpec(one("Image", { src: "   ", alt: "whitespace alt" }));
+    expect(image.querySelector("img")).toBeNull();
+    expect(image.textContent).toContain("whitespace alt");
+
+    const avatar = renderSpec(one("Avatar", { src: "   ", name: "Ada Lovelace" }));
+    expect(avatar.textContent).toContain("AL");
+
+    const link = renderSpec(one("Link", { label: "blank", href: "   " }));
+    expect(link.querySelector("a")?.getAttribute("href")).toBe("");
+  });
+
   it("does not open on a middle-button click event", () => {
     const container = renderSpec(one("Link", { label: "go", href: "https://example.com/page" }));
     const anchor = container.querySelector("a");

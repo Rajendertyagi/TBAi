@@ -21,6 +21,27 @@ export const MERMAID_MAX_CHARS = 50_000;
 export const MERMAID_MAX_EDGES = 500;
 
 /**
+ * GenUI source caps (checked BEFORE parsing).
+ *
+ * An oversized spec block is never parsed or rendered: it degrades to the raw
+ * code view with Copy Spec. Sized generously for real generated interfaces
+ * (the 36-component vocabulary produces a few KB) and tuned against real
+ * specs later - these are the plan's starting values, not measured ones.
+ */
+export const GENUI_MAX_SOURCE_CHARS = 120_000;
+
+/** Maximum elements one generated spec may carry. */
+export const GENUI_MAX_ELEMENTS = 300;
+
+/**
+ * How many per-block GenUI state stores are kept.
+ *
+ * A virtualized remount restores form state from this bounded in-memory LRU;
+ * it is UI state only, never persisted conversation content.
+ */
+export const GENUI_STATE_LRU_SIZE = 50;
+
+/**
  * Hosts allowed to serve markdown images.
  *
  * Empty by default: every remote image is denied. A model-authored image URL
@@ -49,18 +70,20 @@ export class MarkdownImageHostError extends Error {
 /**
  * Normalizes the configured image hosts.
  *
- * Entries are trimmed and empties dropped; anything carrying a scheme or a
- * path is rejected loudly - silently reinterpreting "https://cdn.example/x"
- * as a host would allow a different origin than the one written.
+ * The ONE owner of this rule (the GenUI URL policy imports it too). Entries are
+ * trimmed, lowercased (a URL's `host` is always lowercase) and empties dropped;
+ * anything carrying a scheme or a path is rejected loudly - silently
+ * reinterpreting "https://cdn.example/x" as a host would allow a different
+ * origin than the one written.
  *
  * @param hosts The configured entries.
- * @returns Bare host names, in order.
+ * @returns Bare, lowercase host names, in order.
  * @throws {MarkdownImageHostError} for an entry with a scheme or path.
  */
 export function normalizeImageHosts(hosts: readonly string[]): string[] {
   const normalized: string[] = [];
   for (const raw of hosts) {
-    const host = raw.trim();
+    const host = raw.trim().toLowerCase();
     if (host === "") continue;
     if (/[:/\\]/.test(host)) throw new MarkdownImageHostError(raw);
     normalized.push(host);
