@@ -62,6 +62,8 @@ const originalOpen = window.open;
 
 beforeEach(() => {
   openCalls = [];
+  logged.length = 0;
+  toasts.length = 0;
   window.open = ((url: string) => {
     openCalls.push(String(url));
     return { opener: null } as unknown as Window;
@@ -145,19 +147,52 @@ describe("GenUI registry", () => {
     expect(openCalls).toEqual([]);
   });
 
-  it("opens an allowed link exactly once per middle-click", () => {
+  it("treats an empty URL string as absent for all three wrappers", () => {
+    // One rule: "" (or whitespace) is "no URL" - upstream placeholder, never a
+    // blocked notice.
+    const image = renderSpec(one("Image", { src: "", alt: "empty image alt" }));
+    expect(image.querySelector("img")).toBeNull();
+    expect(image.querySelector("[data-genui-blocked-url]")).toBeNull();
+    expect(image.textContent).toContain("empty image alt");
+
+    const avatar = renderSpec(one("Avatar", { src: "", name: "Ada Lovelace" }));
+    expect(avatar.querySelector("[data-genui-blocked-url]")).toBeNull();
+    expect(avatar.textContent).toContain("AL");
+
+    const link = renderSpec(one("Link", { label: "blank", href: "" }));
+    const anchor = link.querySelector("a");
+    expect(link.querySelector("[data-genui-blocked-url]")).toBeNull();
+    // Upstream's own empty-value behavior is kept: `"" ?? "#"` stays "" (the
+    // library uses nullish coalescing), while null renders "#".
+    expect(anchor?.getAttribute("href")).toBe("");
+    act(() => {
+      anchor?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(openCalls).toEqual([]);
+  });
+
+  it("does not open on a middle-button click event", () => {
     const container = renderSpec(one("Link", { label: "go", href: "https://example.com/page" }));
     const anchor = container.querySelector("a");
     expect(anchor).not.toBeNull();
     act(() => {
-      // A browser may deliver both for button 1: only auxclick may open.
       anchor?.dispatchEvent(
         new MouseEvent("click", { button: 1, bubbles: true, cancelable: true }),
       );
-      anchor?.dispatchEvent(
-        new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
-      );
     });
+    // Middle-click is auxclick's job; the click handler must ignore it.
+    expect(openCalls).toEqual([]);
+  });
+
+  it("opens exactly once on auxclick button 1 and prevents default", () => {
+    const container = renderSpec(one("Link", { label: "go", href: "https://example.com/page" }));
+    const anchor = container.querySelector("a");
+    expect(anchor).not.toBeNull();
+    const auxclick = new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true });
+    act(() => {
+      anchor?.dispatchEvent(auxclick);
+    });
+    expect(auxclick.defaultPrevented).toBe(true);
     expect(openCalls).toEqual(["https://example.com/page"]);
   });
 

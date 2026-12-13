@@ -37,11 +37,11 @@ function BlockedUrl({ url, kind }: { readonly url: string; readonly kind: string
 /**
  * What a URL-bearing prop holds.
  *
- * `absent` (undefined or null) is passed upstream on purpose: the library then
- * renders its own placeholder (an image placeholder, an initials avatar, a `#`
- * anchor). `invalid` is a present NON-string value - the DOM would coerce it
- * (`src={["https://evil/x.png"]}` fetches that URL), so it is blocked, never
- * treated as empty.
+ * `absent` (undefined, null or an empty/whitespace string) is passed upstream
+ * on purpose: the library then renders its own placeholder (an image
+ * placeholder, an initials avatar, a `#` anchor). `invalid` is a present
+ * NON-string value - the DOM would coerce it (`src={["https://evil/x.png"]}`
+ * fetches that URL), so it is blocked, never treated as empty.
  */
 type UrlProp =
   | { readonly kind: "absent" }
@@ -51,7 +51,11 @@ type UrlProp =
 function readUrlProp(props: Record<string, unknown> | undefined, name: string): UrlProp {
   const value = props?.[name];
   if (value === undefined || value === null) return { kind: "absent" };
-  if (typeof value === "string") return { kind: "string", value };
+  if (typeof value === "string") {
+    // One rule for all three wrappers: an empty value is "no URL", not a
+    // blocked one - upstream already renders the right placeholder for it.
+    return value.trim() === "" ? { kind: "absent" } : { kind: "string", value };
+  }
   return { kind: "invalid", value };
 }
 

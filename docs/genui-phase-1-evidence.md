@@ -25,18 +25,30 @@ deferred deliberately to the phase that owns their files:
   shells while streaming) -> **Phase 3** (surface, `GenUIFence.tsx`).
 - Structured-props prompt rule -> **Phase 2** (prompt delivery).
 
-## Audit findings recorded (not yet fixed)
+## Audit findings recorded (all resolved)
 
 - `GuardedLink` intercepts `click` but not middle-click (`auxclick`),
-  unlike D6's `MarkdownLink`.
+  unlike D6's `MarkdownLink`. **RESOLVED** in `6729761`; the follow-up round
+  split the test so each half can fail on its own (click(1) opens nothing,
+  auxclick(1) opens once and prevents default - both observed red against
+  the pre-fix code).
 - The ADR promises a zero-React source-guard test that does not exist yet.
+  **RESOLVED** in `6729761` (`tests/unit/web/genui/zero-react-guard.test.ts`,
+  proven to fail with a temporary React import).
 - `@shared/*` runtime resolution in Bun tests is implied (979 DOM pass)
-  but not directly proven.
+  but not directly proven. **RESOLVED**: the mapping itself pre-existed at
+  `267930f` (added with Phase 1 in `tests/tsconfig.json`); what was missing
+  was a test importing through it - `tests/dom/genui/registry.test.tsx` does.
 - The reported entry gzip (833.82 kB) was measured on the working tree
-  with later-phase code; at `b904a97` nothing imports the registry, so
-  this commit's bundle impact should be zero.
+  with later-phase code; at `b904a97` nothing imports the registry -
+  **see the correction below** (the `@source` CSS cost is not zero).
 - `genUiComponentPropNames` assumes every definition's props is a
-  ZodObject (true today, fragile for future TBAi definitions).
+  ZodObject (true today, fragile for future TBAi definitions). **RESOLVED**
+  in `6729761` via the defensive `propNamesOf`.
+- Duplicate `normalizeImageHosts` in `urlPolicy.ts` and the uncommitted
+  `config/markdown.ts`: **OPEN** - the second copy lives in Phase 2/3
+  working-tree work that this round may not touch; dedupe belongs to that
+  phase's commit.
 
 ## Gates (real numbers, from the Phase 1 job)
 
@@ -70,6 +82,7 @@ wiring, markdown caps and their tests). It was left untouched.
   It was measured on the working tree, which contains uncommitted Phase 2/3
   code. At `b904a97` nothing imports the registry, so the committed build has
   no GenUI chunk at all.
-- **Resolved since:** `@shared/*` runtime resolution is now direct - the test
-  tree maps it in `tests/tsconfig.json`, and `tests/dom/genui/registry.test.tsx`
-  imports the registry through it (11 pass / 0 fail).
+- **Resolved since:** `@shared/*` runtime resolution is directly exercised -
+  `tests/dom/genui/registry.test.tsx` imports the registry through it
+  (13 pass / 0 fail). The mapping itself pre-existed at `267930f`; the gap
+  was a test, not the alias.
