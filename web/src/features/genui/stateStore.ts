@@ -13,9 +13,20 @@
 import { createStateStore, type StateStore } from "@json-render/core";
 import { flattenToPointers } from "@json-render/core/store-utils";
 
-/** The per-block state key: a fence identity is only unique within a message. */
-export function blockStateKey(messageId: string, identity: string): string {
-  return `${messageId}:${identity}`;
+/**
+ * The per-block state key: host, conversation, message and fence identity.
+ *
+ * Every part is needed: a fence identity repeats across messages, message ids
+ * repeat across hosts showing the same conversation, and form state must never
+ * cross any of those boundaries.
+ */
+export function blockStateKey(
+  hostId: string,
+  conversationId: string,
+  messageId: string,
+  identity: string,
+): string {
+  return `${hostId}:${conversationId}:${messageId}:${identity}`;
 }
 
 export interface GenUIStateEntry {

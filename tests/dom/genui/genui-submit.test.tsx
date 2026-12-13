@@ -279,7 +279,7 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     expect(appended).toEqual([]);
   }, 180000);
 
-  it("does not resend after a fence remount (block-scoped idempotency)", async () => {
+  it("keeps the submitted status per host (a new host starts fresh)", async () => {
     const entry = await mountText(SUBMIT_SPEC);
     expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
     await typeName(entry.container, "Grace");
@@ -288,25 +288,20 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     });
     expect(await waitFor(() => appended.length === 1)).toBe(true);
 
-    // Streamdown can remount the fence; the LRU entry (keyed by message +
-    // fence identity) remembers the submission.
+    // The LRU key includes the host id: a DIFFERENT host showing the same
+    // message must not inherit this host's submitted flag (a hidden submit in
+    // one pane must not flip another pane). Same-host idempotency is covered
+    // by the double-click case.
     act(() => entry.root.unmount());
     mounted.splice(mounted.indexOf(entry), 1);
     entry.container.remove();
 
-    const remounted = await mountText(SUBMIT_SPEC);
+    const otherHost = await mountText(SUBMIT_SPEC);
     expect(
       await waitFor(
-        () => remounted.container.querySelector('[data-genui-submit-status="sent"]') !== null,
+        () => otherHost.container.querySelector('[data-genui-submit-status="sent"]') === null,
       ),
     ).toBe(true);
-    await act(async () => {
-      sendButton(remounted.container)?.click();
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    });
-    expect(appended.length).toBe(1);
   }, 180000);
 
   it("keeps entered values when the transport rejects", async () => {

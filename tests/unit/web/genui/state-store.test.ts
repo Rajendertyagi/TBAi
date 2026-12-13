@@ -60,10 +60,15 @@ describe("GenUI state cache", () => {
     expect(cache.size).toBe(0);
   });
 
-  it("namespaces a fence identity by message", () => {
+  it("namespaces a fence identity by host, conversation and message", () => {
     // Fence identities repeat across messages while the LRU is process-wide.
-    expect(blockStateKey("msg_a", "fence:0")).not.toBe(blockStateKey("msg_b", "fence:0"));
-    expect(blockStateKey("msg_a", "fence:0")).toBe("msg_a:fence:0");
+    expect(blockStateKey("host_1", "conv", "msg_a", "fence:0")).not.toBe(
+      blockStateKey("host_1", "conv", "msg_b", "fence:0"),
+    );
+    expect(blockStateKey("host_1", "conv", "msg_a", "fence:0")).not.toBe(
+      blockStateKey("host_2", "conv", "msg_a", "fence:0"),
+    );
+    expect(blockStateKey("host_1", "conv", "msg_a", "fence:0")).toBe("host_1:conv:msg_a:fence:0");
   });
 
   it("render-safe reads and inserts never evict; the sweep touches the mounted key", () => {

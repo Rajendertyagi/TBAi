@@ -164,24 +164,27 @@ describe("GenUI durability (Phase 5)", () => {
     expect(after.tags).toBe(before.tags);
   }, 180000);
 
-  it("restores form state across a virtualized unmount/remount", async () => {
+  it("does not share state across a NEW host after unmount", async () => {
+    // The LRU key includes the host id, so a remount in a DIFFERENT host
+    // starts fresh. A remount inside ONE host restores - that is the LRU's own
+    // unit case (state-store.test.ts), because this harness creates a new
+    // runtime (and therefore a new host) per mount.
     const entry = await mountText(FORM_SPEC, "message_scroll");
     expect(await waitFor(() => nameValue(entry.container) === "Ada")).toBe(true);
     await typeName(entry.container, "Grace");
 
-    // Scroll away: the row unmounts. The message is still in the thread.
     act(() => entry.root.unmount());
     mounted.splice(mounted.indexOf(entry), 1);
     entry.container.remove();
 
-    // Scroll back: same message id, state from the LRU.
     const remounted = await mountText(FORM_SPEC, "message_scroll");
-    expect(await waitFor(() => nameValue(remounted.container) === "Grace")).toBe(true);
+    expect(await waitFor(() => nameValue(remounted.container) === "Ada")).toBe(true);
   }, 180000);
 
-  it("isolates two hosts (two runtimes, two messages)", async () => {
-    const hostA = await mountText(FORM_SPEC, "message_host_a");
-    const hostB = await mountText(FORM_SPEC, "message_host_b");
+  it("isolates two hosts showing the SAME message", async () => {
+    // Same message id in both hosts: only the host id can separate them.
+    const hostA = await mountText(FORM_SPEC, "message_shared");
+    const hostB = await mountText(FORM_SPEC, "message_shared");
     expect(await waitFor(() => nameValue(hostA.container) === "Ada")).toBe(true);
     expect(await waitFor(() => nameValue(hostB.container) === "Ada")).toBe(true);
 

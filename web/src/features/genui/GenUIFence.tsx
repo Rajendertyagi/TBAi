@@ -35,6 +35,7 @@ import {
 } from "@/config/markdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { useAvailabilityStore } from "@/features/availability/availabilityStore";
+import { resolveThreadConversationId } from "@/lib/thread-conversation-id";
 import { logger } from "@/lib/logger";
 import { GenUIFallback, registry } from "./registry";
 import { GenUIReasoningContext } from "./context";
@@ -105,6 +106,7 @@ function useFrameThrottled(value: string, flush = false): string {
 import { pruneEmptyShells } from "./pruneShells";
 import { applyRepeatBudget } from "./repeatBudget";
 import { shouldRunSettlePass } from "./settleDecision";
+import { hostIdFor } from "./hostIdentity";
 
 interface BoundaryProps {
   readonly source: string;
@@ -173,12 +175,19 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const renderSpec = budgeted?.spec ?? spec;
 
   // The fence identity is only unique within a message, and the LRU is
-  // process-wide: namespace it with the message id so two conversations (or
-  // two messages) can never share form state. A virtualized remount keeps the
-  // same key, which is what restores state.
+  // process-wide: namespace it with host, conversation and message. The host id
+  // is stable for one provider instance (so a virtualized remount restores
+  // state) and differs between hosts (so two panes never share it).
+  const aui = useAui();
+  const hostId = hostIdFor(aui);
+  const conversationId = resolveThreadConversationId(useAuiState((s) => s.threadListItem));
   const messageId = useAuiState((s) => s.message.id);
   const stateKey =
-    identity === null ? null : messageId ? blockStateKey(messageId, identity) : identity;
+    identity === null
+      ? null
+      : messageId
+        ? blockStateKey(hostId, conversationId ?? "", messageId, identity)
+        : identity;
 
   const [view, setView] = useState<"ui" | "raw">("ui");
   const [resetKey, setResetKey] = useState(0);
@@ -188,7 +197,6 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const [settleWarnings, setSettleWarnings] = useState<readonly string[]>([]);
   /** The last source the settle pass ran for (it must not run per delta). */
   const settledSource = useRef<string | null>(null);
-  const aui = useAui();
 
   const bounded = useMemo(() => boundCodeFence(code), [code]);
   const capped =
