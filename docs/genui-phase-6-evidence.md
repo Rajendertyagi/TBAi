@@ -60,3 +60,18 @@ projection attempts are dropped at/above the projection layer (or by the
 test's running-status override), not by the fence renderer. The exact
 projection-side cause was not isolated in this job, and no gating change was
 made.
+
+## Projection vs direct streaming fence (2026-12-14)
+
+`tests/dom/opencode/genui-fence-projection.test.tsx` now renders the SAME
+unclosed spec fence (root + one Card, no closing fence) two ways through the
+same real MarkdownText scene:
+- layer 1 control (hand-built settled message): **genui-surface**;
+- layer 2 (the real v2 projection of that text): **genui-surface**.
+
+Conclusion: for a SETTLED message the projection does not drop or mangle the
+unclosed fence - both layers reach the GenUI surface. The empty mid-stream
+renders observed earlier therefore come from the RUNNING path (the running
+status override in the harness, or running-status handling), not from the
+projection's text mapping. The running path itself was not isolated further.
+No gating was changed.

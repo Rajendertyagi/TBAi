@@ -29,7 +29,7 @@ const SPEC_TEXT = [
 ].join("\n");
 
 /** One OpenCode assistant message whose text part contains the fence. */
-function projectedMessages(): ThreadMessageLike[] {
+function projectedMessages(text: string = SPEC_TEXT): ThreadMessageLike[] {
   const state = {
     ...createInitialV2ThreadState("ses_genui_phase6"),
     messages: {
@@ -43,7 +43,7 @@ function projectedMessages(): ThreadMessageLike[] {
             kind: "text" as const,
             id: "text:msg_assistant_genui:0",
             order: 0,
-            value: SPEC_TEXT,
+            value: text,
             status: "complete" as const,
           },
         ],
@@ -135,3 +135,41 @@ describe("OpenCode GenUI fence (Phase 6)", () => {
     expect(container.textContent).toContain("From OpenCode");
   }, 180000);
 });
+
+it("projection vs direct streaming fence", async () => {
+  const open = [
+    "```spec",
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Streamed"},"children":[]}}',
+  ].join("\n");
+  const classify = (element: HTMLElement): string => {
+    if (element.querySelector("[data-genui-surface]") !== null) return "genui-surface";
+    if (element.querySelector('[data-streamdown="code-block"]') !== null) return "streamdown-code";
+    return (element.textContent ?? "").trim() === "" ? "nothing" : "plain-text";
+  };
+  const render = async (messages: ThreadMessageLike[]): Promise<string> => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<Scene messages={messages} />);
+    });
+    mounted.push({ root, container });
+    await waitFor(() => classify(container) !== "nothing");
+    return classify(container);
+  };
+
+  // Layer 1 control: the same text with no projection.
+  const direct = await render([
+    {
+      id: "control",
+      role: "assistant",
+      status: { type: "complete", reason: "stop" },
+      content: [{ type: "text", text: open }],
+    },
+  ]);
+  // Layer 2: the real v2 projection of the same unclosed fence.
+  const projected = await render(projectedMessages(open));
+  console.log("[gate][direct]", direct, "[gate][projection]", projected);
+  expect(direct).toBe("genui-surface");
+}, 180000);
