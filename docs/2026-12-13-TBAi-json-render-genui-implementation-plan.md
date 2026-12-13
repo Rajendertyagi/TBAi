@@ -85,6 +85,7 @@ Main APIs reviewed:
 - `createSpecStreamCompiler` / `parseSpecStreamLine` / `applySpecStreamPatch` for the fence's JSONL patches
 - `nestedToFlat(tree)` - the nested-tree-to-flat-spec helper (confirmed export in `@json-render/core@0.24.0`)
 - `createStateStore(initialState)` - the built-in per-block state store, always seeded (the fence seeds from `spec.state`; no extra package)
+- `flattenToPointers(state)` - flattens `spec.state` into JSON Pointer paths for incremental seeding
 - `evaluateStaticSpec(input, options?)` for framework-free evaluation/validation; the catalog goes inside `options`, and the public limits are `maxDepth`, `maxNodes` and `maxValues` (there is no `maxStringLength` or `maxTextChars`)
 - `sanitizeUrl` / `isSafeUrl` - UNCONFIRMED: not verified in the published core exports. Treat them as internal, do not present them as public API, and verify at install time.
 
@@ -102,7 +103,7 @@ Use the React package for the actual UI runtime:
 - `StateProvider` / `useStateStore` provide local state with JSON Pointer paths.
 - `useBoundProp` supports two-way bound values in custom components.
 
-The `Renderer` should receive the merged spec, the registry and the streaming/loading state. Use its normal fallback path for unknown component types, and add a TBAi wrapper/error presentation so a failed generated block does not remove the surrounding assistant message.
+The `Renderer` should receive the merged spec, the registry and the streaming/loading state. Use its normal fallback path for unknown component types, and add a TBAi wrapper/error presentation so a failed generated block does not remove the surrounding assistant message. The backend-side shared catalog may import only `@json-render/react/schema` - never the React runtime.
 
 **Important:** retain `MarkdownText` as the renderer for ordinary text. Do not replace TBAi's Streamdown/Markdown path with `getTextFromParts()` from json-render. TBAi already has rendering behavior for code, math, Mermaid, links and streaming Markdown that should continue to own text.
 
@@ -115,7 +116,7 @@ import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
 import { shadcnComponents } from "@json-render/shadcn";
 ```
 
-The catalog import supplies the Zod prop schemas and generation descriptions. The runtime import supplies the matching React implementations. Each catalog component must have a corresponding registry implementation with the same name. The upstream README reviewed at study time notes that its components use bundled shadcn/Radix primitives and are not TBAi's existing `components/ui/*` components; re-verify that against the installed package in Phase 0.
+The catalog import supplies the Zod prop schemas and generation descriptions. The runtime import supplies the matching React implementations. Each catalog component must have a corresponding registry implementation with the same name. The backend-side shared catalog may import only `@json-render/shadcn/catalog` - never `shadcnComponents`. The upstream README reviewed at study time notes that its components use bundled shadcn/Radix primitives and are not TBAi's existing `components/ui/*` components; re-verify that against the installed package in Phase 0.
 
 The package provides 36 components. Make the full component set available in the initial catalog unless Phase 0 exposes a concrete incompatibility. This is aligned with the user's requirement for a broadly capable interface, rather than starting with a tiny demo vocabulary.
 
@@ -143,6 +144,8 @@ Proposed dependency versions, once approved:
   "@json-render/shadcn": "0.24.0"
 }
 ```
+
+Declare these in BOTH the root `package.json` and `web/package.json` at the same exact versions, because the shared catalog/prompt under `src/shared/genui/` is compiled by both TypeScript programs. The backend imports only `@json-render/react/schema` and `@json-render/shadcn/catalog` (never the React runtime or the shadcn components), so it stays zero-React. `src/shared/genui/` itself stays zero-React too: no JSX and no React imports, only core, `/schema` and `/catalog`. The web imports the shared modules by relative path - never through `@/`, which means `web/src` in the web program and `src` in the backend program.
 
 Pin exact versions; do not use caret ranges for this new, pre-1.0 integration. Before editing the project, confirm all three `0.24.0` artifacts are published and installable from the registry actually used by Bun. One cached npm package result was behind the upstream GitHub manifest for shadcn, so the registry check is a real Phase 0 step. If one package is not yet published at `0.24.0`, select the newest mutually compatible release set and document the exact three versions together. Do not mix unverified versions.
 
@@ -216,7 +219,7 @@ const genUiInstructions = catalog.prompt({
 
 Use the actual catalog's `prompt()` API. The above is illustrative custom-rule content; tune wording with real model runs rather than hard-coding one model's preferred style.
 
-**Prompt-mode caveat:** `mode: "inline"` guidance is written for the transform flow ("JSONL patches on their own lines"), while this carrier parses only text INSIDE a ` ```spec ` fence. The custom rules above already require the fence; Phase 0 asserts that the generated prompt says so and proves it with a real-model run.
+**Prompt-mode note:** there is no real conflict between `mode: "inline"` and the spec fence - the runtime prompt instructs wrapping patches in a ` ```spec ` fence, and the JSDoc's transform-flow wording is stale. The custom rules above already require the fence; Phase 0 task 16 still asserts the generated prompt says so and proves it with a real-model run.
 
 **Do not append this to every turn.** The catalog guidance is a token tax on every request that never renders UI - the 36-component prompt is ~15.4 KB. Deliver it on demand through two opt-in surfaces:
 
@@ -233,13 +236,16 @@ The model should be told that UI is optional. If a question is best answered in 
 
 Target integration points:
 
-- `web/src/components/assistant-ui/elements/streamdownRenderers.ts` - register the dedicated fence in `STREAMDOWN_RENDERERS` (the single registry for custom fence languages).
+- `web/src/components/assistant-ui/elements/streamdownRenderers.ts` - register the thin lazy wrapper in `STREAMDOWN_RENDERERS` (the single registry for custom fence languages).
+- `web/src/components/assistant-ui/elements/streamdownGenUI.tsx` - thin lazy wrapper: dynamically imports `GenUIFence` on the first `spec`/`ui-spec` fence, with the retry pattern from `streamdownMermaid`; a load failure is an error state with retry, never an empty block.
 - `web/src/features/genui/GenUIFence.tsx` - the block component (provider, renderer, toolbar, boundary).
 - `web/src/features/genui/parseSpec.ts` - parsing and last-valid merging.
 
-The renderer is a Streamdown custom fence for the reserved tags only (`spec` canonical, `ui-spec` alias already anticipated by the registry comment). It receives the raw fence text and renders one `JSONUIProvider` + `Renderer` per block. It does not read assistant-ui message parts, does not need a data part, and does not need per-host registration: Streamdown renders it wherever `MarkdownText` renders, in both Direct and OpenCode Chat.
+The renderer is a Streamdown custom fence for the reserved tags only (`spec` canonical, `ui-spec` alias already anticipated by the registry comment). It receives the raw fence text and renders one `JSONUIProvider` + `Renderer` per block. It does not need a data part or per-host registration: Streamdown renders it wherever `MarkdownText` renders, in both Direct and OpenCode Chat.
 
-Block identity comes from the assistant-ui thread/message context at the render position plus the fence's ordinal within that message - never from the fence text (which changes every patch) or the mounted row index.
+Block identity: Streamdown's `CustomRendererProps` exposes no ordinal or AST offset, so identity must be established deterministically in Phase 0 - either by matching the fence start index in the message text from `useMessagePartText()` (already used in `markdown-text.tsx:245`) or by a counter context provided by `MarkdownText`. Never key by the fence text (it changes every patch) or the mounted row index. Fallback for identical fences when no ordinal is available: content hash + occurrence counter from a stable context; if even that is impossible, render later identical fences as raw code rather than sharing interactive state.
+
+**Reasoning blocks:** a spec fence inside a reasoning panel renders as PLAIN CODE, never an interactive UI card inside a collapsed panel. Mechanism: a small React context flag set by `reasoning.aui.tsx` around its `MarkdownText`, read by the GenUI fence renderer. DOM test: the same fence renders code inside reasoning and UI outside it.
 
 Do not add a new message renderer. The fence composes inside `MarkdownText`; `ChatWindow`/`AssistantPart` structure stays unchanged.
 
@@ -249,8 +255,8 @@ The verified API contract is:
 
 ```tsx
 // Normal path: a per-block store from the LRU. In controlled mode the
-// provider IGNORES initialState/onStateChange - seed the store from
-// spec.state when it is created (LRU miss).
+// provider IGNORES initialState/onStateChange - seed on an LRU miss and
+// merge later /state paths (see below).
 <JSONUIProvider store={store} registry={registry} handlers={handlers} functions={functions}>
   <Renderer spec={spec} registry={registry} loading={isStreaming} />
 </JSONUIProvider>
@@ -268,6 +274,8 @@ Keep catalog, registry, handlers and functions as module constants or `useMemo`-
 The provider and renderer must have stable identity for a block. New stream patches must update the same spec without resetting user-edited form values or tab selections. Scope each store to one block; never share it across messages, threads or hosts.
 
 Per-block state uses `createStateStore(spec.state)` from `@json-render/core` (built in at 0.24.0 - no extra package). Keep each store in a small in-memory LRU keyed by conversation/message/block and pass it as `store`, so a virtualized remount restores form state instead of wiping it. The LRU capacity is the config constant `GENUI_STATE_LRU_SIZE` beside the other GenUI caps in `web/src/config/markdown.ts`; it is bounded and cleared with its message, and it is UI state, never persisted conversation content.
+
+Seeding is not one-shot. `/state/*` patches typically arrive after `/root` and `/elements`, and controlled mode ignores `initialState`, so a store created on an LRU miss would silently drop streamed defaults. Each LRU entry keeps a `seededPaths: Set<string>`; on every spec change, flatten `spec.state` with `flattenToPointers` and call `store.update(...)` only for newly arrived paths the user has not edited.
 
 ### 4.5 Form submission bridge (deferred reply phase)
 
@@ -354,8 +362,11 @@ Prompt rules should encourage readable, product-quality composition:
 `web/src/styles/globals.css` already contains Tailwind v4 imports and `@source` directives for installed Streamdown packages. Add the json-render/shadcn distribution to that same source list, with a path relative to `web/src/styles/globals.css`:
 
 ```css
-@source "../../node_modules/@json-render/shadcn/dist";
+@source "../../node_modules/@json-render/shadcn/dist/*.js";
+@source "../../node_modules/@json-render/shadcn/dist/*.mjs";
 ```
+
+Follow the existing `globals.css` pattern: explicit globs per extension, because Vite resolves `index.mjs` and `chunk-*.mjs` as well as the `.js` files.
 
 Without this, Tailwind may not generate classes used only inside the installed package.
 
@@ -387,7 +398,7 @@ Verify that TBAi's theme generator supplies the tokens required by every standar
 
 ### Dependency integrity
 
-Before adding packages, inspect the complete dependency graph. The shadcn package currently declares dependencies such as `radix-ui`, `lucide-react`, `class-variance-authority`, `clsx`, `tailwind-merge`, `embla-carousel-react` and `vaul`. Check the resolved versions against TBAi's existing versions and ensure React, React DOM, Radix and the json-render packages resolve cleanly. Follow the project's context/dependency integrity rules; do not fix a duplicate context by adding Vite dedupe/aliases/overrides without evidence.
+Before adding packages, inspect the complete dependency graph. The shadcn package currently declares dependencies such as `radix-ui`, `lucide-react`, `class-variance-authority`, `clsx`, `tailwind-merge`, `embla-carousel-react` and `vaul`. Check the resolved versions against TBAi's existing versions and ensure React, React DOM, Radix and the json-render packages resolve cleanly. Declare the three packages in both root and web manifests (§3.4), and keep the backend's imports to the shallow `/schema` and `/catalog` entries. Follow the project's context/dependency integrity rules; do not fix a duplicate context by adding Vite dedupe/aliases/overrides without evidence.
 
 ---
 
@@ -429,7 +440,7 @@ Support and test these states:
 
 **During streaming, keep last-valid props per node** (monotonic, no flicker): a later invalid patch must not clear a value that was already valid.
 
-**Salvage broken children only for display blocks; never salvage forms.** A malformed form field can submit the wrong value, so a broken form fails closed with an error state instead.
+**Salvage only plain display nodes; never salvage broken expressions or forms.** An expression over a broken name can evaluate to an invented value, and a malformed form field can submit the wrong value - both fail closed with an error state instead.
 
 **Ownership of these behaviours:** last-valid props -> `web/src/features/genui/parseSpec.ts` (merge patches into a per-node last-valid map and render from it); per-frame batching -> `web/src/features/genui/GenUIFence.tsx` (coalesce patches and re-render at most once per animation frame, one final render on settle); display-only salvage -> `web/src/features/genui/GenUIFence.tsx` for the block policy, with display wrappers in `web/src/features/genui/registry.tsx` (forms stay fail-closed).
 
@@ -469,6 +480,10 @@ Accepted input formats, in order:
 
 **Incremental compiler rule:** push only the append-only delta into `createSpecStreamCompiler`; on any non-append text (edit, reset, reconnect replay) reset the compiler and replay from zero. This is what keeps patches applied exactly once.
 
+**Parser state** is the discriminated union `empty | ready { root, dropped, unused } | invalid { errors }`, mirrored from the OpenChamber study: `empty` before any usable spec, `ready` with the root plus dropped/unused counts, `invalid` with structured errors. Never represent a failure as an empty spec.
+
+**Diagnostics** are JSON/Spec-specific (named-argument misuse, stray quote, dangling paren) rather than raw parser errors, so the Raw view tells the user what to fix.
+
 On a parse failure the parser returns the last good spec plus the error; §7.2 owns the streaming indicator and the non-blocking settle pass. Never flash an error or blank while the stream is still producing - if no good spec exists yet, show the raw code view with the indicator.
 
 **Pre-parse size caps (owner: `parseSpec.ts`; constants in `web/src/config/markdown.ts` beside the existing Mermaid caps):** a character cap (~120 KB) and an element cap (~300) are checked BEFORE parsing. An oversized block is not parsed or rendered; it degrades to the raw code view with a Copy Spec button. The numbers are config constants, never inline literals, and are tuned against real specs.
@@ -479,7 +494,7 @@ On a parse failure the parser returns the last good spec plus the error; §7.2 o
 
 ### 8.1 Local state
 
-Each GenUI block gets its own state namespace, held by the per-block store (§4.4). On an LRU miss the store is seeded from `spec.state`; `initialState` is only passed when no store is used, because controlled mode ignores it. Bindings use JSON Pointer paths such as `/form/name` or `/filters/status`.
+Each GenUI block gets its own state namespace, held by the per-block store (§4.4). The store is seeded from `spec.state` on creation, and later `/state/*` patches are merged through `seededPaths` (§4.4); `initialState` is only passed when no store is used, because controlled mode ignores it. Bindings use JSON Pointer paths such as `/form/name` or `/filters/status`.
 
 Expected v1 behaviors:
 
@@ -566,7 +581,7 @@ Tasks:
 5. Prove the existing stream/settlement path is untouched: no new data parts, no route change, and progress/compaction/tools/errors/abort still behave.
 6. Prove a message containing a spec fence persists, reloads and replays as identical Markdown text.
 7. Test the forgiving parser formats: JSONL patches, flat JSON, nested JSON via `nestedToFlat`, bare `{elements}`, blank/comment lines and the incomplete trailing line.
-8. Test one stateful input across patches, and verify no state reset when the spec grows. Assert that a spec-declared default value (from `spec.state`) actually renders in the seeded store. Also verify silent holes while streaming (TBAi loading affordance required) and per-element errors (`console.error` only; TBAi boundary required).
+8. Test one stateful input across patches, and verify no state reset when the spec grows. Assert that a spec-declared default value (from `spec.state`) actually renders in the seeded store, including the late case: a `/state` patch arriving AFTER root renders its default. Also verify silent holes while streaming (TBAi loading affordance required) and per-element errors (`console.error` only; TBAi boundary required).
 9. Verify the existing send path (`aui.thread().append(...)` guarded by the composer's sendability rules) works from a GenUI action in the right host.
 10. Test the per-block LRU: scroll-away/scroll-back restores form state, and the entry clears with the message.
 11. Verify shadcn CSS classes are emitted with TBAi's Tailwind v4 source path and that core theme variables render correctly.
@@ -575,6 +590,7 @@ Tasks:
 14. Confirm `nestedToFlat` and `createStateStore` import from `@json-render/core@0.24.0`, and that `mode: "chat"` is deprecated in favour of `inline`.
 15. Measure the 36-component prompt size (~15.4 KB) and confirm the on-demand delivery path (OpenCode skill + Direct toggle).
 16. Assert the generated `catalog.prompt({ mode: "inline" })` guidance tells the model to wrap patches in the ` ```spec ` fence (the custom rules already require it), and run one real-model request proving the model actually emits the fence.
+17. Establish deterministic fence/block identity: Streamdown's `CustomRendererProps` has no ordinal or AST offset. Prove matching the fence start index in the message text from `useMessagePartText()` or a counter context from `MarkdownText`, and document the identical-fence fallback (§4.3).
 
 **Exit criteria:** the three packages typecheck and render together through the fence in both modes; parser formats and claim rule behave; ordinary text/tool/data parts still work; the deferred submit bridge's append path is proven; history/replay, LRU state and virtualization behavior are understood. Any failed point must be resolved or explicitly documented before Phase 1.
 
@@ -586,10 +602,10 @@ Likely changes:
 
 - `web/package.json` and `bun.lock`: exact aligned versions of the three packages.
 - `web/src/styles/globals.css`: add the shadcn distribution Tailwind `@source` directive.
-- New `web/src/features/genui/catalog.ts`: full 36-component catalog plus TBAi action schema and descriptions.
-- New `web/src/features/genui/registry.tsx`: corresponding component registry and per-host action factory.
+- New `src/shared/genui/catalog.ts`: full 36-component catalog plus TBAi action schema and descriptions (zero-React).
+- New `src/shared/genui/prompt.ts`: catalog-generated guidance and the staleness test (zero-React).
+- New `web/src/features/genui/registry.tsx`: corresponding component registry and action factory bound to the active host.
 - New `web/src/features/genui/types.ts`: fence/spec types and parser result types.
-- New GenUI prompt builder module.
 
 Tasks:
 
@@ -607,11 +623,12 @@ Tasks:
 
 Likely changes:
 
-- `web/src/components/assistant-ui/elements/streamdownRenderers.ts`: register the reserved fence tags.
+- `web/src/components/assistant-ui/elements/streamdownGenUI.tsx`: thin lazy wrapper with retry.
+- `web/src/components/assistant-ui/elements/streamdownRenderers.ts`: register the wrapper for the reserved fence tags.
 - `web/src/features/genui/GenUIFence.tsx`: block component (provider, renderer, toolbar, boundary).
 - `web/src/features/genui/parseSpec.ts`: forgiving parser, last-valid merge and caps.
-- `web/src/features/genui/stateStore.ts`: per-block `createStateStore(spec.state)` LRU.
-- `web/src/features/genui/prompt.ts` plus the OpenCode skill and the Direct toggle.
+- `web/src/features/genui/stateStore.ts`: per-block `createStateStore(spec.state)` LRU with `seededPaths`.
+- `src/shared/genui/prompt.ts` plus the OpenCode skill and the Direct toggle.
 - `web/src/config/markdown.ts`: source caps beside the Mermaid caps.
 - The existing context/prompt assembly owner for the on-demand guidance seam.
 
@@ -624,6 +641,7 @@ Tasks:
 5. Keep model output optional: text-only remains the default.
 6. Test text-only, one fence, multiple patches, prose after UI, tool calls interleaved, invalid/incomplete spec, abort and retry.
 7. Verify no backend change and no new stream parts.
+8. Prove lazy loading: the startup chunk does not grow by the GenUI stack, the fence loads on first use, and a load failure shows an error with retry - never an empty block.
 
 **Exit criteria:** both chat modes render the same streamed fence UI; all existing stream lifecycle tests remain green; there is no GenUI endpoint, runtime or data part.
 
@@ -646,6 +664,7 @@ Tasks:
 5. Verify pre-parse caps degrade to the raw view with Copy Spec.
 6. Verify responsive/theme behavior of the component gallery.
 7. Add DOM tests through `MarkdownText`.
+8. Add the reasoning-context DOM test: a spec fence inside reasoning renders plain code, outside renders UI.
 
 **Exit criteria:** a streamed spec survives scrolling, reload and error states; the raw view is always available; no state leaks across blocks.
 
@@ -712,19 +731,19 @@ Tasks:
 
 | Area | Required cases | Expected result |
 |---|---|---|
-| Package integration | exact package set; TypeScript; dependency tree; React context identity | one clean compatible dependency graph; no duplicated runtime/context |
+| Package integration | exact package set; TypeScript; dependency tree; React context identity; startup bundle | one clean compatible dependency graph; no duplicated runtime/context; the GenUI stack stays in its async chunk |
 | Catalog | all 36 definitions and matching implementations; custom actions; props/slots/events | catalog and registry stay in sync; generated specs validate |
 | Streaming | text-only; prose + spec; multiple patches; multiple text sections; incomplete fence; malformed patch | normal prose preserved; UI updates progressively; no crash |
 | Streaming claim | partial root/children; unknown received type; settle warnings | lenient render while streaming; settle warnings surfaced in Raw without blocking; no per-tick `validateSpec` |
 | Spec parsing | JSONL patches; flat JSON; nested JSON; bare `{elements}`; blank lines; incomplete trailing line; oversized source | all formats normalize to one spec; no crash on the trailing line; oversized degrades to raw view + Copy Spec |
-| Renderer durability | silent missing child; element throws; large spec; repeated rows | TBAi loading affordance; TBAi boundary logs; batched patches; `repeat.key` identity |
+| Renderer durability | silent missing child; element throws; large spec; repeated rows; reasoning fence; lazy-load failure | TBAi loading affordance; TBAi boundary logs; batched patches; `repeat.key` identity; reasoning renders code; retry never empty |
 | URL policy | model-chosen `http:`/external `Image`/`Avatar`/`Link` | blocked or rewritten by the TBAi wrapper policy |
 | Guidance delivery | GenUI off/on in Direct; OpenCode skill load | no catalog tokens in normal turns; generated guidance matches catalog (staleness test) |
 | Forms phasing | local edits; reply bridge absent/present | local interactivity works in 4A; one synthetic turn only in 4B |
 | Existing stream parts | progress, compaction, tool calls, tool results, reasoning, step boundaries | unchanged display and lifecycle behavior |
 | Error/abort | provider error before/after a fence; abort mid-fence; retry; reconnect | partial valid spec preserved; existing recovery contract remains authoritative |
 | Message ordering | prose → fence → prose; tool → fence; multiple fences separated by text | each fence renders in order with its own renderer/state |
-| State | bindings, defaults, repeated rows, conditional visibility, validation | values update correctly and stay scoped to the block (LRU) |
+| State | bindings, defaults arriving after root, repeated rows, conditional visibility, validation, user-edited paths | defaults render once, user edits are never overwritten, and state stays scoped to the block (LRU) |
 | Form submission (4B) | empty form, valid form, invalid form, double click, active run, offline state | exactly one valid user message or a clear blocked/error state |
 | History | save, close, reopen, reload, older history page | fence text reloads and renders identically |
 | Resumption | detach, resume, replay full/partial text | no lost or duplicate patch application |
@@ -760,21 +779,23 @@ This is the expected change surface, subject to exact ownership checks during im
 
 | File/path | Expected responsibility |
 |---|---|
+| `package.json` (root) | Declare the same three exact json-render dependencies for the shared `src/shared/genui/` modules compiled by the backend. |
 | `web/package.json` | Add the three exact json-render dependencies. |
 | `bun.lock` | Resolve and pin the complete dependency graph. |
 | `web/src/styles/globals.css` | Add `@source` for `@json-render/shadcn/dist`; add only missing theme-token mappings. |
-| `web/src/features/genui/catalog.ts` | Full 36-component catalog, custom component schemas and action descriptions. |
+| `src/shared/genui/catalog.ts` | Zero-React shared catalog: full 36-component catalog, custom component schemas and action descriptions. |
+| `src/shared/genui/prompt.ts` | Catalog-generated guidance, TBAi generation rules and the staleness test; imported by the web toggle and the OpenCode skill. |
 | `web/src/features/genui/registry.tsx` | Standard shadcn implementations, TBAi custom renderers (including the display-only salvage wrappers and the readable unknown-component fallback), URL policy wrappers and the action factory bound to the active host. |
-| `web/src/features/genui/prompt.ts` | Catalog-generated guidance, TBAi generation rules and the staleness test; delivered on demand (OpenCode skill / Direct toggle), never per-turn. |
 | `.opencode/skills/genui/SKILL.md` | Project skill that delivers the same catalog-generated guidance on demand in OpenCode/Code mode; never per-turn. |
 | `web/src/features/genui/urlPolicy.ts` | Origin/URL policy used by the Image, Avatar and Link registry wrappers. |
 | `web/src/features/genui/parseSpec.ts` | Forgiving multi-format spec parser (JSONL patches, flat/nested JSON via `nestedToFlat`, bare `{elements}`), trailing-line tolerance, pre-parse size caps, last-valid merge and last-good result. |
-| `web/src/features/genui/stateStore.ts` | Per-block `createStateStore(spec.state)` instances in a bounded in-memory LRU keyed by conversation/message/block. |
-| `web/src/features/genui/GenUIFence.tsx` | Stable per-block provider, spec renderer, per-frame patch batching, last-good state, display-only salvage policy, error boundary (resets on rawCode), compact toolbar (UI/Raw, Copy Spec, Reset State) and fallback state. |
+| `web/src/features/genui/stateStore.ts` | Per-block `createStateStore(spec.state)` instances with `seededPaths`, in a bounded in-memory LRU keyed by conversation/message/block. |
+| `web/src/features/genui/GenUIFence.tsx` | Stable per-block provider, spec renderer, per-frame patch batching, last-good state, display-only salvage policy, error boundary (resets on rawCode), compact toolbar (UI/Raw, Copy Spec, Reset State), reasoning plain-code gate and fallback state. |
 | `web/src/config/markdown.ts` | GenUI source caps and `GENUI_STATE_LRU_SIZE` beside the existing Mermaid caps. |
-| `web/src/components/assistant-ui/elements/streamdownRenderers.ts` | Register the reserved `spec`/`ui-spec` fence in `STREAMDOWN_RENDERERS`; the single carrier for both chat modes. |
+| `web/src/components/assistant-ui/elements/streamdownRenderers.ts` | Register `streamdownGenUI` for the reserved `spec`/`ui-spec` fences; the single carrier for both chat modes. |
+| `web/src/components/assistant-ui/elements/streamdownGenUI.tsx` | Thin lazy wrapper: dynamic import of `GenUIFence`, mermaid-style retry, never an empty block. |
 | Existing context/prompt assembly owner | Add catalog-generated guidance through the current system prompt seam only when GenUI is enabled. |
-| `tests/unit/web/` | Catalog, parser, renderer, actions, state and guidance-staleness tests. |
+| `tests/unit/web/` | Catalog (shared), parser, renderer, actions, state, guidance-staleness and backend import-boundary tests. |
 | `tests/dom/` | Mounted Streamdown fence / provider / renderer contract tests. |
 | `tests/e2e/` | Streamed fence in both modes, history reload, virtualized scroll and form submission (4B) coverage. |
 | `docs/decisions.md` | Record the dependency and architecture decision as required by `AGENTS.md`. |
@@ -977,4 +998,16 @@ Folded in from the full audit:
 5. **§7.5 tolerance:** the redundant trailing-line instruction is removed (the official compiler buffers it), and comment support is no longer invented (JSONL has no comment syntax).
 6. **Streamdown streaming evidence:** the single module-global block parse cache (concurrent streams thrash it, measured ~31-35x) and the footnote/reference-link one-block collapse are recorded in §7.2 as known characteristics, citing `docs/phase-6-evidence.md` and `docs/phase-7-evidence.md`. Neither breaks the carrier.
 7. **Durable record:** the header note is kept (no change).
+
+### Audit corrections (round 7)
+
+1. **State seeding on an LRU hit:** `/state/*` patches arrive after root/elements and controlled mode ignores `initialState`, so streamed defaults would be dropped. Each LRU entry keeps `seededPaths`; `flattenToPointers` + `store.update(...)` apply only newly arrived, unedited paths (§3.1, §4.4, §8.1); Phase 0 task 8 covers a `/state` patch arriving after root.
+2. **Backend-accessible catalog:** the zero-React catalog and prompt move to `src/shared/genui/` (`catalog.ts`, `prompt.ts`) because the root tsconfig includes only `src`/`scripts`. Both root and web manifests declare the three packages; the backend imports only `@json-render/react/schema` and `@json-render/shadcn/catalog` (§3.2, §3.3, §3.4, §6, Phase 1, §12).
+3. **Deterministic fence ordinal:** Streamdown's `CustomRendererProps` has no ordinal/AST offset. Phase 0 task 17 proves message-text index matching (`useMessagePartText()`) or a counter context; the identical-fence fallback is documented (§4.3).
+4. **Lazy loading:** `streamdownGenUI.tsx` is the registered thin wrapper, dynamically importing `GenUIFence` with mermaid-style retry; a load failure is an error with retry (§4.3, §7.4, Phase 2 task 8, §12). The startup-chunk bundle assertion is in Phase 2 and the package-integration matrix row.
+5. **Prompt mode cleanup:** the apparent `mode: "inline"` conflict is a stale JSDoc - the runtime prompt already requires the fence. Phase 0 task 16 is kept; the conflict framing is removed (§4.2).
+6. **Tailwind `@source`:** explicit `*.js` and `*.mjs` globs follow the existing globals.css pattern (§6).
+7. **Reasoning blocks:** a spec fence inside reasoning renders plain code via a React context flag from `reasoning.aui.tsx`; DOM test in Phase 3 task 8 (§4.3).
+8. **OpenChamber keepers:** parser state union `empty | ready {root, dropped, unused} | invalid {errors}` and JSON/Spec-specific diagnostics in §7.5; salvage restricted to plain display nodes (never expressions or forms) in §7.2.
+9. **Not added:** no "no dynamic props" gating and no chart caps.
 
