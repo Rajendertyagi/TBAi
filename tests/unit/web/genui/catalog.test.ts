@@ -1,0 +1,62 @@
+/**
+ * The shared GenUI catalog and prompt (zero-React).
+ *
+ * These run in the WEB test program (they import the shared modules through
+ * `@backend/*`), which is the other half of "compiled by both programs": the
+ * backend program checks `src/shared/genui` directly via the root tsconfig.
+ */
+import { describe, expect, it } from "bun:test";
+import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
+import {
+  GENUI_FENCE_LANGUAGES,
+  genUiCatalog,
+  isGenUiFenceLanguage,
+} from "@backend/shared/genui/catalog.ts";
+import { GENUI_INSTRUCTIONS } from "@backend/shared/genui/prompt.ts";
+
+describe("shared GenUI catalog", () => {
+  it("carries exactly the standard shadcn vocabulary", () => {
+    const names = Object.keys(shadcnComponentDefinitions);
+    // The plan targets the full standard set; the count is recorded so a
+    // package drift is visible rather than silent.
+    expect(names.length).toBe(36);
+    for (const name of ["Card", "Stack", "Table", "Input", "Button"]) {
+      expect(names).toContain(name);
+    }
+  });
+
+  it("validates a minimal spec", () => {
+    const result = genUiCatalog.validate({
+      root: "main",
+      elements: { main: { type: "Card", props: {}, children: [] } },
+    });
+    expect(result).toBeDefined();
+  });
+
+  it("claims only the reserved fence tags, exactly and case-sensitively", () => {
+    expect(GENUI_FENCE_LANGUAGES).toEqual(["spec", "ui-spec"]);
+    expect(isGenUiFenceLanguage("spec")).toBe(true);
+    expect(isGenUiFenceLanguage("ui-spec")).toBe(true);
+    expect(isGenUiFenceLanguage("Spec")).toBe(false);
+    expect(isGenUiFenceLanguage("json")).toBe(false);
+    expect(isGenUiFenceLanguage("jsonl")).toBe(false);
+  });
+});
+
+describe("shared GenUI prompt", () => {
+  it("is generated from the catalog and names its components", () => {
+    for (const name of ["Card", "Stack", "Table", "Input", "Button"]) {
+      expect(GENUI_INSTRUCTIONS).toContain(name);
+    }
+  });
+
+  it("requires the spec fence", () => {
+    expect(GENUI_INSTRUCTIONS).toContain("```spec");
+  });
+
+  it("is a substantial guidance block (prompt token tax is real)", () => {
+    // Recorded size: the plan estimated ~15.4 KB for the 36-component prompt.
+    expect(GENUI_INSTRUCTIONS.length).toBeGreaterThan(5_000);
+    console.log(`[genui] prompt size: ${GENUI_INSTRUCTIONS.length} chars`);
+  });
+});

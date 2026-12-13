@@ -36,6 +36,10 @@
 @source "../../node_modules/@streamdown/math/dist/*.js";
 @source "../../node_modules/@streamdown/cjk/dist/*.js";
 @source "../../node_modules/@streamdown/mermaid/dist/*.js";
+/* json-render shadcn components ship as both .js and .mjs (the plan's Phase 0
+   proof): without these, utilities used only inside the package are missing. */
+@source "../../node_modules/@json-render/shadcn/dist/*.js";
+@source "../../node_modules/@json-render/shadcn/dist/*.mjs";
 
 @custom-variant dark (&:is(.dark *));
 
