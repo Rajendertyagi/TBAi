@@ -412,6 +412,51 @@ describe("GenUI fence through MarkdownText", () => {
     }
   }, 180000);
 
+  it("surfaces parser diagnostics in the Raw view", async () => {
+    const text = [
+      "```spec",
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Diag","titel":"typo"},"children":[]}}',
+      '{"op":"add","path":"/elements/orphan","value":{"type":"Text","props":{"text":"orphan"},"children":[]}}',
+      "not json at all",
+      "```",
+    ].join("\n");
+    const entry = await mount(<Scene text={text} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    const rawButton = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Raw",
+    );
+    await act(async () => {
+      rawButton?.click();
+    });
+    expect(
+      await waitFor(
+        () => entry.container.querySelector("[data-genui-parser-diagnostics]") !== null,
+      ),
+    ).toBe(true);
+    const diagnostics = entry.container.querySelector("[data-genui-parser-diagnostics]");
+    expect(diagnostics?.textContent).toContain("titel");
+    expect(diagnostics?.textContent).toContain("unused elements");
+    expect(diagnostics?.textContent).toContain("orphan");
+    expect(diagnostics?.textContent).toContain("dropped");
+  }, 180000);
+
+  it("shows no parser diagnostics for a clean spec", async () => {
+    const entry = await mount(<Scene text={SPEC_TEXT} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+    ).toBe(true);
+    const rawButton = [...entry.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Raw",
+    );
+    await act(async () => {
+      rawButton?.click();
+    });
+    expect(entry.container.querySelector("[data-genui-parser-diagnostics]")).toBeNull();
+  }, 180000);
+
   it("caps repeated items with a visible note", async () => {
     const items = Array.from({ length: 500 }, (_, index) => ({
       id: `r${index}`,

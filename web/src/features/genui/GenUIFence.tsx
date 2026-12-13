@@ -52,6 +52,9 @@ export interface GenUIFenceProps {
 
 const CAPS = { maxChars: GENUI_MAX_SOURCE_CHARS, maxElements: GENUI_MAX_ELEMENTS } as const;
 
+/** How many parser diagnostics the Raw view lists before a remainder count. */
+const DIAGNOSTIC_CAP = 10;
+
 /** The catalog component names: the claim rule's "known received type" set. */
 const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(genUiComponentPropNames));
 
@@ -359,6 +362,29 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           {parsed.errors.map((error) => (
             <li key={error.message}>{error.message}</li>
           ))}
+        </ul>
+      ) : null}
+      {parsed.status === "ready" &&
+      (parsed.warnings.length > 0 || parsed.unused.length > 0 || parsed.dropped > 0) ? (
+        <ul
+          data-genui-parser-diagnostics
+          className="text-muted-foreground mt-2 list-disc ps-4 text-2xs"
+        >
+          {parsed.warnings.slice(0, DIAGNOSTIC_CAP).map((warning) => (
+            <li key={warning.message}>{warning.message}</li>
+          ))}
+          {parsed.warnings.length > DIAGNOSTIC_CAP ? (
+            <li>+{parsed.warnings.length - DIAGNOSTIC_CAP} more warnings</li>
+          ) : null}
+          {parsed.unused.length > 0 ? (
+            <li>
+              unused elements: {parsed.unused.slice(0, DIAGNOSTIC_CAP).join(", ")}
+              {parsed.unused.length > DIAGNOSTIC_CAP
+                ? ` +${parsed.unused.length - DIAGNOSTIC_CAP} more`
+                : ""}
+            </li>
+          ) : null}
+          {parsed.dropped > 0 ? <li>{parsed.dropped} patch line(s) dropped</li> : null}
         </ul>
       ) : null}
       {settleWarnings.length > 0 ? (
