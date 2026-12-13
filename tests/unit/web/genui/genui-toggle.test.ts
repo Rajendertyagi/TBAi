@@ -49,7 +49,10 @@ describe("GenUI guidance scope", () => {
     // continuation would flip when the user toggles mid-turn.
     const source = fs.readFileSync(path.join(REPO_ROOT, "web/src/runtime.ts"), "utf8");
     expect(source).toContain("genui: genUiGuidanceFor(");
-    expect(source).toContain("...(sel.genui ? { genui: true } : {})");
+    // Whitespace-tolerant: the formatter may re-wrap the expression.
+    expect(source).toMatch(
+      /\.\.\.\(\s*sel\.genui\s*\?\s*\{\s*genui:\s*true\s*\}\s*:\s*\{\s*\}\s*\)/,
+    );
     // The body site must not read the store again.
     const bodySite = source.slice(source.indexOf("body: {"));
     expect(bodySite.slice(0, 1200)).not.toContain("useGenUiToggleStore.getState()");

@@ -7,6 +7,10 @@
  * every unrelated chat with the ~25.5 KB prompt, so the state is a map keyed
  * by conversation id (with a draft key before the first send).
  *
+ * The draft key is ONE-SHOT: the first send snapshots its value, and the
+ * composer clears it as soon as a real conversation id exists, so it can
+ * never leak into a later new chat as a silent default.
+ *
  * In-memory Zustand state - a preference for the session, never persisted
  * conversation content.
  */

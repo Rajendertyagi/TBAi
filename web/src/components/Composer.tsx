@@ -172,14 +172,16 @@ function Composer({
   // GenUI guidance scope: the CONVERSATION id (draft key before the first
   // send), matching runtime.ts's send-time read so the chip and the request
   // can never disagree.
-  const conversationScopeId = (() => {
-    try {
-      const item = aui.threadListItem.getState() as { remoteId?: string | null };
-      return item.remoteId ?? null;
-    } catch {
-      return null;
-    }
-  })();
+  // Subscribed, not read imperatively: switching threads must re-render the
+  // chip for the newly active conversation.
+  const conversationScopeId = useAuiState((s) => s.threadListItem.remoteId ?? null);
+  useEffect(() => {
+    if (conversationScopeId === null) return;
+    // The draft scope is ONE-SHOT: the first send already snapshotted its
+    // value into that send's config, and a leftover draft flag must never
+    // reappear as an unrelated new chat's default.
+    useGenUiToggleStore.getState().setEnabled(null, false);
+  }, [conversationScopeId]);
   const isOffline = useAvailabilityStore((s) => s.status === "offline");
 
   // ── Dead-run recovery (Phase 3) ────────────────────────────────────────────
