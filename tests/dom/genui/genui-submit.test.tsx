@@ -41,10 +41,12 @@ function Scene({
   text,
   running = false,
   failSend = false,
+  failed = false,
 }: {
   text: string;
   running?: boolean;
   failSend?: boolean;
+  failed?: boolean;
 }) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
@@ -54,6 +56,16 @@ function Scene({
         status: running ? { type: "running" } : { type: "complete", reason: "stop" },
         content: [{ type: "text", text }],
       },
+      ...(failed
+        ? [
+            {
+              id: "assistant_failed",
+              role: "assistant" as const,
+              status: { type: "incomplete" as const, reason: "error" as const },
+              content: [{ type: "text" as const, text: "provider error" }],
+            },
+          ]
+        : []),
     ],
     isRunning: running,
     convertMessage: (message) => message,
@@ -118,9 +130,14 @@ async function mountText(text: string, running = false, failSend = false): Promi
   return entry;
 }
 
-async function rerender(entry: Mounted, text: string, running = false): Promise<void> {
+async function rerender(
+  entry: Mounted,
+  text: string,
+  running = false,
+  failed = false,
+): Promise<void> {
   await act(async () => {
-    entry.root.render(<Scene text={text} running={running} />);
+    entry.root.render(<Scene text={text} running={running} failed={failed} />);
   });
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -305,6 +322,34 @@ describe("GenUI submitResponse (Phase 4B)", () => {
         () => otherHost.container.querySelector('[data-genui-submit-status="sent"]') === null,
       ),
     ).toBe(true);
+  }, 180000);
+
+  it("recovers honestly from a send error", async () => {
+    const entry = await mountText(SUBMIT_SPEC);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    await typeName(entry.container, "Grace");
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+    // Honest wording: the append proves the conversation, not the transport.
+    expect(entry.container.textContent).toContain("Added to conversation");
+
+    // The thread reports a send error afterwards.
+    await rerender(entry, SUBMIT_SPEC, false, true);
+    expect(
+      await waitFor(
+        () => entry.container.querySelector('[data-genui-submit-status="error"]') !== null,
+      ),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("The send failed");
+    expect(entry.container.querySelector('[data-genui-submit-status="sent"]')).toBeNull();
+
+    // An explicit retry appends exactly one more message (never a duplicate).
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 2)).toBe(true);
   }, 180000);
 
   it("keeps entered values when the transport rejects", async () => {

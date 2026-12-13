@@ -294,6 +294,30 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
 
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
   const [submitStatus, setSubmitStatus] = useState<GenUISubmitStatus>({ kind: "idle" });
+  /**
+   * Set when an append succeeded; the thread's own error state is then
+   * attributed to that append within this block's window (the flag clears on
+   * the first error or on a new submit). `append()` is void, so the thread
+   * error is the only transport signal available - the same source the
+   * composer's recovery reads.
+   */
+  const awaitingOutcome = useRef(false);
+  const threadRunning = useAuiState((s) => s.thread.isRunning);
+  const threadFailed = useAuiState((s) => {
+    const last = s.thread.messages.at(-1);
+    return (
+      last?.role === "assistant" &&
+      last.status?.type === "incomplete" &&
+      last.status.reason === "error"
+    );
+  });
+  useEffect(() => {
+    if (!awaitingOutcome.current || threadRunning || !threadFailed) return;
+    awaitingOutcome.current = false;
+    // The append did not survive the transport: allow an explicit retry.
+    if (storeEntry) storeEntry.submitted = false;
+    setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
+  }, [threadRunning, threadFailed, storeEntry]);
   /** Latest spec for the handler (ActionProvider keeps the first handler). */
   const submitSpec = useRef(spec);
   submitSpec.current = spec;
@@ -319,7 +343,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             return validationErrors(currentSpec, storeEntry?.store.getSnapshot() ?? {});
           },
           onStatus: (status) => {
-            if (status.kind === "sent" && storeEntry) storeEntry.submitted = true;
+            if (status.kind === "sent") {
+              awaitingOutcome.current = true;
+              if (storeEntry) storeEntry.submitted = true;
+            }
             setSubmitStatus(status);
           },
         })(params);
@@ -528,7 +555,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               }
             >
               {shownSubmitStatus.kind === "sent"
-                ? "Response sent."
+                ? "Added to conversation"
                 : shownSubmitStatus.kind === "blocked"
                   ? shownSubmitStatus.reason
                   : shownSubmitStatus.kind === "error"
