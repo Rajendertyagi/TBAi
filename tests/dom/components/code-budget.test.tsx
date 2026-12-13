@@ -295,6 +295,9 @@ describe("code-fence budget: the bound is wired BEFORE the native code component
     // regression, and a tempting shortcut: bounding by not-rendering.
     // The DefaultCode call is what proves the native path still owns it.
     expect(source).toContain("<DefaultCode");
+    // Inline code is routed by Streamdown's documented `inlineCode` slot, so
+    // the dispatcher must not probe the AST for a block marker.
+    expect(source).not.toContain('"data-block" in props');
   });
 
   it("renders the marker beside the block, not inside the code", () => {

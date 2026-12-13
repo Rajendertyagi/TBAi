@@ -211,6 +211,18 @@ const REMEND_OPTIONS = { linkMode: "text-only" } as const;
 const LINK_SAFETY = { enabled: false } as const;
 
 /**
+ * The documented inline-code slot (`streamdown.ai/docs/components`).
+ *
+ * Composes the native code part rather than re-styling by hand: for inline
+ * props it returns Streamdown's own `<code data-streamdown="inline-code">`
+ * markup, which keeps upstream classes and attributes in sync.
+ */
+const DefaultCodePart = streamdownDefaultComponents.code;
+const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = (props) => (
+  <DefaultCodePart {...props} />
+);
+
+/**
  * The markdown component map. Module scope: entries are components, and a
  * fresh identity per render defeats Streamdown's block memoization.
  */
@@ -218,6 +230,7 @@ const COMPONENTS = {
   a: MarkdownLink,
   code: StreamdownCode,
   img: MarkdownImage,
+  inlineCode: InlineCode,
 };
 
 /** Module constant: the prop type is a mutable pair, the loader owns it readonly. */

@@ -2,7 +2,12 @@
 
 /**
  * The single `components.code` entry for chat markdown: the pre-tokenization
- * size guard.
+ * size guard for BLOCK code.
+ *
+ * Inline code never reaches this component: `markdown-text.tsx` passes the
+ * documented `inlineCode` slot, and Streamdown routes inline spans there
+ * (`streamdown.ai/docs/components`). This module therefore has no inline
+ * branch - it does not probe the AST for a block marker.
  *
  * Streamdown's own code component owns the whole block pipeline: Shiki
  * highlighting with incremental tokenization, line numbers, max height,
@@ -16,10 +21,10 @@
  *     reach the native component, so Shiki never tokenizes an oversized
  *     fence. The full fence text is kept for the "Copy full" control.
  *
- * Inline code (no `data-block` marker) is delegated untouched. Keeping this
- * as `components.code` and NOT passing `pre`/`CodeHeader`/`SyntaxHighlighter`/
- * `componentsByLanguage` keeps the assistant-ui code adapter off
- * (`shouldUseCodeAdapter`), which is what makes the native pipeline run.
+ * Keeping this as `components.code` and NOT passing `pre`/`CodeHeader`/
+ * `SyntaxHighlighter`/`componentsByLanguage` keeps the assistant-ui code
+ * adapter off (`shouldUseCodeAdapter`), which is what makes the native
+ * pipeline run.
  */
 
 import type { ComponentPropsWithoutRef, FC, ReactNode } from "react";
@@ -64,9 +69,6 @@ const CopyFullCode: FC<{ code: string }> = ({ code }) => {
 };
 
 export const StreamdownCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = (props) => {
-  // Inline code carries no block marker; the native component styles it.
-  if (!("data-block" in props)) return <DefaultCode {...props} />;
-
   // A native renderer applies its OWN budget, so delegate the whole fence
   // unchanged - bounding here would cut the payload a second time.
   if (hasStreamdownRenderer(languageOf(props.className))) return <DefaultCode {...props} />;

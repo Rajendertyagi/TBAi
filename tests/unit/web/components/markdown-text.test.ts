@@ -81,6 +81,7 @@ describe("reply Markdown renderer (Streamdown)", () => {
     expect(source).toContain("const MarkdownLink");
     expect(source).toContain("code: StreamdownCode");
     // Inline code uses the documented virtual component, not a code probe.
+    expect(source).toContain("inlineCode: InlineCode");
     expect(source).not.toContain("componentsByLanguage");
     expect(source).not.toContain("CodeHeader");
     expect(source).not.toContain("SyntaxHighlighter:");
