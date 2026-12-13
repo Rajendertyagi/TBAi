@@ -412,6 +412,30 @@ describe("GenUI fence through MarkdownText", () => {
     }
   }, 180000);
 
+  it("caps repeated items with a visible note", async () => {
+    const items = Array.from({ length: 500 }, (_, index) => ({
+      id: `r${index}`,
+      name: `row-${index}`,
+    }));
+    const lines = [
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Stack","props":{},"children":["rows"]}}',
+      '{"op":"add","path":"/elements/rows","value":{"type":"Stack","props":{},"children":["row"],"repeat":{"statePath":"/items","key":"id"}}}',
+      '{"op":"add","path":"/elements/row","value":{"type":"Text","props":{"text":{"$bindItem":"name"}},"children":[]}}',
+      `{"op":"add","path":"/state","value":${JSON.stringify({ items })}}`,
+    ];
+    const started = Date.now();
+    const entry = await mount(<Scene text={["```spec", ...lines, "```"].join("\n")} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-repeat-note]") !== null),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("showing first 50 of 500");
+    // The capped tail never mounts.
+    expect(entry.container.textContent).not.toContain("row-499");
+    // Bounded, not a hang: the whole mount stays in the seconds range.
+    expect(Date.now() - started).toBeLessThan(60_000);
+  }, 180000);
+
   it("keeps input state across a UI -> Raw -> UI round trip", async () => {
     const entry = await mount(<Scene text={STATEFUL_SPEC} />);
     expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);

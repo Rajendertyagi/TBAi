@@ -29,6 +29,7 @@ import { JSONUIProvider, Renderer } from "@json-render/react";
 import { genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
 import {
   GENUI_MAX_ELEMENTS,
+  GENUI_MAX_REPEAT_ITEMS,
   GENUI_MAX_SOURCE_CHARS,
   GENUI_STATE_LRU_SIZE,
 } from "@/config/markdown";
@@ -95,6 +96,7 @@ function useFrameThrottled(value: string, flush = false): string {
 }
 
 import { pruneEmptyShells } from "./pruneShells";
+import { applyRepeatBudget } from "./repeatBudget";
 
 interface BoundaryProps {
   readonly source: string;
@@ -155,6 +157,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   }, [throttledCode]);
   const spec =
     parsed.status === "ready" ? parsed.spec : parsed.status === "invalid" ? parsed.lastGood : null;
+  // Bounded BEFORE the first render: `repeat` mounts every item of its array.
+  const budgeted = useMemo(
+    () => (spec === null ? null : applyRepeatBudget(spec, GENUI_MAX_REPEAT_ITEMS)),
+    [spec],
+  );
+  const renderSpec = budgeted?.spec ?? spec;
 
   // The fence identity is only unique within a message, and the LRU is
   // process-wide: namespace it with the message id so two conversations (or
@@ -229,8 +237,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   // never move again.
   useEffect(() => {
     if (!rendersProvider || stateKey === null || spec?.state === undefined) return;
-    stateCache.seed(stateKey, spec.state);
-  }, [rendersProvider, stateKey, spec?.state]);
+    stateCache.seed(stateKey, renderSpec?.state);
+  }, [rendersProvider, stateKey, spec?.state, renderSpec?.state]);
 
   // Non-blocking settle pass: warnings only, never a render block. Runs once
   // per settled source - not on a running->complete ref transition, because
@@ -321,7 +329,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       // effect would never replace it. Seeded from the declared defaults.
       const fresh = createGenUIStateEntry();
       stateCache.adopt(stateKey, fresh);
-      if (spec?.state !== undefined) stateCache.seed(stateKey, spec.state);
+      if (renderSpec?.state !== undefined) stateCache.seed(stateKey, renderSpec.state);
     }
     // The previous submit's outcome no longer describes this block.
     setSubmitStatus({ kind: "idle" });
@@ -412,13 +420,18 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               handlers={handlers}
             >
               <Renderer
-                spec={isIncomplete ? pruneEmptyShells(spec) : spec}
+                spec={isIncomplete ? pruneEmptyShells(renderSpec ?? spec) : (renderSpec ?? spec)}
                 registry={registry}
                 loading={isIncomplete}
                 fallback={GenUIFallback}
               />
             </JSONUIProvider>
           </GenUIErrorBoundary>
+          {budgeted?.notes.map((note) => (
+            <p key={note} data-genui-repeat-note className="text-muted-foreground mt-1 text-2xs">
+              {note}
+            </p>
+          ))}
           {shownSubmitStatus.kind !== "idle" ? (
             <p
               data-genui-submit-status={shownSubmitStatus.kind}

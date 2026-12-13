@@ -34,6 +34,14 @@ export const GENUI_MAX_SOURCE_CHARS = 120_000;
 export const GENUI_MAX_ELEMENTS = 300;
 
 /**
+ * Maximum items one `repeat` may mount.
+ *
+ * The renderer does not virtualize repeats, so this bounds the mounted tree.
+ * The fence shows "showing first N of M" and the Raw view keeps the source.
+ */
+export const GENUI_MAX_REPEAT_ITEMS = 50;
+
+/**
  * How many per-block GenUI state stores are kept.
  *
  * A virtualized remount restores form state from this bounded in-memory LRU;
