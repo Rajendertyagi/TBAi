@@ -212,12 +212,13 @@ const genUiInstructions = catalog.prompt({
     "For a UI block, stream valid JSONL patches inside one spec fence.",
     "Prefer readable cards, tables, metrics, charts (when registered), and concise forms.",
     "Keep layouts responsive and avoid excessive nesting.",
+    "Prefer structured props (gap, align, variant) over inventing className utilities.",
     "Do not repeat the same information in both prose and the generated UI unless useful."
   ]
 });
 ```
 
-Use the actual catalog's `prompt()` API. The above is illustrative custom-rule content; tune wording with real model runs rather than hard-coding one model's preferred style.
+Use the actual catalog's `prompt()` API. The above is illustrative custom-rule content; tune wording with real model runs rather than hard-coding one model's preferred style. The `className` rule matters because a model-invented Tailwind utility is not in the built CSS unless TBAi already uses it; structured props always resolve.
 
 **Prompt-mode note:** there is no real conflict between `mode: "inline"` and the spec fence - the runtime prompt instructs wrapping patches in a ` ```spec ` fence, and the JSDoc's transform-flow wording is stale. The custom rules above already require the fence; Phase 0 task 16 still asserts the generated prompt says so and proves it with a real-model run.
 
@@ -306,7 +307,7 @@ Verify only that OpenCode's message rendering actually uses the same Streamdown 
 
 ### 5.1 Start with the complete standard shadcn vocabulary
 
-The initial catalog should include all components from `shadcnComponentDefinitions`, and the registry should include the matching `shadcnComponents` implementations. Use matching object spreads to avoid drift:
+The initial catalog should include all components from `shadcnComponentDefinitions`, and the registry should include the matching `shadcnComponents` implementations. Every component definition must carry an `example`, so `catalog.prompt()` shows exact prop names instead of leaving the model to guess them. Use matching object spreads to avoid drift:
 
 ```ts
 const catalog = defineCatalog(schema, {
@@ -464,7 +465,7 @@ Test invalid JSON lines, an unclosed fence, a fence that never produces a root, 
 - **`repeat` mounts every item (no virtualization)** and keys by index unless `repeat.key` is set. Use `repeat.key` and small arrays to avoid mis-association on reorder.
 - **`evaluateStaticSpec` is bounded by `maxDepth`/`maxNodes`/`maxValues`** (the public options; there is no `maxStringLength`/`maxTextChars`). Use it as an optional bounded validation path for stored/untrusted specs, not as a security layer.
 - **URL-bearing components need a TBAi policy.** 0.24.0 has no `imageOrigins`/`referrerPolicy` mitigation, so a model-chosen image URL can beacon. Wrap `Image`, `Avatar` and `Link` with an origin/URL policy. The library's URL sanitization (source study) allows `http:` and relative paths, which TBAi's Tauri rules block - the wrappers must enforce TBAi's rules.
-- **Surface chrome (owner: `web/src/features/genui/GenUIFence.tsx`).** A compact toolbar provides a UI/Raw toggle, Copy Spec and Reset State. Raw view renders the same source through the existing code renderer; Reset State clears only this block's GenUI UI state.
+- **Surface chrome (owner: `web/src/features/genui/GenUIFence.tsx`).** A compact toolbar provides a UI/Raw toggle, Copy Spec and Reset State. Raw view renders the same source through the existing code renderer; Reset State clears only this block's GenUI UI state. The wrapper is `min-w-0` and uses `@container` with grid columns collapsing to one column when narrow, so 3-4 column specs do not overflow TBAi's narrow chat panes. Empty Card/Stack/Grid shells are hidden while streaming; the Raw view keeps the original spec.
 - **Raw/oversized view budget (owner: `web/src/features/genui/GenUIFence.tsx`).** The raw view must apply `boundCodeFence` from `web/src/components/assistant-ui/elements/codeFenceBudget.ts`: renderer-owned languages skip the code dispatcher's budget, so a huge spec fence would otherwise be tokenized in full.
 
 ### 7.5 Forgiving spec parser, source caps and last-good contract
@@ -483,6 +484,8 @@ Accepted input formats, in order:
 **Parser state** is the discriminated union `empty | ready { root, dropped, unused } | invalid { errors }`, mirrored from the OpenChamber study: `empty` before any usable spec, `ready` with the root plus dropped/unused counts, `invalid` with structured errors. Never represent a failure as an empty spec.
 
 **Diagnostics** are JSON/Spec-specific (named-argument misuse, stray quote, dangling paren) rather than raw parser errors, so the Raw view tells the user what to fix.
+
+**Prop robustness (owner: `parseSpec.ts`):** `@json-render/shadcn` prop schemas are Zod objects compiled with `z.core.$strip`, so unknown keys are silently dropped and a component can render as an empty box. Normalize only a small, high-confidence alias set - `Tabs.items -> tabs`, `Alert.description -> message`, `Alert.variant -> type`, `Table.headers -> columns`, `Button.text -> label` - and surface unknown-prop diagnostics in the Raw view. Do not invent dozens of aliases upfront; the diagnostics reveal real guesses during testing. Every catalog component also carries an `example`, so `catalog.prompt()` shows exact prop names.
 
 On a parse failure the parser returns the last good spec plus the error; §7.2 owns the streaming indicator and the non-blocking settle pass. Never flash an error or blank while the stream is still producing - if no good spec exists yet, show the raw code view with the indicator.
 
@@ -614,8 +617,12 @@ Tasks:
 3. Add custom components only where the stock library is insufficient and a real implementation exists. Wrap `Image`, `Avatar` and `Link` with the URL/origin policy.
 4. Verify CSS tokens, theme variants, narrow-column layouts and overlays.
 5. Record the dependency decision in `docs/decisions.md` as required by AGENTS.
+6. Add the small prop-alias normalizer in `parseSpec.ts` (§7.5) and surface unknown-prop diagnostics in the Raw view; do not grow the alias map beyond the five high-confidence entries without evidence.
+7. Require an `example` on every catalog component so `catalog.prompt()` shows exact prop names.
+8. Harden the `GenUIFence` wrapper for narrow panes: `min-w-0`, `@container` with grid columns collapsing to one column, and hide empty Card/Stack/Grid shells while streaming (Raw view keeps the original spec).
+9. Add the prompt rule preferring structured props over invented `className` utilities.
 
-**Exit criteria:** full catalog passes schema validation, full registry renders fixture specs, full shadcn set can be selected by the model prompt, and the component gallery passes theme/layout tests.
+**Exit criteria:** full catalog passes schema validation with an `example` on every definition, full registry renders fixture specs, full shadcn set can be selected by the model prompt, and the component gallery passes theme/layout tests including narrow-pane container queries.
 
 ### Phase 2 — Fence renderer, parser and streaming states
 
@@ -1010,4 +1017,12 @@ Folded in from the full audit:
 7. **Reasoning blocks:** a spec fence inside reasoning renders plain code via a React context flag from `reasoning.aui.tsx`; DOM test in Phase 3 task 8 (§4.3).
 8. **OpenChamber keepers:** parser state union `empty | ready {root, dropped, unused} | invalid {errors}` and JSON/Spec-specific diagnostics in §7.5; salvage restricted to plain display nodes (never expressions or forms) in §7.2.
 9. **Not added:** no "no dynamic props" gating and no chart caps.
+
+### Audit corrections (round 8) - Phase 1 addendum
+
+1. **Prop robustness in `parseSpec.ts`:** a small high-confidence alias map (`Tabs.items -> tabs`, `Alert.description -> message`, `Alert.variant -> type`, `Table.headers -> columns`, `Button.text -> label`), unknown-prop diagnostics in the Raw view, and an `example` required on every catalog component. Rationale: shadcn prop schemas compile with `z.core.$strip`, so unknown keys are silently dropped and a component can render as an empty box (§5.1, §7.5, Phase 1 tasks 6-7).
+2. **Narrow-pane hardening:** `min-w-0`, `@container` grid collapse, and hidden empty Card/Stack/Grid shells while streaming; the Raw view keeps the original spec (§7.4, Phase 1 task 8).
+3. **Prompt rule:** prefer structured props (`gap`, `align`, `variant`) over invented `className` utilities, which do not exist in the built CSS unless TBAi already uses them (§4.2, Phase 1 task 9).
+
+Phase 0 tasks are unchanged.
 
