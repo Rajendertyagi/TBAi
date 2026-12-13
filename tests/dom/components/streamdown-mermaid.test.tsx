@@ -93,7 +93,6 @@ function renderer(code: string, isIncomplete: boolean, loadPlugin: LoadMermaidPl
   return (
     <MermaidRendererInner
       code={code}
-      language="mermaid"
       components={{ Pre: PlainPre, Code: PlainCode }}
       isIncomplete={isIncomplete}
       loadPlugin={loadPlugin}
@@ -270,7 +269,6 @@ describe("mermaid renderer Phase 4 behavior", () => {
       await mount(
         <MermaidRendererInner
           code="graph TD; A-->B;"
-          language="mermaid"
           components={{ Pre: PlainPre, Code: PlainCode }}
           isIncomplete={false}
           loadPlugin={loadPlugin}

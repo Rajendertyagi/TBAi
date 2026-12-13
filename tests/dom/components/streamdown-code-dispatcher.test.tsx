@@ -6,14 +6,13 @@
  *  - an oversized fence is bounded BEFORE the native highlighter (marker,
  *    rendered rows within budget) and the header copy gets only the bounded
  *    text while "Copy full" returns the whole fence;
- *  - `diff` fences still route to the CodeDiff stack;
- *  - `mermaid` fences route through the dispatcher into the Mermaid renderer
- *    (the engine is faked here: this proves ROUTING, not Mermaid rendering);
+ *  - an oversized diff is delegated whole to its renderer (see
+ *    `streamdown-renderers.test.tsx` for renderer routing itself);
  *  - inline code takes the native inline path, never the block pipeline.
  *
  * Imports are `@web/*` app code only.
  */
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -23,22 +22,6 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-
-// The Mermaid ENGINE is faked: the dispatcher's job is the branch, and a real
-// mermaid render would make this suite slow and its outcome depend on the
-// engine. `loadMermaidPlugin` imports this module lazily at render time, so a
-// mock registered in the module body still intercepts it.
-mock.module("@streamdown/mermaid", () => ({
-  mermaid: {
-    name: "mermaid",
-    type: "diagram",
-    language: "mermaid",
-    getMermaid: () => ({
-      initialize: () => {},
-      render: async (_id: string, source: string) => ({ svg: `<svg data-src="${source}"/>` }),
-    }),
-  },
-}));
 
 import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
 import { toolsConfig } from "@web/config/tools";
@@ -241,37 +224,6 @@ describe("code dispatcher through MarkdownText", () => {
     // ...and the fence's tail reached the renderer.
     expect(container.textContent).toContain("TAIL-MARKER");
   }, 60000);
-
-  it("routes mermaid fences through the dispatcher into the Mermaid renderer", async () => {
-    const originalIO = globalThis.IntersectionObserver;
-    class ImmediateIO {
-      constructor(
-        private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void,
-      ) {}
-      observe(): void {
-        this.callback([{ isIntersecting: true }]);
-      }
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.IntersectionObserver = ImmediateIO as unknown as typeof IntersectionObserver;
-    try {
-      const { container } = await mount(<Scene text={"```mermaid\ngraph TD; A-->B;\n```"} />);
-
-      // The Mermaid renderer's own inline diagram, drawn from the fake engine:
-      // proof the dispatcher took the Mermaid branch and handed the fence over.
-      const routed = await waitFor(
-        () => container.querySelector('[data-slot="mermaid-diagram"]') !== null,
-        20000,
-      );
-      expect(routed).toBe(true);
-      expect(container.querySelector('[data-slot="mermaid-diagram"]')?.innerHTML).toContain(
-        "graph TD",
-      );
-    } finally {
-      globalThis.IntersectionObserver = originalIO;
-    }
-  }, 30000);
 
   it("renders inline code through the native inline path", async () => {
     const { container } = await mount(<Scene text={"Use `useState` here."} />);

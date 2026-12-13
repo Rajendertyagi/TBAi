@@ -45,7 +45,10 @@ import {
 import { createPortal } from "react-dom";
 import { CheckIcon, CopyIcon, Download, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
-import { useIsCodeFenceIncomplete } from "streamdown";
+import {
+  defaultComponents as streamdownDefaultComponents,
+  type CustomRendererProps,
+} from "streamdown";
 import { loadMermaidPlugin } from "@/components/assistant-ui/elements/streamdownPlugins";
 import {
   centeredScrollLeft,
@@ -191,25 +194,27 @@ function useMermaidConfig(): MermaidConfig {
 }
 
 /**
- * What the code dispatcher hands a language renderer.
+ * The native code parts the skeleton and the error source render through.
  *
- * The wrapper's `SyntaxHighlighterProps` left with the wrapper; this is the
- * subset the Mermaid renderer reads. `Pre`/`Code` are the native Streamdown
- * code parts, used only to render the plain-source skeleton.
+ * A `plugins.renderers` component receives no `components` prop - the native
+ * code parts are the same defaults the old dispatcher passed it, read here
+ * directly.
  */
-interface StreamdownLanguageRendererProps {
-  readonly code: string;
-  readonly language: string;
-  readonly components: {
-    readonly Pre: ComponentType<{ children?: ReactNode }>;
-    readonly Code: ComponentType<{ children?: ReactNode }>;
-  };
-  readonly node?: unknown;
-}
+type NativeCodeParts = {
+  readonly Pre: ComponentType<{ children?: ReactNode }>;
+  readonly Code: ComponentType<{ children?: ReactNode }>;
+};
 
-interface MermaidInnerProps extends StreamdownLanguageRendererProps {
-  /** Authoritative incomplete flag (production: `useIsCodeFenceIncomplete`). */
+const NATIVE_CODE_PARTS: NativeCodeParts = {
+  Pre: streamdownDefaultComponents.pre,
+  Code: streamdownDefaultComponents.code,
+};
+
+interface MermaidInnerProps {
+  readonly code: string;
+  /** Authoritative incomplete flag (the renderer entry gets it from Streamdown). */
   readonly isIncomplete: boolean;
+  readonly components: NativeCodeParts;
   /** Test seam: inject a fake plugin loader. */
   readonly loadPlugin?: (() => Promise<DiagramPlugin>) | undefined;
   /** Test seam: force near-viewport state (undefined = IO-driven). */
@@ -765,10 +770,18 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
   );
 };
 
-/** Production renderer: authoritative incomplete flag from Streamdown. */
-export const StreamdownMermaidRenderer: FC<StreamdownLanguageRendererProps> = (props) => {
-  const isIncomplete = useIsCodeFenceIncomplete();
-  return <MermaidRendererInner {...props} isIncomplete={isIncomplete} />;
-};
+/**
+ * The `plugins.renderers` entry for mermaid.
+ *
+ * `isIncomplete` comes from `CustomRendererProps`: Streamdown's code component
+ * computes it with `useIsCodeFenceIncomplete()` in the same render context and
+ * passes it to every renderer (verified in the installed dist: the hook is
+ * exported as the same internal `Xe()` the code component calls), so reading
+ * the prop is equivalent to calling the hook here - and keeps this module free
+ * of a second subscription.
+ */
+export const StreamdownMermaidRenderer: FC<CustomRendererProps> = ({ code, isIncomplete }) => (
+  <MermaidRendererInner code={code} components={NATIVE_CODE_PARTS} isIncomplete={isIncomplete} />
+);
 
 StreamdownMermaidRenderer.displayName = "StreamdownMermaidRenderer";

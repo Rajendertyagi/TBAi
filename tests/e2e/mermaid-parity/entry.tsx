@@ -65,7 +65,6 @@ function CustomSection() {
       <div data-testid="custom-host">
         <MermaidRendererInner
           code={SOURCE}
-          language="mermaid"
           components={COMPONENTS}
           isIncomplete={false}
           viewportNear={true}
@@ -82,7 +81,6 @@ function CustomStreamingSection() {
       <div data-testid="custom-streaming-host">
         <MermaidRendererInner
           code={SOURCE}
-          language="mermaid"
           components={COMPONENTS}
           isIncomplete={true}
           viewportNear={true}
@@ -117,12 +115,7 @@ function OffscreenSection() {
     <section data-section="offscreen">
       <h2 className="text-sm font-semibold">off-screen (below 2500px)</h2>
       <div data-testid="offscreen-custom">
-        <MermaidRendererInner
-          code={SOURCE}
-          language="mermaid"
-          components={COMPONENTS}
-          isIncomplete={false}
-        />
+        <MermaidRendererInner code={SOURCE} components={COMPONENTS} isIncomplete={false} />
       </div>
       <div data-testid="offscreen-native">
         <Streamdown

@@ -3,23 +3,30 @@
 /**
  * Language renderers handed to Streamdown's native plugin config.
  *
- * Owner: `web/src/components/assistant-ui/elements/`. Two readers need the
- * same registry for different reasons:
+ * Owner: `web/src/components/assistant-ui/elements/`. This is the SINGLE
+ * registry for every custom fence language (the pattern OpenChamber uses for
+ * its `markdownComponents` list): a native renderer is selected by language
+ * inside Streamdown's code component, before its own highlighting.
+ *
+ * Two other readers depend on it:
  *
  * - `markdown-text.tsx` passes it as `plugins.renderers`;
  * - `streamdownCode.tsx` asks whether a language is renderer-owned, because a
  *   renderer applies its own budgeting and must receive the whole fence.
  *
- * `diff` owns the CodeDiff stack; `ui-spec` will join here once its renderer
- * exists. Stable module array: `plugins` is reference-compared by the root
- * memo.
+ * `diff` owns the CodeDiff stack, `mermaid` the TBAi renderer (native Mermaid
+ * failed the parity gate - `docs/2026-12-13-mermaid-parity-evaluation.md`);
+ * `ui-spec` will join here once its renderer exists. Stable module array:
+ * `plugins` is reference-compared by the root memo.
  */
 
 import type { PluginConfig } from "streamdown";
 import { DiffRenderer } from "@/components/assistant-ui/elements/streamdownDiff";
+import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
 
 export const STREAMDOWN_RENDERERS: NonNullable<PluginConfig["renderers"]> = [
   { language: "diff", component: DiffRenderer },
+  { language: "mermaid", component: StreamdownMermaidRenderer },
 ];
 
 /**
