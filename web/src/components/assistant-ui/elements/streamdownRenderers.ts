@@ -22,11 +22,15 @@
 
 import type { PluginConfig } from "streamdown";
 import { DiffRenderer } from "@/components/assistant-ui/elements/streamdownDiff";
+import { StreamdownGenUIRenderer } from "@/components/assistant-ui/elements/streamdownGenUI";
 import { StreamdownMermaidRenderer } from "@/components/assistant-ui/elements/streamdownMermaid";
 
 export const STREAMDOWN_RENDERERS: NonNullable<PluginConfig["renderers"]> = [
   { language: "diff", component: DiffRenderer },
   { language: "mermaid", component: StreamdownMermaidRenderer },
+  // The GenUI carrier: `spec` canonical, `ui-spec` alias. The component is a
+  // lazy wrapper, so this registration costs the startup chunk nothing.
+  { language: ["spec", "ui-spec"], component: StreamdownGenUIRenderer },
 ];
 
 /**

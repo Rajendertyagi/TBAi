@@ -8,6 +8,7 @@ import {
   type ReasoningGroupComponent,
 } from "@assistant-ui/react";
 import { MarkdownText } from "@/components/assistant-ui/elements/markdown-text";
+import { GenUIReasoningContext } from "@/features/genui/context";
 import { useTranscriptOwnsScrollCompensation } from "@/components/VirtualizedTranscript";
 import {
   ANIMATION_DURATION,
@@ -54,7 +55,13 @@ function ReasoningRoot({ ref, onAnimationStart, ...props }: ReasoningRootProps) 
   return <ReasoningRootBase ref={composedRef} onAnimationStart={handleAnimationStart} {...props} />;
 }
 
-const ReasoningImpl: ReasoningMessagePartComponent = () => <MarkdownText />;
+const ReasoningImpl: ReasoningMessagePartComponent = () => (
+  // Spec fences inside a reasoning panel render as plain code, never as an
+  // interactive card (read by the GenUI fence renderer).
+  <GenUIReasoningContext.Provider value={true}>
+    <MarkdownText />
+  </GenUIReasoningContext.Provider>
+);
 
 const ReasoningGroupImpl: ReasoningGroupComponent = ({ children, startIndex, endIndex }) => {
   const isReasoningStreaming = useAuiState((s) => {

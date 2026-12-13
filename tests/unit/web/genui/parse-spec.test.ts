@@ -1,0 +1,196 @@
+/**
+ * The forgiving spec parser: formats, state union, last-good, caps, prop
+ * normalization and the monotonic last-valid merge.
+ */
+import { describe, expect, it } from "bun:test";
+import { createSpecParser } from "@web/features/genui/parseSpec.ts";
+
+const CAPS = { maxChars: 20_000, maxElements: 20 } as const;
+
+const rootPatch = '{"op":"add","path":"/root","value":"main"}';
+const mainPatch =
+  '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}';
+
+function parser() {
+  return createSpecParser({ caps: CAPS });
+}
+
+describe("accepted formats", () => {
+  it("is empty before anything usable arrives", () => {
+    expect(parser().push("").status).toBe("empty");
+    expect(parser().push("```none")).toBeDefined();
+    expect(parser().push("{").status).toBe("invalid");
+  });
+
+  it("parses JSONL patches", () => {
+    const state = parser().push(`${rootPatch}\n${mainPatch}\n`);
+    expect(state.status).toBe("ready");
+    if (state.status === "ready") {
+      expect(state.spec.root).toBe("main");
+      expect((state.spec.elements as Record<string, unknown>).main).toBeDefined();
+    }
+  });
+
+  it("parses flat JSON", () => {
+    const state = parser().push(
+      '{"root":"main","elements":{"main":{"type":"Card","props":{},"children":[]}}}',
+    );
+    expect(state.status).toBe("ready");
+  });
+
+  it("parses a nested tree through nestedToFlat", () => {
+    const state = parser().push(
+      JSON.stringify({ type: "Card", props: {}, children: [{ type: "Text", props: {} }] }),
+    );
+    expect(state.status).toBe("ready");
+    if (state.status === "ready")
+      expect(Object.keys(state.spec.elements as object)).toHaveLength(2);
+  });
+
+  it("parses bare elements and infers the first key as root", () => {
+    const state = parser().push('{"elements":{"first":{"type":"Text","props":{}}}}');
+    expect(state.status).toBe("ready");
+    if (state.status === "ready") expect(state.spec.root).toBe("first");
+  });
+});
+
+describe("incremental streaming", () => {
+  it("applies an append-only growth exactly once", () => {
+    const p = parser();
+    const first = p.push(rootPatch);
+    expect(first.status).toBe("empty");
+    const second = p.push(`${rootPatch}\n${mainPatch}`);
+    expect(second.status).toBe("ready");
+    const third = p.push(
+      `${rootPatch}\n${mainPatch}\n{"op":"add","path":"/elements/extra","value":{"type":"Text","props":{}}}`,
+    );
+    expect(third.status).toBe("ready");
+    if (third.status === "ready") {
+      expect((third.spec.elements as Record<string, unknown>).extra).toBeDefined();
+    }
+  });
+
+  it("replays from zero after a non-append edit", () => {
+    const p = parser();
+    p.push(`${rootPatch}\n${mainPatch}`);
+    const edited = p.push(
+      '{"root":"main","elements":{"main":{"type":"Text","props":{},"children":[]}}}',
+    );
+    expect(edited.status).toBe("ready");
+    if (edited.status === "ready") {
+      expect((edited.spec.elements as Record<string, { type: string }>).main.type).toBe("Text");
+    }
+  });
+
+  it("keeps the last good spec on a later failure", () => {
+    const p = parser();
+    const good = p.push(`${rootPatch}\n${mainPatch}`);
+    expect(good.status).toBe("ready");
+    const broken = p.push("{not json");
+    expect(broken.status).toBe("invalid");
+    if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
+  });
+});
+
+describe("caps", () => {
+  it("refuses an oversized source before parsing", () => {
+    const state = parser().push(`x`.repeat(CAPS.maxChars + 1));
+    expect(state.status).toBe("invalid");
+    if (state.status === "invalid") expect(state.errors[0]?.code).toBe("oversized-source");
+  });
+
+  it("refuses too many elements", () => {
+    const elements: Record<string, unknown> = { main: { type: "Card", props: {}, children: [] } };
+    for (let i = 0; i < CAPS.maxElements; i += 1) elements[`e${i}`] = { type: "Text", props: {} };
+    const state = parser().push(JSON.stringify({ root: "main", elements }));
+    expect(state.status).toBe("invalid");
+    if (state.status === "invalid") expect(state.errors[0]?.code).toBe("too-many-elements");
+  });
+});
+
+describe("prop robustness", () => {
+  it("normalizes the five high-confidence aliases", () => {
+    const elements = {
+      main: {
+        type: "Tabs",
+        props: { items: [{ label: "a", value: "a" }], value: "a" },
+        children: [],
+      },
+      alert: { type: "Alert", props: { description: "hello", variant: "error" }, children: [] },
+      table: {
+        type: "Table",
+        props: { headers: [{ key: "a", label: "A" }], rows: [] },
+        children: [],
+      },
+      button: { type: "Button", props: { text: "Press" }, children: [] },
+    };
+    const state = parser().push(JSON.stringify({ root: "main", elements }));
+    expect(state.status).toBe("ready");
+    if (state.status !== "ready") return;
+    const parsed = state.spec.elements as Record<string, { props: Record<string, unknown> }>;
+    expect(parsed.main.props.tabs).toBeDefined();
+    expect(parsed.main.props.items).toBeUndefined();
+    expect(parsed.alert.props.message).toBe("hello");
+    expect(parsed.alert.props.type).toBe("error");
+    expect(parsed.table.props.columns).toBeDefined();
+    expect(parsed.button.props.label).toBe("Press");
+  });
+
+  it("reports unknown props as warnings", () => {
+    const state = parser().push(
+      JSON.stringify({
+        root: "main",
+        elements: { main: { type: "Button", props: { label: "x", bogus: 1 }, children: [] } },
+      }),
+    );
+    expect(state.status).toBe("ready");
+    if (state.status === "ready") {
+      expect(state.warnings.some((warning) => warning.code === "unknown-prop")).toBe(true);
+    }
+  });
+
+  it("does not clear an already valid prop with a later patch", () => {
+    const p = parser();
+    p.push(
+      `${rootPatch}\n{"op":"add","path":"/elements/main","value":{"type":"Button","props":{"label":"A"},"children":[]}}`,
+    );
+    const later = p.push(
+      `${rootPatch}\n{"op":"replace","path":"/elements/main","value":{"type":"Button","props":{},"children":[]}}`,
+    );
+    expect(later.status).toBe("ready");
+    if (later.status === "ready") {
+      expect(
+        (later.spec.elements as Record<string, { props: { label?: string } }>).main.props.label,
+      ).toBe("A");
+    }
+  });
+
+  it("salvages a removed display node but not a form control", () => {
+    const p = parser();
+    p.push(
+      `${rootPatch}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["text","input"]}}\n{"op":"add","path":"/elements/text","value":{"type":"Text","props":{}}}\n{"op":"add","path":"/elements/input","value":{"type":"Input","props":{}}}`,
+    );
+    const later = p.push(
+      `${rootPatch}\n{"op":"replace","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}`,
+    );
+    expect(later.status).toBe("ready");
+    if (later.status !== "ready") return;
+    const elements = later.spec.elements as Record<string, unknown>;
+    expect(elements.text).toBeDefined();
+    expect(elements.input).toBeUndefined();
+  });
+
+  it("lists unreachable elements as unused", () => {
+    const state = parser().push(
+      JSON.stringify({
+        root: "main",
+        elements: {
+          main: { type: "Card", props: {}, children: [] },
+          orphan: { type: "Text", props: {} },
+        },
+      }),
+    );
+    expect(state.status).toBe("ready");
+    if (state.status === "ready") expect(state.unused).toEqual(["orphan"]);
+  });
+});
