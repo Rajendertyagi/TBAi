@@ -11,6 +11,7 @@ import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
 import {
   GENUI_FENCE_LANGUAGES,
   genUiCatalog,
+  genUiComponentDefinitions,
   genUiComponentPropNames,
   isGenUiFenceLanguage,
   propNamesOf,
@@ -43,6 +44,20 @@ describe("shared GenUI catalog", () => {
     expect(isGenUiFenceLanguage("Spec")).toBe(false);
     expect(isGenUiFenceLanguage("json")).toBe(false);
     expect(isGenUiFenceLanguage("jsonl")).toBe(false);
+  });
+
+  it("has an example for every catalog definition", () => {
+    const missing = Object.entries(genUiComponentDefinitions)
+      .filter(([, definition]) => !("example" in definition) || definition.example === undefined)
+      .map(([name]) => name);
+    expect(missing).toEqual([]);
+    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(36);
+  });
+
+  it("shows the TBAi-owned examples in the generated prompt", () => {
+    // Props that exist only in our overrides.
+    expect(GENUI_INSTRUCTIONS).toContain("totalPages");
+    expect(GENUI_INSTRUCTIONS).toContain("defaultOpen");
   });
 
   it("extracts prop names defensively from any definition shape", () => {

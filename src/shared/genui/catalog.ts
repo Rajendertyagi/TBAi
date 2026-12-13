@@ -4,7 +4,7 @@
  * Owner of the model-visible component vocabulary: the standard shadcn
  * definitions combined with TBAi's own schema, built once for both programs.
  *
- * Import boundary (AGENTS.md / the GenUI plan §3.4):
+ * Import boundary (AGENTS.md / the GenUI plan Ã‚Â§3.4):
  * - allowed here: `@json-render/core`, `@json-render/react/schema` and
  *   `@json-render/shadcn/catalog` - schema-only entries;
  * - never here: the React runtime (`@json-render/react`) or the shadcn
@@ -45,14 +45,99 @@ export function isGenUiFenceLanguage(language: string): boolean {
 }
 
 /**
- * The one catalog: every standard shadcn definition.
+ * TBAi-owned examples for definitions upstream ships without one.
  *
- * TBAi-owned components and the `submitResponse` action join in later phases;
- * declaring an action now would ship a dead catalog entry.
+ * Upstream `@json-render/shadcn` has examples for 12 of 36 definitions. The
+ * catalog is TBAi's, so the missing ones are supplied here with the exact prop
+ * names from each Zod schema - the prompt shows them to the model. Minimal on
+ * purpose: only props that make the component's shape obvious.
+ */
+const TBaiComponentExamples: Readonly<Record<string, Record<string, unknown>>> = {
+  Separator: { orientation: "horizontal" },
+  Tabs: { tabs: [{ label: "Overview", value: "overview" }], defaultValue: "overview" },
+  Accordion: { items: [{ title: "Details", content: "Hidden until opened" }] },
+  Collapsible: { title: "More", defaultOpen: false },
+  Dialog: { title: "Confirm", description: "Are you sure?" },
+  Drawer: { title: "Filters", description: "Narrow the list" },
+  Carousel: { items: ["First slide", "Second slide"] },
+  Image: { src: null, alt: "Preview", width: 320, height: 180 },
+  Skeleton: { width: "100%", height: 16, rounded: true },
+  Spinner: { size: "md", label: "Loading" },
+  Tooltip: { trigger: "Hover me", content: "Helpful hint" },
+  Popover: { trigger: "More", content: "Details" },
+  Textarea: { label: "Notes", name: "notes", placeholder: "Write hereÃ¢â‚¬Â¦", rows: 3 },
+  Select: { label: "Country", name: "country", options: ["Kenya", "India"] },
+  Checkbox: { label: "Agree", name: "agree", checked: false },
+  Radio: { label: "Plan", name: "plan", options: ["Free", "Pro"] },
+  Switch: { label: "Notifications", name: "notify", checked: false },
+  Slider: { label: "Volume", min: 0, max: 100, step: 1, value: 50 },
+  Link: { label: "Docs", href: "https://example.com" },
+  DropdownMenu: { label: "Actions", items: [{ label: "Copy", value: "copy" }] },
+  Toggle: { label: "Bold", pressed: false, variant: "outline" },
+  ToggleGroup: { items: [{ label: "Left", value: "left" }], type: "single" },
+  ButtonGroup: { buttons: [{ label: "Save", value: "save" }] },
+  Pagination: { totalPages: 5, page: 1 },
+};
+
+/**
+ * Every definition, with TBAi's example where upstream has none.
+ *
+ * Spread rather than mutate: the package's export is shared module state.
+ */
+const exampleOverrides = {
+  Separator: { ...shadcnComponentDefinitions.Separator, example: TBaiComponentExamples.Separator },
+  Tabs: { ...shadcnComponentDefinitions.Tabs, example: TBaiComponentExamples.Tabs },
+  Accordion: { ...shadcnComponentDefinitions.Accordion, example: TBaiComponentExamples.Accordion },
+  Collapsible: {
+    ...shadcnComponentDefinitions.Collapsible,
+    example: TBaiComponentExamples.Collapsible,
+  },
+  Dialog: { ...shadcnComponentDefinitions.Dialog, example: TBaiComponentExamples.Dialog },
+  Drawer: { ...shadcnComponentDefinitions.Drawer, example: TBaiComponentExamples.Drawer },
+  Carousel: { ...shadcnComponentDefinitions.Carousel, example: TBaiComponentExamples.Carousel },
+  Image: { ...shadcnComponentDefinitions.Image, example: TBaiComponentExamples.Image },
+  Skeleton: { ...shadcnComponentDefinitions.Skeleton, example: TBaiComponentExamples.Skeleton },
+  Spinner: { ...shadcnComponentDefinitions.Spinner, example: TBaiComponentExamples.Spinner },
+  Tooltip: { ...shadcnComponentDefinitions.Tooltip, example: TBaiComponentExamples.Tooltip },
+  Popover: { ...shadcnComponentDefinitions.Popover, example: TBaiComponentExamples.Popover },
+  Textarea: { ...shadcnComponentDefinitions.Textarea, example: TBaiComponentExamples.Textarea },
+  Select: { ...shadcnComponentDefinitions.Select, example: TBaiComponentExamples.Select },
+  Checkbox: { ...shadcnComponentDefinitions.Checkbox, example: TBaiComponentExamples.Checkbox },
+  Radio: { ...shadcnComponentDefinitions.Radio, example: TBaiComponentExamples.Radio },
+  Switch: { ...shadcnComponentDefinitions.Switch, example: TBaiComponentExamples.Switch },
+  Slider: { ...shadcnComponentDefinitions.Slider, example: TBaiComponentExamples.Slider },
+  Link: { ...shadcnComponentDefinitions.Link, example: TBaiComponentExamples.Link },
+  DropdownMenu: {
+    ...shadcnComponentDefinitions.DropdownMenu,
+    example: TBaiComponentExamples.DropdownMenu,
+  },
+  Toggle: { ...shadcnComponentDefinitions.Toggle, example: TBaiComponentExamples.Toggle },
+  ToggleGroup: {
+    ...shadcnComponentDefinitions.ToggleGroup,
+    example: TBaiComponentExamples.ToggleGroup,
+  },
+  ButtonGroup: {
+    ...shadcnComponentDefinitions.ButtonGroup,
+    example: TBaiComponentExamples.ButtonGroup,
+  },
+  Pagination: {
+    ...shadcnComponentDefinitions.Pagination,
+    example: TBaiComponentExamples.Pagination,
+  },
+};
+
+/** Every definition: upstream first, TBAi examples where upstream has none. */
+const catalogComponentDefinitions = { ...shadcnComponentDefinitions, ...exampleOverrides };
+
+/** Every catalog definition, with TBAi examples where upstream has none. */
+export const genUiComponentDefinitions = catalogComponentDefinitions;
+
+/**
+ * The one catalog: every standard shadcn definition.
  */
 export const genUiCatalog = defineCatalog(schema, {
   components: {
-    ...shadcnComponentDefinitions,
+    ...catalogComponentDefinitions,
   },
   // The one app-owned action. It never executes a tool: it appends a normal
   // user message, and the ordinary assistant run decides what happens next.
