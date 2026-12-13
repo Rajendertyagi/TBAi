@@ -16,6 +16,7 @@ import {
   Component,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,8 +37,9 @@ import { useAvailabilityStore } from "@/features/availability/availabilityStore"
 import { logger } from "@/lib/logger";
 import { GenUIFallback, registry } from "./registry";
 import { GenUIReasoningContext } from "./context";
-import { createSpecParser } from "./parseSpec";
-import { blockStateKey, createGenUIStateCache } from "./stateStore";
+import { createSpecParser, type SpecParser } from "./parseSpec";
+import type { GenUIParseState } from "./types";
+import { blockStateKey, createGenUIStateCache, createGenUIStateEntry } from "./stateStore";
 import { createSubmitResponseHandler, type GenUISubmitStatus } from "./submitResponse";
 
 export interface GenUIFenceProps {
@@ -58,6 +60,11 @@ const stateCache = createGenUIStateCache(GENUI_STATE_LRU_SIZE);
 /** @internal Test-only: drops every cached block store (process-wide LRU). */
 export function __resetGenUIStateForTests(): void {
   stateCache.clearAll();
+}
+
+/** @internal Test-only: the LRU keys, for render-purity assertions. */
+export function __genUIStateKeysForTests(): readonly string[] {
+  return stateCache.keys;
 }
 
 /** At most one render per animation frame; the final value always lands. */
@@ -129,8 +136,18 @@ class GenUIErrorBoundary extends Component<BoundaryProps, { error: Error | null 
 export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const inReasoning = useContext(GenUIReasoningContext);
   const throttledCode = useFrameThrottled(code);
-  const parser = useMemo(() => createSpecParser({ caps: CAPS, knownTypes: KNOWN_TYPES }), []);
-  const parsed = useMemo(() => parser.push(throttledCode), [parser, throttledCode]);
+  /**
+   * The parser owns mutable compiler state, so it lives in a ref and runs in a
+   * layout effect - never in render (a discarded render must not advance it).
+   */
+  const parserRef = useRef<SpecParser | null>(null);
+  if (parserRef.current === null) {
+    parserRef.current = createSpecParser({ caps: CAPS, knownTypes: KNOWN_TYPES });
+  }
+  const [parsed, setParsed] = useState<GenUIParseState>({ status: "empty" });
+  useLayoutEffect(() => {
+    setParsed(parserRef.current!.push(throttledCode));
+  }, [throttledCode]);
   const spec =
     parsed.status === "ready" ? parsed.spec : parsed.status === "invalid" ? parsed.lastGood : null;
 
@@ -180,6 +197,29 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     };
   }, [aui, messageId]);
 
+  // Render is pure: it only READS the cache. A miss creates a per-mount local
+  // store that the commit effect adopts into the LRU - so StrictMode or an
+  // aborted render can never mutate (reorder or evict) the shared cache.
+  const localEntry = useMemo(
+    () => (stateKey === null ? null : createGenUIStateEntry()),
+    [stateKey],
+  );
+  const cachedEntry = stateKey === null ? undefined : stateCache.peek(stateKey);
+  const storeEntry = cachedEntry ?? localEntry;
+
+  // Declared BEFORE the seed effect on purpose: seeding must write to the
+  // entry this block actually renders, which only exists in the cache after
+  // the adopt below.
+  useEffect(() => {
+    if (!rendersProvider || stateKey === null || localEntry === null) return;
+    // Commit: the mounted block joins the LRU and is HELD for its lifetime -
+    // other blocks churning the cache can no longer evict it.
+    stateCache.adopt(stateKey, localEntry);
+    stateCache.hold(stateKey);
+    stateCache.sweep();
+    return () => stateCache.release(stateKey);
+  }, [rendersProvider, stateKey, localEntry]);
+
   // Late /state paths merge into this block's store; seeded or edited paths
   // never move again.
   useEffect(() => {
@@ -210,21 +250,6 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         : [catalog.error?.message.slice(0, 400) ?? "Catalog validation failed"]),
     ]);
   }, [isIncomplete, code, spec]);
-
-  // `create` inserts without evicting; the sweep effect below owns eviction, so
-  // an aborted/concurrent render can never reorder or evict other blocks.
-  const storeEntry =
-    stateKey === null || !rendersProvider
-      ? null
-      : (stateCache.peek(stateKey) ?? stateCache.create(stateKey));
-
-  useEffect(() => {
-    if (!rendersProvider || stateKey === null) return;
-    // The MOUNTED block is the most recently used one: without this touch a
-    // long-lived block could age out while other blocks churn the LRU.
-    stateCache.get(stateKey);
-    stateCache.sweep();
-  }, [rendersProvider, stateKey]);
 
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
   const isRunning = useAuiState((s) => s.thread.isRunning);
@@ -274,9 +299,11 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const resetState = (): void => {
     if (stateKey !== null) {
       stateCache.clear(stateKey);
-      // Recreated SEEDED from the spec's declared defaults: the seed effect
-      // above will not re-run (its inputs are unchanged). The entry is new, so
-      // its `submitted` flag is false: an explicit reset allows a fresh submit.
+      // A FRESH entry, adopted immediately: the per-mount local entry in this
+      // render is stale after the clear, and with no spec.state the seed
+      // effect would never replace it. Seeded from the declared defaults.
+      const fresh = createGenUIStateEntry();
+      stateCache.adopt(stateKey, fresh);
       if (spec?.state !== undefined) stateCache.seed(stateKey, spec.state);
     }
     // The previous submit's outcome no longer describes this block.

@@ -4,6 +4,7 @@
  * fence inside a reasoning panel renders plain code.
  */
 import { afterEach, describe, expect, it } from "bun:test";
+import { StrictMode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -14,7 +15,10 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { GenUIReasoningContext } from "@web/features/genui/context.ts";
-import { __resetGenUIStateForTests } from "@web/features/genui/GenUIFence.tsx";
+import {
+  __genUIStateKeysForTests,
+  __resetGenUIStateForTests,
+} from "@web/features/genui/GenUIFence.tsx";
 import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
 
 function TextPart() {
@@ -392,3 +396,26 @@ async function rerender(entry: Mounted, node: React.ReactNode): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 }
+
+describe("render purity", () => {
+  it("mutates the LRU only after commit, once, under StrictMode", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <Scene text={SPEC_TEXT} />
+        </StrictMode>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // StrictMode double-renders and double-mounts; the cache still holds
+    // exactly one entry for the block (render itself never inserts).
+    expect(__genUIStateKeysForTests()).toHaveLength(1);
+    act(() => root.unmount());
+    container.remove();
+  }, 180000);
+});

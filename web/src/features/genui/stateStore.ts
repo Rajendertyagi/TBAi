@@ -49,7 +49,16 @@ export interface GenUIStateCache {
    * Pair with {@link sweep} from an effect so eviction never runs in render.
    */
   create(key: string, initialState?: Record<string, unknown>): GenUIStateEntry;
-  /** Evicts down to capacity. Call from an effect, never from render. */
+  /**
+   * Inserts an entry already created by a render (the per-mount local store),
+   * or returns the one that is cached. Pairs with the commit effect.
+   */
+  adopt(key: string, entry: GenUIStateEntry): GenUIStateEntry;
+  /** Mount-scoped protection: a held key is never swept. Refcounted. */
+  hold(key: string): void;
+  /** Ends one hold; the key becomes evictable again at zero. */
+  release(key: string): void;
+  /** Evicts down to capacity, never a held key. Call from an effect, never render. */
   sweep(): void;
   /** Merge the spec's state defaults into the block store. */
   seed(key: string, specState: Record<string, unknown> | undefined): void;
@@ -63,6 +72,46 @@ export interface GenUIStateCache {
 }
 
 /**
+ * Last value the cache knows for a path, per entry: a difference means an edit.
+ * Module-level because an entry may be built by a render (local store) and
+ * adopted into the cache later - it must carry its tracking with it.
+ */
+const knownValuesByEntry = new WeakMap<GenUIStateEntry, Map<string, unknown>>();
+
+/**
+ * Builds one standalone entry (store + tracking). Not inserted anywhere; the
+ * per-mount local store uses it during render, and `adopt` makes it cached.
+ *
+ * @param initialState Values the store starts with.
+ * @returns The entry.
+ */
+export function createGenUIStateEntry(initialState?: Record<string, unknown>): GenUIStateEntry {
+  const store = createStateStore(initialState ?? {});
+  const entry: GenUIStateEntry = {
+    store,
+    seededPaths: new Set<string>(),
+    editedPaths: new Set<string>(),
+    submitted: false,
+  };
+  const known = new Map<string, unknown>(
+    Object.entries(flattenToPointers(store.getSnapshot() as Record<string, unknown>)),
+  );
+  knownValuesByEntry.set(entry, known);
+  store.subscribe(() => {
+    const current = flattenToPointers(store.getSnapshot() as Record<string, unknown>);
+    for (const [path, value] of Object.entries(current)) {
+      // A path that did not exist before and was not seeded is a user
+      // creation: it must be protected too, or a later /state patch would
+      // overwrite it. Seeded writes record their value in `known` BEFORE the
+      // store update, so they never look like edits.
+      if (!known.has(path) || known.get(path) !== value) entry.editedPaths.add(path);
+      known.set(path, value);
+    }
+  });
+  return entry;
+}
+
+/**
  * Creates the bounded per-block state cache.
  *
  * @param capacity Maximum live stores; the least recently used is evicted.
@@ -70,8 +119,8 @@ export interface GenUIStateCache {
  */
 export function createGenUIStateCache(capacity: number): GenUIStateCache {
   const entries = new Map<string, GenUIStateEntry>();
-  /** Last value this cache knows for a path: a difference means an edit. */
-  const knownValues = new WeakMap<GenUIStateEntry, Map<string, unknown>>();
+  /** Mount holds per key: a held block is never swept. */
+  const holds = new Map<string, number>();
 
   function touch(key: string, entry: GenUIStateEntry): GenUIStateEntry {
     entries.delete(key);
@@ -82,37 +131,18 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
   function ensure(key: string, initialState?: Record<string, unknown>): GenUIStateEntry {
     const existing = entries.get(key);
     if (existing) return touch(key, existing);
-    const store = createStateStore(initialState ?? {});
-    const entry: GenUIStateEntry = {
-      store,
-      seededPaths: new Set<string>(),
-      editedPaths: new Set<string>(),
-      submitted: false,
-    };
-    const known = new Map<string, unknown>(
-      Object.entries(flattenToPointers(store.getSnapshot() as Record<string, unknown>)),
-    );
-    knownValues.set(entry, known);
-    store.subscribe(() => {
-      const current = flattenToPointers(store.getSnapshot() as Record<string, unknown>);
-      for (const [path, value] of Object.entries(current)) {
-        // A path that did not exist before and was not seeded is a user
-        // creation: it must be protected too, or a later /state patch would
-        // overwrite it. Seeded writes record their value in `known` BEFORE the
-        // store update, so they never look like edits.
-        if (!known.has(path) || known.get(path) !== value) entry.editedPaths.add(path);
-        known.set(path, value);
-      }
-    });
+    const entry = createGenUIStateEntry(initialState);
     entries.set(key, entry);
     return entry;
   }
 
   function sweep(): void {
     while (entries.size > capacity) {
-      const oldest = entries.keys().next().value;
-      if (oldest === undefined) break;
-      entries.delete(oldest);
+      // Mount-scoped protection wins over the cap: evict the oldest block that
+      // is not held; if every block is held, keep them all.
+      const victim = [...entries.keys()].find((key) => !holds.has(key));
+      if (victim === undefined) return;
+      entries.delete(victim);
     }
   }
 
@@ -131,10 +161,24 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
       const existing = entries.get(key);
       return existing ?? ensure(key, initialState);
     },
+    adopt(key, entry) {
+      const existing = entries.get(key);
+      if (existing) return existing;
+      entries.set(key, entry);
+      return entry;
+    },
+    hold(key) {
+      holds.set(key, (holds.get(key) ?? 0) + 1);
+    },
+    release(key) {
+      const count = (holds.get(key) ?? 0) - 1;
+      if (count <= 0) holds.delete(key);
+      else holds.set(key, count);
+    },
     sweep,
     seed(key, specState) {
       const entry = ensure(key);
-      const known = knownValues.get(entry);
+      const known = knownValuesByEntry.get(entry);
       const updates: Record<string, unknown> = {};
       for (const [path, value] of Object.entries(flattenToPointers(specState ?? {}))) {
         if (entry.seededPaths.has(path) || entry.editedPaths.has(path)) continue;

@@ -83,6 +83,28 @@ describe("GenUI state cache", () => {
     expect(cache.keys).toEqual(["c", "a"]);
   });
 
+  it("never evicts a held block, and evicts it after release", () => {
+    const cache = createGenUIStateCache(1);
+    cache.ensure("mounted");
+    cache.hold("mounted");
+    cache.hold("mounted");
+    for (let index = 0; index < 3; index += 1) {
+      cache.ensure(`churn_${index}`);
+      cache.sweep();
+    }
+    // Protection wins over the cap.
+    expect(cache.get("mounted")).toBeDefined();
+    cache.release("mounted");
+    // One hold remains: still protected.
+    cache.ensure("after_one");
+    cache.sweep();
+    expect(cache.get("mounted")).toBeDefined();
+    cache.release("mounted");
+    cache.ensure("after_two");
+    cache.sweep();
+    expect(cache.get("mounted")).toBeUndefined();
+  });
+
   it("protects a user-created path that had no prior value", () => {
     const cache = createGenUIStateCache(4);
     const entry = cache.ensure("block");
