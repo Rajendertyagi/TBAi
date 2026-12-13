@@ -31,3 +31,22 @@ Delivered (`tests/dom/genui/genui-durability.test.tsx`, 6 pass):
 - a storage-shaped JSON round trip of an assistant message carrying a `spec` fence is BYTE-IDENTICAL (`JSON.parse(JSON.stringify(...)).content === original`), then renders through the real MarkdownText to the same fingerprint (text + tag multiset) as the original mount. No GenUI-specific field is written or read: the fence is plain text.
 
 NOT delivered, with the reason: the full HTTP-level adapter harness (fake `fetch` storage behind `createThreadHistoryAdapter` + the runtime's format adapter). It needs the adapter's REST routes and a runtime format adapter wired in a test; this session ran out of budget. The JSON round trip above is the storage-format half the adapter carries verbatim.
+
+## Correction (2026-12-14): the adapter round trip is now real, for the APPEND half
+
+The earlier "GenUI history round trip" section overstated its reach: it only did
+`JSON.parse(JSON.stringify(text))` and duplicated a render-equality case. It has
+been removed from `tests/dom/genui/genui-durability.test.tsx`.
+
+Now proven (`tests/dom/genui/genui-history-adapter.test.tsx`, 1 pass, 7 expects)
+by driving the REAL `createThreadHistoryAdapter(...).withFormat(...)`:
+- append POSTs to `/api/conversations/conv-test/messages` (method POST) with the
+  body `{ "message": { id, parent_id, format, content } }`;
+- the persisted `content` decodes back to the exact fence text
+  (`formatAdapter.decode` - the same decode the adapter hands the window
+  controller on load).
+
+NOT proven: the windowed LOAD path (`withFormat().load()`), which is owned by the
+runtime-bound `WindowController` (`loadTip`), so it needs a live chat runtime;
+and the rendered-fingerprint comparison after load (covered separately by the
+reload-identity DOM case).
