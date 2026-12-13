@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { buildRehypePlugins, MarkdownOriginRequiredError } from "@web/config/markdown";
+import {
+  buildRehypePlugins,
+  MarkdownImageHostError,
+  MarkdownOriginRequiredError,
+} from "@web/config/markdown";
 
 /**
  * The pure rehype-chain builder (the allowlist seam).
@@ -10,9 +14,17 @@ import { buildRehypePlugins, MarkdownOriginRequiredError } from "@web/config/mar
  */
 type HardenOptions = Record<string, unknown>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** The harden step's options, validated (never cast) out of the plugin list. */
 function hardenOptions(plugins: ReturnType<typeof buildRehypePlugins>): HardenOptions {
-  const tuple = plugins[3] as unknown as [unknown, HardenOptions];
-  return tuple[1];
+  const entry = plugins[3];
+  if (!Array.isArray(entry)) throw new Error("harden is not a plugin tuple");
+  const options = entry[1];
+  if (!isRecord(options)) throw new Error("harden options are missing");
+  return options;
 }
 
 describe("buildRehypePlugins", () => {
@@ -53,6 +65,17 @@ describe("buildRehypePlugins", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(MarkdownOriginRequiredError);
       expect((error as Error).name).toBe("MarkdownOriginRequiredError");
+    }
+  });
+
+  it("trims hosts and drops empty entries", () => {
+    const options = hardenOptions(buildRehypePlugins([" cdn.example ", "", "   "], "http://x"));
+    expect(options.allowedImagePrefixes).toEqual(["https://cdn.example"]);
+  });
+
+  it("rejects an entry carrying a scheme or a path", () => {
+    for (const bad of ["https://cdn.example", "cdn.example/path", "cdn.example\\x"]) {
+      expect(() => buildRehypePlugins([bad], "http://x")).toThrow(MarkdownImageHostError);
     }
   });
 });

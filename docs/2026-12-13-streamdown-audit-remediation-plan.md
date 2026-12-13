@@ -286,5 +286,7 @@ regressions of the Streamdown migration.
     runs (the single module-global parse cache is thrashed). Decision rule: above
     2x -> report upstream, do NOT re-implement the parser. Recorded; an upstream
     issue on the single-entry cache is the recommended follow-up.
+    The ratio is machine-dependent and parse-only (no rendering, no network):
+    it is evidence, and must NEVER become a gate.
 - **F5 - Acceptance.** No action: the GUI checklist stays user-owned and the two
   OpenCode CI failures are a separate workstream.

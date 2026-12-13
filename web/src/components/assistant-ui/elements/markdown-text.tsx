@@ -218,8 +218,10 @@ const LINK_SAFETY = { enabled: false } as const;
  * markup, which keeps upstream classes and attributes in sync.
  */
 const DefaultCodePart = streamdownDefaultComponents.code;
-const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = (props) => (
-  <DefaultCodePart {...props} />
+const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = ({ className, ...props }) => (
+  // `aui-md-inline-code` is merged on top of the native inline className; the
+  // native component still adds its own styling classes.
+  <DefaultCodePart {...props} className={cn("aui-md-inline-code", className)} />
 );
 
 /**

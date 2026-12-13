@@ -38,6 +38,36 @@ export class MarkdownOriginRequiredError extends Error {
   }
 }
 
+/** Thrown when an image allowlist entry is not a bare host. */
+export class MarkdownImageHostError extends Error {
+  constructor(readonly host: string) {
+    super(`MARKDOWN_IMAGE_HOSTS entry must be a bare host (no scheme, no path): "${host}"`);
+    this.name = "MarkdownImageHostError";
+  }
+}
+
+/**
+ * Normalizes the configured image hosts.
+ *
+ * Entries are trimmed and empties dropped; anything carrying a scheme or a
+ * path is rejected loudly - silently reinterpreting "https://cdn.example/x"
+ * as a host would allow a different origin than the one written.
+ *
+ * @param hosts The configured entries.
+ * @returns Bare host names, in order.
+ * @throws {MarkdownImageHostError} for an entry with a scheme or path.
+ */
+export function normalizeImageHosts(hosts: readonly string[]): string[] {
+  const normalized: string[] = [];
+  for (const raw of hosts) {
+    const host = raw.trim();
+    if (host === "") continue;
+    if (/[:/\\]/.test(host)) throw new MarkdownImageHostError(raw);
+    normalized.push(host);
+  }
+  return normalized;
+}
+
 /**
  * The rehype chain for chat markdown.
  *
@@ -61,7 +91,7 @@ export function buildRehypePlugins(
   hosts: readonly string[],
   origin: string | null,
 ): NonNullable<StreamdownProps["rehypePlugins"]> {
-  const allowedImagePrefixes = hosts.map((host) => `https://${host}`);
+  const allowedImagePrefixes = normalizeImageHosts(hosts).map((host) => `https://${host}`);
   if (allowedImagePrefixes.length > 0 && origin === null) throw new MarkdownOriginRequiredError();
   // `defaultRehypePlugins` is typed as Record<string, Pluggable>, which erases
   // the `[plugin, options]` tuple of `harden`; read it back to override only

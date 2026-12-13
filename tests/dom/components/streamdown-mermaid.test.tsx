@@ -204,6 +204,20 @@ describe("mermaid renderer streaming guards", () => {
     fake.pending.get(atLimit)?.resolve({ svg: "<svg>ok</svg>" });
     await flush();
   }, 30000);
+
+  it("prefers the size notice over the skeleton while still incomplete", async () => {
+    // Deliberate precedence: an oversized fence can never become renderable,
+    // no matter how the stream ends, so telling the reader now beats a skeleton
+    // that would wait for a close that changes nothing.
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const oversized = `graph TD;\n${"A-->B;\n".repeat(9000)}`;
+    const { container } = await mount(renderer(oversized, true, loadPlugin));
+    await flush();
+    expect(fake.calls).toEqual([]);
+    expect(container.querySelector('[data-slot="mermaid-too-large"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="streamdown-mermaid-loading"]')).toBeNull();
+  }, 30000);
 });
 
 /** Immediate-resolve fake recording every config handed to getMermaid. */

@@ -234,6 +234,12 @@ describe("code dispatcher through MarkdownText", () => {
     expect(container.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe(
       "useState",
     );
+    // The documented slot composes the native markup and merges our class.
+    expect(
+      container
+        .querySelector('[data-streamdown="inline-code"]')
+        ?.classList.contains("aui-md-inline-code"),
+    ).toBe(true);
     expect(container.querySelector('[data-streamdown="code-block"]')).toBeNull();
     expect(container.querySelector(".aui-code-truncated")).toBeNull();
   }, 30000);

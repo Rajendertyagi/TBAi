@@ -12,6 +12,10 @@
  * Decision rule (docs/2026-12-13-streamdown-audit-remediation-plan.md):
  * interleaved total within 2x of sequential -> document and accept;
  * above -> report upstream instead of re-implementing the parser.
+ *
+ * The ratio is a MACHINE-DEPENDENT, PARSE-ONLY figure (no rendering, no
+ * network, one corpus on one machine). It is evidence for a regression check
+ * and for the upstream report - it must NEVER become a pass/fail gate.
  */
 import { parseMarkdownIntoBlocks } from "streamdown";
 
