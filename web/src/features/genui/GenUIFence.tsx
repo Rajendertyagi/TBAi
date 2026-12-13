@@ -293,42 +293,31 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   }, [isIncomplete, code, throttledCode, spec]);
 
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
-  const isRunning = useAuiState((s) => s.thread.isRunning);
-  const isSendDisabled = useAuiState((s) => s.thread.isSendDisabled);
-  const isOffline = useAvailabilityStore((s) => s.status === "offline");
   const [submitStatus, setSubmitStatus] = useState<GenUISubmitStatus>({ kind: "idle" });
-  /**
-   * Live gate values. `ActionProvider` keeps the handlers from its first
-   * render, so the handler must read current state through a ref instead of
-   * closing over it - otherwise a run that settled later still looks active.
-   */
   /** Latest spec for the handler (ActionProvider keeps the first handler). */
   const submitSpec = useRef(spec);
   submitSpec.current = spec;
-  const submitGate = useRef({ isRunning, isSendDisabled, isOffline });
-  submitGate.current = { isRunning, isSendDisabled, isOffline };
   const handlers = useMemo(
     () => ({
       submitResponse: async (params: Record<string, unknown> | undefined) => {
         // Idempotency is BLOCK-scoped: the LRU entry survives a fence remount
         // (and Reset State drops it deliberately, allowing a fresh submit).
         if (storeEntry?.submitted) return;
-        // validateForm does not block the next action: enforce the checks
-        // over the same snapshot the form renders before appending anything.
-        const currentSpec = submitSpec.current;
-        if (currentSpec !== null) {
-          const errors = validationErrors(currentSpec, storeEntry?.store.getSnapshot() ?? {});
-          if (errors.length > 0) {
-            setSubmitStatus({
-              kind: "error",
-              message: `Fix the form first: ${errors.join("; ")}`,
-            });
-            return;
-          }
-        }
+        // Gates are read LIVE here, never from a render-captured ref: an event
+        // that changed the runtime (or availability) before React re-rendered
+        // must still be honoured by the click that follows it.
+        const thread = aui.thread.getState();
         await createSubmitResponseHandler({
           aui,
-          ...submitGate.current,
+          isRunning: thread.isRunning,
+          isSendDisabled: thread.isSendDisabled,
+          isOffline: useAvailabilityStore.getState().status === "offline",
+          // Validation runs INSIDE the handler, after its runtime gates.
+          validate: () => {
+            const currentSpec = submitSpec.current;
+            if (currentSpec === null) return [];
+            return validationErrors(currentSpec, storeEntry?.store.getSnapshot() ?? {});
+          },
           onStatus: (status) => {
             if (status.kind === "sent" && storeEntry) storeEntry.submitted = true;
             setSubmitStatus(status);

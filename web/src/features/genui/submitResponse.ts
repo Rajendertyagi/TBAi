@@ -66,6 +66,19 @@ function formatValue(value: unknown): string {
  */
 export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
   const errors: string[] = [];
+  /** JSON Pointer, decoding ~1 -> / and ~0 -> ~. */
+  const readPointer = (pointer: string): unknown =>
+    pointer
+      .split("/")
+      .filter((part) => part !== "")
+      .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"))
+      .reduce<unknown>(
+        (node, part) =>
+          node !== null && typeof node === "object"
+            ? (node as Record<string, unknown>)[part]
+            : undefined,
+        stateModel,
+      );
   for (const [key, element] of Object.entries(spec.elements)) {
     const checks = element.props.checks;
     if (!Array.isArray(checks) || checks.length === 0) continue;
@@ -74,22 +87,28 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
       continue;
     }
     const raw = expression as Record<string, unknown>;
-    const path = typeof raw.$bindState === "string" ? raw.$bindState : raw.$item;
-    if (typeof path !== "string") continue;
-    const value = path
-      .split("/")
-      .filter((part) => part !== "")
-      .reduce<unknown>(
-        (node, part) =>
-          node !== null && typeof node === "object"
-            ? (node as Record<string, unknown>)[part]
-            : undefined,
-        stateModel,
-      );
+    // Same binding kinds the renderer resolves: absolute state pointers.
+    // `$item` / `$bindItem` are RELATIVE to a repeat item scope this action
+    // does not have, and resolving them against the global model would read
+    // undefined and falsely block a filled row - so they are skipped (no
+    // block) rather than mis-resolved. The renderer's own field validation
+    // still shows their errors inline.
+    const path =
+      typeof raw.$bindState === "string"
+        ? raw.$bindState
+        : typeof raw.$state === "string"
+          ? raw.$state
+          : null;
+    if (path === null) continue;
+    const value = readPointer(path);
     for (const candidate of checks) {
       if (candidate === null || typeof candidate !== "object") continue;
       const check = candidate as Record<string, unknown>;
       if (typeof check.type !== "string") continue;
+      // `enabled` visibility (when present) is honoured cheaply: a disabled
+      // check is not run.
+      const enabled = check.enabled;
+      if (enabled !== undefined && enabled !== true) continue;
       const validationCheck: ValidationCheck = {
         type: check.type,
         message: typeof check.message === "string" ? check.message : check.type,
@@ -142,6 +161,11 @@ export interface SubmitResponseOptions {
   readonly isOffline: boolean;
   /** Receives the outcome for the inline status. */
   readonly onStatus: (status: GenUISubmitStatus) => void;
+  /**
+   * Field errors that block the send, checked AFTER the runtime gates so an
+   * offline/running reason always wins. Omitted = no validation.
+   */
+  readonly validate?: () => string[];
 }
 
 /**
@@ -174,6 +198,13 @@ export function createSubmitResponseHandler(options: SubmitResponseOptions) {
     }
     if (isSendDisabled) {
       onStatus({ kind: "blocked", reason: "This thread cannot accept a message right now." });
+      return;
+    }
+    // Validation LAST: a blocked thread reports why it is blocked, not a form
+    // complaint the user cannot act on yet.
+    const fieldErrors = options.validate?.() ?? [];
+    if (fieldErrors.length > 0) {
+      onStatus({ kind: "error", message: `Fix the form first: ${fieldErrors.join("; ")}` });
       return;
     }
     const text = serializeResponse(params);

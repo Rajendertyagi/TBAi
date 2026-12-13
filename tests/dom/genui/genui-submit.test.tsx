@@ -131,10 +131,13 @@ function element(type: string, props: Record<string, unknown> = {}, children: st
   return { type, props, children };
 }
 
-function fence(elements: Record<string, unknown>): string {
+function fence(elements: Record<string, unknown>, state?: Record<string, unknown>): string {
   const lines = ['{"op":"add","path":"/root","value":"main"}'];
   for (const [key, value] of Object.entries(elements)) {
     lines.push(`{"op":"add","path":"/elements/${key}","value":${JSON.stringify(value)}}`);
+  }
+  if (state !== undefined) {
+    lines.push(`{"op":"add","path":"/state","value":${JSON.stringify(state)}}`);
   }
   return ["```spec", ...lines, "```"].join("\n");
 }
@@ -330,7 +333,7 @@ describe("GenUI submitResponse (Phase 4B)", () => {
         value: { $bindState: "/email" },
         label: "Email",
         name: "invalid-email",
-        checks: [{ type: "required", message: "Email is required" }],
+        checks: [{ type: "minLength", args: { min: 5 }, message: "At least 5 characters" }],
       }),
       send: {
         ...element("Button", { label: "Send", variant: "outline" }),
@@ -345,6 +348,13 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     const entry = await mountText(text);
     expect(await waitFor(() => sendButton(entry.container) !== undefined)).toBe(true);
 
+    const input = entry.container.querySelector<HTMLInputElement>("input[name='invalid-email']")!;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    // NON-empty but invalid: the guard must not be the empty gate.
+    await act(async () => {
+      setter?.call(input, "abc");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     await act(async () => {
       sendButton(entry.container)?.click();
     });
@@ -354,16 +364,63 @@ describe("GenUI submitResponse (Phase 4B)", () => {
         () => entry.container.querySelector('[data-genui-submit-status="error"]') !== null,
       ),
     ).toBe(true);
-    expect(entry.container.textContent).toContain("Email is required");
+    expect(entry.container.textContent).toContain("At least 5 characters");
     expect(appended).toEqual([]);
 
+    // Offline + invalid reports the OFFLINE reason (runtime gates first).
+    useAvailabilityStore.setState({ status: "offline" });
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(
+      await waitFor(
+        () => entry.container.querySelector('[data-genui-submit-status="blocked"]') !== null,
+      ),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("offline");
+    useAvailabilityStore.setState({ status: "online" });
+
     // A valid value lets exactly one through.
-    const input = entry.container.querySelector<HTMLInputElement>("input[name='invalid-email']")!;
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
       setter?.call(input, "a@b.c");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+  }, 180000);
+
+  it("does not falsely block a repeated row's item-bound required field", async () => {
+    // $bindItem is repeat-relative: resolving it against the global model
+    // would read undefined and block a filled row. The checks are skipped
+    // for item-relative bindings (recorded reason), never mis-resolved.
+    const text = fence(
+      {
+        main: element("Stack", {}, ["rows", "send"]),
+        rows: {
+          ...element("Stack", {}, ["row"]),
+          repeat: { statePath: "/rows", key: "id" },
+        },
+        row: element("Input", {
+          value: { $bindItem: "name" },
+          label: "Row",
+          name: "repeat-row",
+          checks: [{ type: "required", message: "Row name is required" }],
+        }),
+        send: {
+          ...element("Button", { label: "Send", variant: "outline" }),
+          on: {
+            press: { action: "submitResponse", params: { fields: { Rows: { $state: "/rows" } } } },
+          },
+        },
+      },
+      { rows: [{ id: "r1", name: "first" }] },
+    );
+    const entry = await mountText(text);
+    expect(
+      await waitFor(() => entry.container.querySelector("input[name='repeat-row']") !== null),
+    ).toBe(true);
     await act(async () => {
       sendButton(entry.container)?.click();
     });
