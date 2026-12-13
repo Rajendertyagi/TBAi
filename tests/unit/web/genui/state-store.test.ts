@@ -66,7 +66,7 @@ describe("GenUI state cache", () => {
     expect(blockStateKey("msg_a", "fence:0")).toBe("msg_a:fence:0");
   });
 
-  it("render-safe reads and inserts never evict; sweep does", () => {
+  it("render-safe reads and inserts never evict; the sweep touches the mounted key", () => {
     const cache = createGenUIStateCache(2);
     cache.ensure("a");
     cache.ensure("b");
@@ -76,9 +76,11 @@ describe("GenUI state cache", () => {
     // A render-time insert must not evict another block.
     cache.create("c");
     expect(cache.size).toBe(3);
-    // Eviction is deferred to the effect.
+    // The mounted block is touched from the sweep effect, so it is MRU...
+    cache.get("a");
     cache.sweep();
-    expect(cache.keys).toEqual(["b", "c"]);
+    // ...and the untouched one is the one evicted.
+    expect(cache.keys).toEqual(["c", "a"]);
   });
 
   it("protects a user-created path that had no prior value", () => {

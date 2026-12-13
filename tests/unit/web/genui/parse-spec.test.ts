@@ -176,6 +176,18 @@ describe("incremental streaming", () => {
       expect(unknown.lastGood?.root).toBe("main");
     }
   });
+
+  it("keeps a mixed spec ready and warns about the unknown type", () => {
+    const strict = createSpecParser({ caps: CAPS, knownTypes: new Set(["Card"]) });
+    const state = strict.push(
+      '{"root":"main","elements":{"main":{"type":"Card","props":{},"children":["m"]},"m":{"type":"Mystery","props":{}}}}',
+    );
+    expect(state.status).toBe("ready");
+    if (state.status === "ready") {
+      expect(state.warnings.map((warning) => warning.code)).toContain("unknown-type");
+      expect(state.spec.root).toBe("main");
+    }
+  });
 });
 
 describe("caps", () => {

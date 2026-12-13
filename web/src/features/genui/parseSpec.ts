@@ -294,7 +294,7 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
         if (knownTypes.has(element.type)) knownCount += 1;
         else
           unknown.push({
-            code: "unsupported-format",
+            code: "unknown-type",
             message: `Element "${key}" has unknown type "${element.type}"`,
           });
       }

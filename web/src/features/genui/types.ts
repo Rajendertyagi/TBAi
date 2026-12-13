@@ -16,6 +16,7 @@ export type GenUIDiagnosticCode =
   | "oversized-source"
   | "too-many-elements"
   | "unsupported-format"
+  | "unknown-type"
   | "unknown-prop";
 
 /** One structured, Spec-specific diagnostic (never a raw parser error). */

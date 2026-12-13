@@ -61,7 +61,8 @@ import { ComposerAlerts } from "./composer/ComposerAlerts";
  * turn, so the active state must be visible in the composer bar - and one
  * click turns it off without reopening the paperclip menu.
  */
-function GenUiChip() {
+/** Exported for the DOM suite: the visible ON state of the GenUI toggle. */
+export function GenUiChip() {
   const enabled = useGenUiToggleStore((state) => state.enabled);
   const toggle = useGenUiToggleStore((state) => state.toggle);
   if (!enabled) return null;

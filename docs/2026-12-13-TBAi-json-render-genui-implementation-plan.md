@@ -274,7 +274,7 @@ Keep catalog, registry, handlers and functions as module constants or `useMemo`-
 
 The provider and renderer must have stable identity for a block. New stream patches must update the same spec without resetting user-edited form values or tab selections. Scope each store to one block; never share it across messages, threads or hosts.
 
-Per-block state uses `createStateStore(spec.state)` from `@json-render/core` (built in at 0.24.0 - no extra package). Keep each store in a small in-memory LRU keyed by conversation/message/block and pass it as `store`, so a virtualized remount restores form state instead of wiping it. The LRU capacity is the config constant `GENUI_STATE_LRU_SIZE` beside the other GenUI caps in `web/src/config/markdown.ts`; it is bounded and cleared with its message, and it is UI state, never persisted conversation content.
+Per-block state uses `createStateStore(spec.state)` from `@json-render/core` (built in at 0.24.0 - no extra package). Keep each store in a small in-memory LRU keyed by host/conversation/message/block (§10A item 1) and pass it as `store`, so a virtualized remount restores form state instead of wiping it. The LRU capacity is the config constant `GENUI_STATE_LRU_SIZE` beside the other GenUI caps in `web/src/config/markdown.ts`; it is bounded and cleared with its message, and it is UI state, never persisted conversation content.
 
 Seeding is not one-shot. `/state/*` patches typically arrive after `/root` and `/elements`, and controlled mode ignores `initialState`, so a store created on an LRU miss would silently drop streamed defaults. Each LRU entry keeps a `seededPaths: Set<string>`; on every spec change, flatten `spec.state` with `flattenToPointers` and call `store.update(...)` only for newly arrived paths the user has not edited.
 
@@ -435,7 +435,7 @@ Support and test these states:
 - Stream is aborted/interrupted: preserve whatever valid UI has arrived and do not invent completion; retry should follow the existing TBAi run recovery behavior.
 - Malformed/incomplete spec while streaming: keep rendering the last valid spec with a subtle "Building UI..." indicator; never flash an error or blank. On settle, keep the last good tree rendered, surface schema warnings in the Raw view, and show the raw/error view only when parsing failed or a render crash was caught (§7.5).
 
-**Claim rule (authoritative, corrected 2026-12-12):** strict validation on every tick would kill progressive streaming. While streaming, render as soon as `root` exists, `elements[root]` exists, and every RECEIVED element's `type` is known to the catalog (definitions + registry). Do not run `validateSpec()`/`catalog.validate()` per tick - `root` normally lists children that have not streamed yet, so the block would stay raw JSON until the last line.
+**Claim rule (authoritative, corrected 2026-12-12):** strict validation on every tick would kill progressive streaming. While streaming, render as soon as `root` exists, `elements[root]` exists, and at least ONE received element's `type` is known to the catalog (definitions + registry) - unknown types still render through the readable fallback and are reported as warnings, never blocking the block. Do not run `validateSpec()`/`catalog.validate()` per tick - `root` normally lists children that have not streamed yet, so the block would stay raw JSON until the last line.
 
 **On settle:** run `autoFixSpec(spec, { lossy: false })` (the default is lossy `true`; pass `false` for the lossless-only pass), then `validateSpec()` and `catalog.validate()` and SURFACE any warnings in the Raw view. Do not block rendering on schema warnings - fall back to the raw/error view only when parsing fails or the error boundary catches a render crash.
 
@@ -569,7 +569,7 @@ If the LRU does not cover a real case, extend the same bounded store - do not ad
 
 ## 10. Implementation phases
 
-All phases below are future implementation work. None are authorized by this document alone.
+All phases below are future implementation work. None are authorized by this document alone. Independent-audit remediation for the implemented GenUI surface is in §10A.
 
 ### Phase 0 — Compatibility spike and registry verification
 
@@ -666,7 +666,7 @@ Tasks:
 1. Add the readable unknown-component fallback.
 2. Add the block error boundary (reset on rawCode) and logging.
 3. Add the compact toolbar: UI/Raw, Copy Spec, Reset State.
-4. Add the per-block state LRU keyed by conversation/message/block; prove remount restoration.
+4. Add the per-block state LRU keyed by host/conversation/message/block (§10A item 1); prove remount restoration.
 5. Verify pre-parse caps degrade to the raw view with Copy Spec.
 6. Verify responsive/theme behavior of the component gallery.
 7. Add DOM tests through `MarkdownText`.
@@ -733,6 +733,118 @@ Tasks:
 
 ---
 
+## 10A. GenUI independent-audit remediation (2026-12-13)
+
+Independent audit of the implemented GenUI surface, not Phase 0. Each item is one small commit in the phase named at the end, with its test in the same commit. Locations were re-checked against the tree on 2026-12-13.
+
+### 1. P2 - LRU key omits conversation/host identity
+
+- **Location:** `web/src/features/genui/stateStore.ts:17-19` (`blockStateKey`), consumed at `web/src/features/genui/GenUIFence.tsx:141-143`.
+- **Fix:** extend the key to `blockStateKey(hostId, conversationId, messageId, identity)` -> `${hostId}:${conversationId}:${messageId}:${identity}`. The collision fix is a PER-PROVIDER host id, created once per `AssistantRuntimeProvider` instance (WeakMap keyed by the runtime object, or a context value) so it survives remounts inside one host but differs between hosts. The conversation id source is the existing `resolveThreadConversationId` (`web/src/lib/thread-conversation-id.ts`) fed from `useAuiState((s) => s.threadListItem)` - the same source `DirectViewportBridge` and `runtime.ts:344-347` use; no new identity concept.
+- **Alternative considered:** one cache instance per host (cleaner isolation, but it moves the cache out of module scope and needs context plumbing); a conversation-only key (fails when the same thread is shown in two hosts).
+- **Product note:** isolating the SAME message per host is a choice, not an inevitability - sharing state between two views of one conversation could be desirable. Isolation wins here because a hidden submit must not flip another pane's submitted flag; revisit only with an explicit UX decision.
+- **Acceptance test:** in `tests/dom/genui/genui-durability.test.tsx`, mount the SAME message id in two hosts, edit in A, assert B is unchanged, submit in A, assert B's submitted flag is still false. The current two-host test uses different message ids and is vacuous for this bug.
+- **Risk:** a host id that changes on remount loses form state. Derive it once per provider and add a remount assertion.
+- **Ordering:** Phase 5, one commit.
+
+### 2. P2 - Settle validation can run on stale parser output
+
+- **Location:** `GenUIFence.tsx:131-133` parses `throttledCode`; the settle effect at `:196-201` compares and records `code`.
+- **Fix:** gate the pass on the parsed source: run only when `throttledCode === code && !isIncomplete`, record `settledSource.current = throttledCode`, and add `throttledCode` to the effect deps. Ensure the throttle flushes the final value on completion.
+- **Alternative considered:** a separate unthrottled parse on settle (correct, but it duplicates parsing and can disagree with the rendered spec).
+- **Acceptance test:** a final chunk containing a validation issue arrives while the throttle is mid-flight and completion follows; assert exactly one settle pass runs on the FINAL source (`throttledCode === code`), the Raw view shows that source's diagnostics, and a later change still triggers a new pass.
+- **Risk:** if the throttle never emits the final value, settle never runs - assert the flush.
+- **Ordering:** Phase 3, one commit.
+
+### 3. P2 - Parser diagnostics not surfaced
+
+- **Location:** `GenUIFence.tsx:289-315` (`rawView` renders only `parsed.errors` and `settleWarnings`); `parseSpec.ts:257-265` already returns `warnings`, `unused` and `dropped`.
+- **Fix:** in the Raw view, render the ready-state diagnostics separately from settle warnings: normalized/unknown props (`warnings`), unused element keys (`unused`) and the dropped-patch count. Cap the list and show a remainder count.
+- **Alternative considered:** console-only logging (rejected: the user cannot see or fix it).
+- **Acceptance test:** through the actual fence UI, cover all three lists: an unknown prop (e.g. `Card.titel`) for `warnings`, an invalid JSONL line for the dropped-patch count, and an orphan element for `unused`. A clean spec shows none.
+- **Risk:** noisy output on large specs - the cap handles it.
+- **Ordering:** Phase 3, one commit.
+
+### 4. P2 - Direct toggle is global and sticky
+
+- **Location:** `web/src/features/chat/state/genUiToggle.ts:18-22`, read at `web/src/runtime.ts:30` and `web/src/components/Composer.tsx:15`.
+- **Decision (recommended): scope per conversation.** Keep `Record<conversationId, boolean>` (a draft key before the first send), default off. Reason: the guidance is a per-send system-prompt cost - 25,528 characters, measured - and a global sticky flag silently taxes unrelated chats. UI wording: "GenUI guidance (this chat)" with the tooltip "Adds the component catalog to this conversation's system prompt".
+- **Alternative considered:** keep it global, rename it "GenUI guidance (all Direct chats)" and persist it. Simpler, but the cost follows the user into every later conversation.
+- **Acceptance test:** enable in conversation A, send in B, and assert at the request boundary that B's outgoing `/api/chat` body has `genui !== true` (the field validated in `src/lib/validation.ts:61-63` and read in `src/routes/chat/validate-and-resolve.ts:84`); the lower-level guard remains `composeLayerAInstructions` output (`tests/unit/context/layer-a-genui.test.ts`). Return to A and assert it is still on for the session.
+- **Risk:** re-enabling per chat is friction - the tooltip explains the cost.
+- **Ordering:** Phase 2, one commit.
+
+### 5. P3 - Clipboard failure is unhandled
+
+- **Location:** `GenUIFence.tsx:261-265` (`copySpec`).
+- **Fix:** handle both a missing clipboard and a rejected `writeText`: `.then` -> copied, `.catch` -> a visible "Copy failed" state (destructive text, reset on the same timeout). Never swallow the rejection.
+- **Alternative considered:** a hidden textarea + `execCommand("copy")` fallback (legacy, not worth it).
+- **Acceptance test:** cover BOTH branches - mock `navigator.clipboard.writeText` to reject, click Copy Spec, assert the failure state; then remove `navigator.clipboard` entirely and assert the same visible failure (a `.catch` alone never runs on the short-circuited optional chain); assert no failure state when the write resolves.
+- **Risk:** timer flakiness - use fake timers or `waitFor`.
+- **Ordering:** Phase 3, one commit.
+
+### 6. P3 - Settle warnings survive a source change (pre-existing)
+
+- **Location:** `GenUIFence.tsx:195-212` - `settleWarnings` is replaced only when the next pass runs; the `settledSource`/`isIncomplete` early returns can leave the previous source's warnings visible.
+- **Fix:** clear `settleWarnings` immediately when `code` changes (a small effect on `code`, or clear before the early returns), so warnings always describe the current source.
+- **Alternative considered:** keying the warnings by source and rendering only on a match (equivalent, more state).
+- **Acceptance test:** render source A with a warning, change to source B (clean or still throttled), assert A's warning is gone before B's settle pass completes; B's pass then shows only B's warnings.
+- **Risk:** an extra render per delta - clear only when the source actually changed.
+- **Ordering:** Phase 3, one commit (with item 2).
+
+### 7. P2 - Form validation does not block submission
+
+- **Location:** `web/src/features/genui/submitResponse.ts:108-133` (`createSubmitResponseHandler` only trims empty fields via `serializeResponse`); the surface renders validation but does not gate on it. json-render's docs warn that `validateForm` does not prevent the next action from submitting.
+- **Fix:** the handler enforces validation before appending: read the validation result the surface already computes (or run the catalog checks over the bound values) and, while invalid, set `onStatus({ kind: "error", message: ... })` with the field errors and return without calling `thread().append()`. Keep the existing empty/running/offline/send-disabled gates first.
+- **Alternative considered:** rely on the UI disabling the submit button - not sufficient: a generated spec can wire any button to the action, and keyboard/programmatic submits bypass a disabled visual.
+- **Acceptance test:** an invalid form (bad email in an `Input` with `checks`) appends NO user message and shows the inline error; a valid one appends exactly one. Count `thread().append` calls, not just the status.
+- **Risk:** validation state may be stale at submit; read it synchronously from the same store snapshot the form renders.
+- **Ordering:** Phase 4B, one commit.
+
+### 8. P2 - GenUI guidance not snapshotted per logical send
+
+- **Location:** `web/src/runtime.ts:505` reads the live `useGenUiToggleStore.getState().enabled`, while the per-send snapshot (`sendKey`, around `:455`) already fixes provider/model/reasoning/operation.
+- **Fix:** include the GenUI flag in the same per-send configuration snapshot, so continuation requests reuse the value captured at send time.
+- **Alternative considered:** freeze the toggle in the composer - it still races with continuations triggered outside the composer.
+- **Acceptance test:** send with GenUI on, toggle it off, let a continuation request fire, and assert the continuation body still carries `genui: true` (and the reverse).
+- **Risk:** a stale snapshot across a genuinely new send; key it by the existing `sendKey` so a new send re-reads.
+- **Ordering:** Phase 2, one commit.
+
+### 9. P2 - Mutable work during render
+
+- **Location:** `GenUIFence.tsx:133` (`parser.push(throttledCode)` inside `useMemo`) and `:220-221` (`stateCache.ensure()/get()` during render, mutating the module LRU).
+- **Fix:** make render idempotent: move `parser.push` to a ref updated in a layout effect (or use an immutable parse of the throttled source), and make LRU access pure during render - read-only `get` in render, `ensure` in an effect (the provider mounts after commit anyway).
+- **Alternative considered:** prove safety under StrictMode double-render, interrupted rendering and remount. Prefer the redesign; the proof is brittle and does not fix double mutation.
+- **Acceptance test:** mount under StrictMode and assert one UI result and one parser advance; mount a fence that unmounts before commit and assert no LRU entry was created.
+- **Risk:** a layout-effect parse adds one frame of latency; acceptable for a fence block.
+- **Ordering:** Phase 2, one commit.
+
+### 10. P2 - Submission reports success before transport success
+
+- **Location:** `submitResponse.ts:127-133` sets `{ kind: "sent" }` right after `thread().append()` (which returns void); `GenUIFence.tsx:245` flips the block's `submitted` flag and `:375` shows "Response sent.".
+- **Fix:** word it as "added to conversation", not sent; subscribe to the thread's send error the way the composer does and clear/mark the block failed when the runtime reports one. Keep block-level idempotency (no duplicate append on retry).
+- **Alternative considered:** await a transport promise - `append()` does not expose one in this AUI version, so the error subscription is the available signal.
+- **Acceptance test:** force a send error after append; assert the UI shows a failure state and the submitted flag is cleared (or marked failed), and that retrying appends once, not twice.
+- **Risk:** thread error state may also describe a previous run; match it to the append's operation/time window.
+- **Ordering:** Phase 4B, one commit.
+
+### 11. P3 - Repeat runtime budget
+
+- **Location:** the live render path (no `evaluateStaticSpec` limits applied) and `repeat` in `@json-render/react`, which maps the whole array into elements.
+- **Fix:** cap rendered repeat items with the config constant `GENUI_MAX_REPEAT_ITEMS` (beside the other caps in `web/src/config/markdown.ts`) and show a visible "showing first N of M" note; alternatively enforce the item budget at parse time so an oversized spec degrades to the Raw view.
+- **Alternative considered:** rely on the source caps only - they bound the text, not the mounted element count after `repeat` expansion.
+- **Acceptance test:** a 500-item array renders at most N items with the note, and no more than N item components mount.
+- **Risk:** legitimate large tables lose rows - the note and the Raw view keep the data accessible.
+- **Ordering:** Phase 3, one commit.
+
+### Record corrections
+
+- **Phase 1 status:** restate as "accepted with documented open items". The earlier "PERFECT" wording overstated it: only 12/36 components have examples, and the browser gallery remains open. History elsewhere is not rewritten.
+- **Stale open item removed:** "Copy/Reset DOM cases" is closed - both exist at `tests/dom/genui/genui-surface.test.tsx:294` (Reset State) and `:318` (Copy Spec).
+- **Line 1091:** verified at character level - it already contains U+00A7 twice ("§4.2, §13"). The display drops the glyph; inserting it again would duplicate it, so no text change was made.
+
+---
+
 ## 11. Test and acceptance matrix
 
 | Area | Required cases | Expected result |
@@ -795,7 +907,7 @@ This is the expected change surface, subject to exact ownership checks during im
 | `.opencode/skills/genui/SKILL.md` | Project skill that delivers the same catalog-generated guidance on demand in OpenCode/Code mode; never per-turn. |
 | `web/src/features/genui/urlPolicy.ts` | Origin/URL policy used by the Image, Avatar and Link registry wrappers. |
 | `web/src/features/genui/parseSpec.ts` | Forgiving multi-format spec parser (JSONL patches, flat/nested JSON via `nestedToFlat`, bare `{elements}`), trailing-line tolerance, pre-parse size caps, last-valid merge and last-good result. |
-| `web/src/features/genui/stateStore.ts` | Per-block `createStateStore(spec.state)` instances with `seededPaths`, in a bounded in-memory LRU keyed by conversation/message/block. |
+| `web/src/features/genui/stateStore.ts` | Per-block `createStateStore(spec.state)` instances with `seededPaths`, in a bounded in-memory LRU keyed by host/conversation/message/block (§10A item 1). |
 | `web/src/features/genui/GenUIFence.tsx` | Stable per-block provider, spec renderer, per-frame patch batching, last-good state, display-only salvage policy, error boundary (resets on rawCode), compact toolbar (UI/Raw, Copy Spec, Reset State), reasoning plain-code gate and fallback state. |
 | `web/src/config/markdown.ts` | GenUI source caps and `GENUI_STATE_LRU_SIZE` beside the existing Mermaid caps. |
 | `web/src/components/assistant-ui/elements/streamdownRenderers.ts` | Register `streamdownGenUI` for the reserved `spec`/`ui-spec` fences; the single carrier for both chat modes. |
@@ -817,7 +929,7 @@ Avoid scattering GenUI-specific logic into the composer, generic tool renderers,
 | Fence claiming | A custom fence renderer intercepts Markdown code blocks. | Claim only `spec`/`ui-spec`; DOM tests prove `json`/`jsonl` still render as code. |
 | Parser format ambiguity | JSONL, flat JSON, nested JSON and bare `{elements}` can overlap. | One parser owner (`parseSpec.ts`) with ordered detection and unit tests per format. |
 | OpenCode Markdown divergence | OpenCode may render through a different pipeline. | Verify the shared Streamdown registry in Phase 6; fix the shared layer, never add a second pipeline. |
-| Per-block state LRU | Form state can be lost on remount, or the LRU can grow unbounded. | Bounded LRU keyed by conversation/message/block, cleared with the message; remount tests. |
+| Per-block state LRU | Form state can be lost on remount, or the LRU can grow unbounded. | Bounded LRU keyed by host/conversation/message/block (§10A item 1), cleared with the message; remount and two-host tests. |
 | Form submission during busy/offline states | A generated button must not bypass current composer controls. | Reuse the established AUI thread append flow and existing sendability guards. |
 | Package styling differs from TBAi primitives | Package components are bundled implementations, not TBAi's own components. | Verify tokens and visual quality; add limited TBAi wrappers only where needed. |
 | Bundle/dependency growth | shadcn brings several packages and overlays/carousel support. | Inspect production bundle and resolved tree; keep one package set and avoid extra chart/3D libraries in v1. |
@@ -1032,7 +1144,19 @@ Supersedes the "Phase 0 tasks are unchanged" line above.
 
 1. **test:dom count:** the Phase 0 evidence doc's stale 975 is corrected to the measured **976 pass / 0 fail across 114 files** (`bun run test:dom`).
 2. **`src/shared` ownership:** recorded as an ADR in `docs/decisions.md`. Import direction is `@shared/*` for web code (`web/tsconfig.json` paths + the matching Vite alias) and `@/shared/*` for the backend - no relative escapes.
-3. **Prompt size:** �4.2, �13 and the kept-items note now say **25,528 characters (measured)** instead of ~15.4 KB.
+3. **Prompt size:** §4.2, §13 and the kept-items note now say **25,528 characters (measured)** instead of ~15.4 KB.
 4. **Phase 0 task 13 (URL policy wrappers) moved to Phase 1 task 3:** it is product code. Phase 0 now has 16 tasks.
 5. **Exit criteria wording:** the submit bridge's append path is deferred to Phase 4B; the existing composer tests cover `aui.thread().append(...)`. It is no longer described as proven.
 6. **Clean install and gates:** `bun install --frozen-lockfile`, `bun run format:check` and `bun run test:locations` results are recorded in `docs/genui-phase-0-evidence.md`.
+
+### Independent-audit remediation (round 10)
+
+Full plan in §10A. Items: (1) host id in the LRU key, (2) settle gated on the parsed source, (3) ready-state diagnostics in the Raw view, (4) per-conversation GenUI toggle, (5) clipboard failure state. Record corrections: Phase 1 is "accepted with documented open items" (12/36 examples, browser gallery open); the "Copy/Reset DOM cases" item is closed at `tests/dom/genui/genui-surface.test.tsx:294,318`. Two Latin-1 `§` bytes in the round-9 entry were also repaired to UTF-8 with no text change.
+
+### Independent-audit remediation (round 11)
+
+Minor edges folded into §10A: (1) item 2 asserts exactly one settle pass on the final source when completion races the throttle; (2) item 3 tests all three diagnostic lists (unknown prop, dropped patch, orphan element); (3) item 5 tests the missing-clipboard branch as well as a rejected write; (4) item 1 names `resolveThreadConversationId` as the conversation-id source and records per-host isolation as a product choice; (5) item 4 asserts at the `/api/chat` body's `genui` field plus the `composeLayerAInstructions` unit guard; (6) new item 6 covers stale settle warnings; (7) line 1091 was verified to already contain U+00A7 twice - the display drops it, so no text change was made.
+
+### Official-docs audit (round 12)
+
+§10A items 7-11 added from the independent docs/API audit (the overlapping state-key, settle, diagnostics, clipboard and toggle findings remain items 1-6): form validation blocks submission (7); the GenUI toggle joins the per-send snapshot (8); render-time mutation of the parser and LRU is redesigned to be idempotent (9); submission wording becomes "added to conversation" and clears on a runtime send error (10); repeat rendering is capped by `GENUI_MAX_REPEAT_ITEMS` with a visible note (11). No duplicate sections were added.

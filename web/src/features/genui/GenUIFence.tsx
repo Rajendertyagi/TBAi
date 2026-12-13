@@ -219,7 +219,11 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       : (stateCache.peek(stateKey) ?? stateCache.create(stateKey));
 
   useEffect(() => {
-    if (rendersProvider && stateKey !== null) stateCache.sweep();
+    if (!rendersProvider || stateKey === null) return;
+    // The MOUNTED block is the most recently used one: without this touch a
+    // long-lived block could age out while other blocks churn the LRU.
+    stateCache.get(stateKey);
+    stateCache.sweep();
   }, [rendersProvider, stateKey]);
 
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
