@@ -72,7 +72,7 @@ test("theme, layout and narrow panes", async ({ page, request }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openGallery(page, conversationId);
 
-    // ── Theme: the surface follows TBAi tokens ──────────────────────────────
+    // â”€â”€ Theme: the surface follows TBAi tokens â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const surfaceColor = () =>
       page.evaluate(() => {
         const el = document.querySelector(".genui-surface");
@@ -88,7 +88,7 @@ test("theme, layout and narrow panes", async ({ page, request }) => {
     // A custom palette needs a generated theme attribute that exists; not
     // attempted here (recorded in the evidence doc instead of guessed).
 
-    // ── Wide: the Grid has multiple columns ────────────────────────────────
+    // â”€â”€ Wide: the Grid has multiple columns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const tracksAt = () =>
       page.evaluate(() => {
         // The Card header is also a `.grid`: select ours by its content.
@@ -105,7 +105,7 @@ test("theme, layout and narrow panes", async ({ page, request }) => {
     const wideTracks = await tracksAt();
     expect(wideTracks).toBeGreaterThan(1);
 
-    // ── Narrow: one column, progress full width, table scrolls, no overflow ─
+    // â”€â”€ Narrow: one column, progress full width, table scrolls, no overflow â”€
     await page.setViewportSize({ width: 420, height: 800 });
     await page.waitForTimeout(150);
     const narrow = await page.evaluate(() => {
@@ -144,6 +144,35 @@ test("theme, layout and narrow panes", async ({ page, request }) => {
         `surface=${narrow.surfaceWidth.toFixed(0)} tableScrolls=${narrow.tableScrolls} ` +
         `pageOverflows=${narrow.pageOverflows} themeChanged=${darkColor !== lightColor}`,
     );
+  } finally {
+    await request.delete(`/api/conversations/${conversationId}`).catch(() => {});
+  }
+});
+
+test("a spec fence survives a page reload (append + load + render)", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const conversationId = await seedConversation(request, `genui reload ${Date.now()}`);
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/#/chat/${conversationId}`);
+    await expect(page.getByRole("textbox", { name: /Send a message/i }).first()).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(page.locator("[data-genui-surface]").first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("Gallery", { exact: true }).first()).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Reload: the fence is ordinary persisted Markdown, re-read through the
+    // history load path and re-rendered by the same registry.
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: /Send a message/i }).first()).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(page.locator("[data-genui-surface]").first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("Gallery", { exact: true }).first()).toBeVisible({
+      timeout: 30000,
+    });
   } finally {
     await request.delete(`/api/conversations/${conversationId}`).catch(() => {});
   }
