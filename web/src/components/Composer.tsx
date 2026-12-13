@@ -783,4 +783,3 @@ function Composer({
 }
 
 export { Composer };
-

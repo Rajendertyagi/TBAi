@@ -57,7 +57,7 @@ describe("GenUI composer chip", () => {
     await act(async () => {
       chip?.click();
     });
-    expect(useGenUiToggleStore.getState().byConversation["conv_a"] ?? false).toBe(false);
+    expect(useGenUiToggleStore.getState().byConversation.conv_a ?? false).toBe(false);
     expect(entry.container.querySelector("[data-genui-chip]")).toBeNull();
   }, 30000);
 });
