@@ -12,7 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ArrowUp, File, Image, Mic, Paperclip, Square } from "lucide-react";
 import { composerConfig } from "../config/composer";
-import { useGenUiToggleStore } from "../features/chat/state/genUiToggle";
+import { genUiGuidanceFor, useGenUiToggleStore } from "../features/chat/state/genUiToggle";
 import { logger } from "../lib/logger";
 import { useSettingsStore } from "@/features/providers/state/providersStore";
 import { useWelcomeEngineStore } from "../features/chat/state/welcomeEngine";
@@ -62,26 +62,30 @@ import { ComposerAlerts } from "./composer/ComposerAlerts";
  * click turns it off without reopening the paperclip menu.
  */
 /** Exported for the DOM suite: the visible ON state of the GenUI toggle. */
-export function GenUiChip() {
-  const enabled = useGenUiToggleStore((state) => state.enabled);
+export function GenUiChip({ conversationId }: { conversationId: string | null }) {
+  const enabled = useGenUiToggleStore((state) =>
+    genUiGuidanceFor(state.byConversation, conversationId),
+  );
   const toggle = useGenUiToggleStore((state) => state.toggle);
   if (!enabled) return null;
   return (
     <button
       type="button"
-      onClick={toggle}
+      onClick={() => toggle(conversationId)}
       aria-pressed={true}
       data-genui-chip=""
-      title="Generate UI is on: catalog guidance is added to every Direct turn. Click to turn off."
+      title="Adds the component catalog to this conversation's system prompt"
       className="text-muted-foreground hover:text-foreground border-border/60 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
     >
-      GenUI <span aria-hidden="true">×</span>
+      GenUI guidance (this chat) <span aria-hidden="true">×</span>
     </button>
   );
 }
 
-function AttachDropdown() {
-  const genUiEnabled = useGenUiToggleStore((state) => state.enabled);
+function AttachDropdown({ conversationId }: { conversationId: string | null }) {
+  const genUiEnabled = useGenUiToggleStore((state) =>
+    genUiGuidanceFor(state.byConversation, conversationId),
+  );
   const toggleGenUi = useGenUiToggleStore((state) => state.toggle);
   const handlePickImage = async () => {
     logger.debug("composer", "attach_not_wired", { message: "pick image" });
@@ -115,8 +119,8 @@ function AttachDropdown() {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* On-demand GenUI guidance: nothing is sent while this is off. */}
-        <DropdownMenuItem onSelect={toggleGenUi} aria-checked={genUiEnabled}>
-          <span>Generate UI: {genUiEnabled ? "On" : "Off"}</span>
+        <DropdownMenuItem onSelect={() => toggleGenUi(conversationId)} aria-checked={genUiEnabled}>
+          <span>GenUI guidance (this chat): {genUiEnabled ? "On" : "Off"}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -161,6 +165,17 @@ function Composer({
         id?: string | null;
       };
       return item.remoteId ?? item.id ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  // GenUI guidance scope: the CONVERSATION id (draft key before the first
+  // send), matching runtime.ts's send-time read so the chip and the request
+  // can never disagree.
+  const conversationScopeId = (() => {
+    try {
+      const item = aui.threadListItem.getState() as { remoteId?: string | null };
+      return item.remoteId ?? null;
     } catch {
       return null;
     }
@@ -606,8 +621,8 @@ function Composer({
           <div className="flex items-end justify-between gap-1.5 px-3 pb-3 pt-2">
             {/* Left: attach */}
             <div className="flex items-end gap-1.5">
-              <AttachDropdown />
-              <GenUiChip />
+              <AttachDropdown conversationId={conversationScopeId} />
+              <GenUiChip conversationId={conversationScopeId} />
             </div>
 
             {/* Right: thinking, model, voice, send/stop (single slot) */}
@@ -768,3 +783,4 @@ function Composer({
 }
 
 export { Composer };
+

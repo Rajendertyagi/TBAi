@@ -27,7 +27,7 @@ import {
   observeBodySettled,
 } from "./lib/send-operation";
 import { peekMaterializedEngine } from "./features/chat/state/materializeDraft";
-import { useGenUiToggleStore } from "./features/chat/state/genUiToggle";
+import { genUiGuidanceFor, useGenUiToggleStore } from "./features/chat/state/genUiToggle";
 import { setPendingFirstMessage } from "./features/chat/state/pendingFirstMessage";
 import {
   createDirectResumableStorage,
@@ -501,8 +501,14 @@ function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
               model: sel.model,
               ...(sel.reasoningLevel ? { reasoningLevel: sel.reasoningLevel } : {}),
               // Opt-in only: the backend adds catalog guidance to Layer A for
-              // this turn, and nothing when the toggle is off.
-              ...(useGenUiToggleStore.getState().enabled ? { genui: true } : {}),
+              // this turn, and nothing when the toggle is off. Read from the
+              // per-send snapshot so continuations cannot flip mid-turn.
+              ...(genUiGuidanceFor(
+                useGenUiToggleStore.getState().byConversation,
+                item.remoteId ?? null,
+              )
+                ? { genui: true }
+                : {}),
               id,
               messages,
               trigger,
