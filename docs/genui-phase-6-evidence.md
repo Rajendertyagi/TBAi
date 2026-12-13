@@ -46,3 +46,17 @@ the existing OpenCode DOM suites run in the same `test:dom` pass.
 - Full OpenCode event-fixture coverage of a streaming spec fence (as opposed to
   a settled projected message) remains future work; the carrier is identical to
   Direct's, which is covered.
+
+## Isolating the code-mode streaming gate (2026-12-14)
+
+Layer 1 - plain MarkdownText (no projection), a RUNNING message whose text is an
+incomplete spec fence (root + one Card element, no closing fence):
+`tests/dom/genui/genui-streaming-gate.test.tsx`, **1 pass**, classified marker
+= **genui-surface**. The fence renderer IS invoked for an incomplete fence on
+the plain path; there is no incompleteness gate at this layer.
+
+Conclusion: the intermediate states that rendered NOTHING in the OpenCode
+projection attempts are dropped at/above the projection layer (or by the
+test's running-status override), not by the fence renderer. The exact
+projection-side cause was not isolated in this job, and no gating change was
+made.
