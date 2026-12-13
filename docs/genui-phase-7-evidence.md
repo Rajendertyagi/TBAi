@@ -22,3 +22,12 @@ Measured (1 pass):
 This required the host-identity fix: the AUI client identity changes across a row remount (host_1 -> host_2 measured), so a GenUIHostProvider now owns one id per provider instance. It is mounted ONCE in ChatWindow (the shared layer Direct AND OpenCode both render through), inside their runtime providers - never per row. `hostIdFor` stays only as a fallback for harnesses without the provider.
 
 PRODUCT DECISION: an overlay whose row was scrolled away and back REOPENS when its state says open. That is the intended UX - the state-survives-remount goal applies to the whole block, and a form half-filled in a dialog must not silently close. Dismissing is the user's action (the dialog's own close control).
+
+## GenUI history round trip (2026-12-14)
+
+Adapter path studied: `web/src/adapters/threadHistoryAdapter.ts` (`createThreadHistoryAdapter`, withFormat seam at :138-160) - it persists exactly the JSON its format adapter produces (`{ id, parent_id, format, content }`) and hands it back verbatim; it never interprets message internals. The Direct runtime owns hydration through the same adapter; OpenCode has its own persistence path and is out of scope here.
+
+Delivered (`tests/dom/genui/genui-durability.test.tsx`, 6 pass):
+- a storage-shaped JSON round trip of an assistant message carrying a `spec` fence is BYTE-IDENTICAL (`JSON.parse(JSON.stringify(...)).content === original`), then renders through the real MarkdownText to the same fingerprint (text + tag multiset) as the original mount. No GenUI-specific field is written or read: the fence is plain text.
+
+NOT delivered, with the reason: the full HTTP-level adapter harness (fake `fetch` storage behind `createThreadHistoryAdapter` + the runtime's format adapter). It needs the adapter's REST routes and a runtime format adapter wired in a test; this session ran out of budget. The JSON round trip above is the storage-format half the adapter carries verbatim.

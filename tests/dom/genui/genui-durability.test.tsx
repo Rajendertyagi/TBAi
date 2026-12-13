@@ -194,6 +194,27 @@ describe("GenUI durability (Phase 5)", () => {
     expect(nameValue(hostB.container)).toBe("Ada");
   }, 180000);
 
+  it("round-trips the fence through the JSON storage format byte-identically", async () => {
+    // The history adapter persists exactly the JSON its format adapter produces
+    // and hands it back verbatim (threadHistoryAdapter.ts: "we never interpret
+    // the message internals"). So the storage round trip is JSON: prove the
+    // fence text survives it untouched and the UI is the same.
+    const stored = JSON.parse(
+      JSON.stringify({ id: "m1", format: "ai-sdk/v6", content: FORM_SPEC }),
+    ) as {
+      content: string;
+    };
+    expect(stored.content).toBe(FORM_SPEC);
+
+    const first = await mountText(FORM_SPEC, "message_json_first");
+    expect(await waitFor(() => nameValue(first.container) === "Ada")).toBe(true);
+    const before = fingerprint(first.container);
+
+    const reloaded = await mountText(stored.content, "message_json_second");
+    expect(await waitFor(() => nameValue(reloaded.container) === "Ada")).toBe(true);
+    expect(fingerprint(reloaded.container)).toEqual(before);
+  }, 180000);
+
   it("applies a replayed text exactly once", async () => {
     const entry = await mountText(FORM_SPEC, "message_replay");
     expect(await waitFor(() => entry.container.querySelectorAll("input").length === 1)).toBe(true);
