@@ -37,7 +37,15 @@ function Message() {
   );
 }
 
-function Scene({ text, running = false }: { text: string; running?: boolean }) {
+function Scene({
+  text,
+  running = false,
+  failSend = false,
+}: {
+  text: string;
+  running?: boolean;
+  failSend?: boolean;
+}) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
       {
@@ -50,6 +58,7 @@ function Scene({ text, running = false }: { text: string; running?: boolean }) {
     isRunning: running,
     convertMessage: (message) => message,
     onNew: async (message) => {
+      if (failSend) throw new Error("transport down");
       const parts = (message.content ?? []) as Array<{ type: string; text?: string }>;
       appended.push({
         text: parts
@@ -97,12 +106,12 @@ async function waitFor(predicate: () => boolean, budgetMs = 60000): Promise<bool
   return predicate();
 }
 
-async function mountText(text: string, running = false): Promise<Mounted> {
+async function mountText(text: string, running = false, failSend = false): Promise<Mounted> {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<Scene text={text} running={running} />);
+    root.render(<Scene text={text} running={running} failSend={failSend} />);
   });
   const entry = { root, container };
   mounted.push(entry);
@@ -268,5 +277,54 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     ).toBe(true);
     expect(entry.container.textContent).toContain("offline");
     expect(appended).toEqual([]);
+  }, 180000);
+
+  it("does not resend after a fence remount (block-scoped idempotency)", async () => {
+    const entry = await mountText(SUBMIT_SPEC);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    await typeName(entry.container, "Grace");
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+
+    // Streamdown can remount the fence; the LRU entry (keyed by message +
+    // fence identity) remembers the submission.
+    act(() => entry.root.unmount());
+    mounted.splice(mounted.indexOf(entry), 1);
+    entry.container.remove();
+
+    const remounted = await mountText(SUBMIT_SPEC);
+    expect(
+      await waitFor(
+        () => remounted.container.querySelector('[data-genui-submit-status="sent"]') !== null,
+      ),
+    ).toBe(true);
+    await act(async () => {
+      sendButton(remounted.container)?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(appended.length).toBe(1);
+  }, 180000);
+
+  it("keeps entered values when the transport rejects", async () => {
+    const entry = await mountText(SUBMIT_SPEC, false, true);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    await typeName(entry.container, "Grace");
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    // `append` is void, so the adapter's rejection is the runtime's error path,
+    // not an inline error here (documented in submitResponse.ts). What the
+    // action owns still holds: no message was recorded and the value stayed.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(appended).toEqual([]);
+    expect(
+      entry.container.querySelector<HTMLInputElement>("input[name='submit-name']")?.value,
+    ).toBe("Grace");
   }, 180000);
 });

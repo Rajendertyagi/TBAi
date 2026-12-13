@@ -24,6 +24,14 @@ export interface GenUIStateEntry {
   readonly seededPaths: Set<string>;
   /** Paths the user (or an action) changed away from the seeded value. */
   readonly editedPaths: Set<string>;
+  /**
+   * Whether this block's response was already sent.
+   *
+   * Kept on the entry, not the component: Streamdown can remount a fence when
+   * it completes, and a remount must not allow a second submission. Reset
+   * State drops the entry, so an explicit reset allows a fresh submit.
+   */
+  submitted: boolean;
 }
 
 export interface GenUIStateCache {
@@ -67,6 +75,7 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
       store,
       seededPaths: new Set<string>(),
       editedPaths: new Set<string>(),
+      submitted: false,
     };
     const known = new Map<string, unknown>(
       Object.entries(flattenToPointers(store.getSnapshot() as Record<string, unknown>)),

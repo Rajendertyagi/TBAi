@@ -7,6 +7,7 @@
  * executes a tool, MCP call, filesystem command or scheduler action - the
  * ordinary assistant run handles whatever the user's message asks for.
  */
+import type { AssistantClient } from "@assistant-ui/react";
 
 /** What the fence shows about the last submit. */
 export type GenUISubmitStatus =
@@ -49,7 +50,9 @@ function formatValue(value: unknown): string {
  * The user message for a submit, or null when nothing meaningful was filled in.
  *
  * Labels are the keys as the spec author wrote them; empty fields are trimmed,
- * and multi-select / checkbox values are joined rather than dumped raw.
+ * and multi-select / checkbox values are joined rather than dumped raw. Nested
+ * objects are serialized as JSON by design - lossless and predictable beats an
+ * invented prose rendering for structured values.
  * Takes the untyped action params: every field is narrowed here.
  */
 export function serializeResponse(
@@ -72,10 +75,7 @@ export function serializeResponse(
 
 export interface SubmitResponseOptions {
   /** The CURRENT host's AUI handle (never a module-global one). */
-  readonly aui: {
-    thread(): { append(message: unknown): void };
-    composer: { getState(): { runConfig: unknown } };
-  };
+  readonly aui: Pick<AssistantClient, "thread" | "composer">;
   /** A run is in flight in this thread. */
   readonly isRunning: boolean;
   /** The thread's own send gate (offline, historical window, ...). */
@@ -90,15 +90,22 @@ export interface SubmitResponseOptions {
  * Creates the `submitResponse` handler bound to one host.
  *
  * Returns a handler that refuses while the thread cannot accept a send,
- * refuses empty responses, and is idempotent after a successful append.
+ * refuses empty responses, and reports the outcome for the inline status.
  * The entered values are never cleared here - the provider's store owns them.
+ *
+ * Idempotency lives at the BLOCK (the fence's LRU entry), not here: this
+ * factory returns a fresh closure per call, so an inner flag would prove
+ * nothing. Reset State drops the entry deliberately, allowing a fresh submit.
+ *
+ * What it cannot observe: `thread().append()` returns void, so an adapter
+ * rejection (the transport failing later) surfaces through the runtime's own
+ * error path, not as an inline error here. Only synchronous failures are
+ * caught below.
  */
 export function createSubmitResponseHandler(options: SubmitResponseOptions) {
   const { aui, isRunning, isSendDisabled, isOffline, onStatus } = options;
-  let sent = false;
 
   return async (params: Record<string, unknown> | undefined): Promise<void> => {
-    if (sent) return;
     if (isRunning) {
       onStatus({ kind: "blocked", reason: "Wait for the current response to finish." });
       return;
@@ -123,7 +130,6 @@ export function createSubmitResponseHandler(options: SubmitResponseOptions) {
         runConfig: aui.composer.getState().runConfig,
         startRun: true,
       });
-      sent = true;
       onStatus({ kind: "sent" });
     } catch (error) {
       onStatus({
