@@ -4,7 +4,7 @@
  * fence inside a reasoning panel renders plain code.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { StrictMode } from "react";
+import { Component, StrictMode, type ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -368,6 +368,50 @@ describe("GenUI fence through MarkdownText", () => {
     }
   }, 180000);
 
+  it("shows a visible failure when the clipboard is missing or rejects", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    try {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async () => {
+            throw new Error("denied");
+          },
+        },
+      });
+      const rejected = await mount(<Scene text={SPEC_TEXT} />);
+      expect(
+        await waitFor(() => rejected.container.querySelector("[data-genui-surface]") !== null),
+      ).toBe(true);
+      const copy = [...rejected.container.querySelectorAll("button")].find(
+        (button) => button.textContent === "Copy Spec",
+      );
+      await act(async () => {
+        copy?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(rejected.container.textContent).toContain("Copy failed");
+
+      // No clipboard at all: the optional chain short-circuits, so a .catch
+      // alone would never run - the failure must still be visible.
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      const missing = await mount(<Scene text={SPEC_TEXT} />);
+      expect(
+        await waitFor(() => missing.container.querySelector("[data-genui-surface]") !== null),
+      ).toBe(true);
+      const copyMissing = [...missing.container.querySelectorAll("button")].find(
+        (button) => button.textContent === "Copy Spec",
+      );
+      await act(async () => {
+        copyMissing?.click();
+      });
+      expect(missing.container.textContent).toContain("Copy failed");
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  }, 180000);
+
   it("keeps input state across a UI -> Raw -> UI round trip", async () => {
     const entry = await mount(<Scene text={STATEFUL_SPEC} />);
     expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
@@ -418,4 +462,65 @@ describe("render purity", () => {
     act(() => root.unmount());
     container.remove();
   }, 180000);
+
+  it("leaves the LRU unchanged when a render is discarded", async () => {
+    // Warm the lazy GenUI module first: the discarded render below must reach
+    // the fence synchronously, or the test proves nothing about its render.
+    const warm = await mount(<Scene text={SPEC_TEXT} />);
+    expect(await waitFor(() => __genUIStateKeysForTests().length === 1)).toBe(true);
+    act(() => warm.root.unmount());
+    warm.container.remove();
+    mounted.splice(mounted.indexOf(warm), 1);
+    __resetGenUIStateForTests();
+    expect(__genUIStateKeysForTests()).toHaveLength(0);
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    // The sibling throws after the fence rendered: React discards the whole
+    // pass, so the cache must stay empty (a render-time insert would leave a
+    // key behind that no committed block owns).
+    await act(async () => {
+      root.render(
+        <RenderBoundary>
+          <Scene text={SPEC_TEXT} />
+          <Throwing shouldThrow={true} />
+        </RenderBoundary>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(__genUIStateKeysForTests()).toHaveLength(0);
+
+    // A committed render is what creates the entry.
+    await act(async () => {
+      root.render(<Scene text={SPEC_TEXT} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(__genUIStateKeysForTests()).toHaveLength(1);
+    act(() => root.unmount());
+    container.remove();
+  }, 180000);
 });
+
+/** Catches a thrown sibling, discarding the whole subtree's render. */
+class RenderBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  render(): ReactNode {
+    return this.state.failed ? <div data-testid="boundary-fallback" /> : this.props.children;
+  }
+}
+
+function Throwing({ shouldThrow }: { shouldThrow: boolean }) {
+  if (shouldThrow) throw new Error("sibling render failed");
+  return null;
+}

@@ -68,7 +68,7 @@ export function __genUIStateKeysForTests(): readonly string[] {
 }
 
 /** At most one render per animation frame; the final value always lands. */
-function useFrameThrottled(value: string): string {
+function useFrameThrottled(value: string, flush = false): string {
   const [shown, setShown] = useState(value);
   const latest = useRef(value);
   latest.current = value;
@@ -86,6 +86,11 @@ function useFrameThrottled(value: string): string {
     },
     [],
   );
+  // Completion: the final source must not wait for a frame.
+  useEffect(() => {
+    if (!flush || shown === value) return;
+    setShown(value);
+  }, [flush, shown, value]);
   return shown;
 }
 
@@ -135,7 +140,7 @@ class GenUIErrorBoundary extends Component<BoundaryProps, { error: Error | null 
 
 export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const inReasoning = useContext(GenUIReasoningContext);
-  const throttledCode = useFrameThrottled(code);
+  const throttledCode = useFrameThrottled(code, !isIncomplete);
   /**
    * The parser owns mutable compiler state, so it lives in a ref and runs in a
    * layout effect - never in render (a discarded render must not advance it).
@@ -161,7 +166,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
 
   const [view, setView] = useState<"ui" | "raw">("ui");
   const [resetKey, setResetKey] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [settleWarnings, setSettleWarnings] = useState<readonly string[]>([]);
   /** The last source the settle pass ran for (it must not run per delta). */
   const settledSource = useRef<string | null>(null);
@@ -233,12 +238,15 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   // what makes it run exactly once either way. Warnings describe ONE source,
   // so a new source clears them until its own pass runs.
   useEffect(() => {
-    if (settledSource.current === code) return;
+    // Only the source that is actually rendered may be validated: the frame
+    // throttle can be one delta behind.
+    if (throttledCode !== code) return;
+    if (settledSource.current === throttledCode) return;
     if (isIncomplete || spec === null) {
       setSettleWarnings((current) => (current.length === 0 ? current : []));
       return;
     }
-    settledSource.current = code;
+    settledSource.current = throttledCode;
     const fixed = autoFixSpec(spec, { lossy: false });
     const structural = validateSpec(fixed.spec);
     const catalog = genUiCatalog.validate(fixed.spec);
@@ -249,7 +257,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         ? []
         : [catalog.error?.message.slice(0, 400) ?? "Catalog validation failed"]),
     ]);
-  }, [isIncomplete, code, spec]);
+  }, [isIncomplete, code, throttledCode, spec]);
 
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
   const isRunning = useAuiState((s) => s.thread.isRunning);
@@ -290,10 +298,19 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         : { kind: "idle" };
 
   const copySpec = (): void => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    // BOTH failure branches are handled: no clipboard at all (the optional
+    // chain short-circuits to undefined, so a .catch alone would never run)
+    // and a rejected write. Never an unhandled rejection.
+    const write = navigator.clipboard?.writeText(code);
+    if (write === undefined) {
+      setCopyState("failed");
+    } else {
+      write.then(
+        () => setCopyState("copied"),
+        () => setCopyState("failed"),
+      );
+    }
+    setTimeout(() => setCopyState("idle"), 2000);
   };
 
   const resetState = (): void => {
@@ -365,8 +382,13 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         >
           {view === "ui" ? "Raw" : "UI"}
         </button>
-        <button type="button" onClick={copySpec}>
-          {copied ? "Copied" : "Copy Spec"}
+        <button
+          type="button"
+          onClick={copySpec}
+          data-genui-copy-state={copyState}
+          className={copyState === "failed" ? "text-destructive" : undefined}
+        >
+          {copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy Spec"}
         </button>
         <button type="button" onClick={resetState}>
           Reset State
