@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { GENUI_FENCE_LANGUAGES } from "@backend/shared/genui/catalog.ts";
+import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
 import { REPO_ROOT } from "../../../helpers/repo-root";
 
 const SKILL_PATH = path.join(REPO_ROOT, ".opencode", "skills", "genui", "SKILL.md");
@@ -30,5 +31,13 @@ describe("GenUI OpenCode skill", () => {
     expect(source).toContain("src/shared/genui/catalog.ts");
     expect(source).toContain("src/shared/genui/prompt.ts");
     expect(source).toContain("GENUI_INSTRUCTIONS");
+  });
+
+  it("carries no second hand-maintained component list", () => {
+    // The catalog is the source of truth; a name enumerated here would be a
+    // second list that can drift.
+    for (const name of Object.keys(shadcnComponentDefinitions)) {
+      expect(source).not.toContain(`\`${name}\``);
+    }
   });
 });

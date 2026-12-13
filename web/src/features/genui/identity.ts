@@ -2,9 +2,10 @@
  * Deterministic fence identity (pure, no heavy imports).
  *
  * Streamdown's CustomRendererProps carries no ordinal or AST offset, so a
- * fence is identified by where its text starts in the message. Identical
- * fences are ambiguous - the plan says they render as raw code rather than
- * share interactive state - hence null.
+ * fence is identified by where its text starts in the message. When the same
+ * fence text appears twice in the message the two cannot be told apart - the
+ * plan says they render as raw code rather than share interactive state -
+ * hence null.
  */
 
 /**

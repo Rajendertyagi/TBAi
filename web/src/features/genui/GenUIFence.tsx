@@ -19,6 +19,7 @@ import { GENUI_MAX_ELEMENTS, GENUI_MAX_SOURCE_CHARS } from "@/config/markdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { GenUIFallback, registry } from "./registry";
 import { GenUIReasoningContext } from "./context";
+import { genUiComponentPropNames } from "@shared/genui/catalog";
 import { createSpecParser } from "./parseSpec";
 
 export interface GenUIFenceProps {
@@ -29,6 +30,12 @@ export interface GenUIFenceProps {
 }
 
 const CAPS = { maxChars: GENUI_MAX_SOURCE_CHARS, maxElements: GENUI_MAX_ELEMENTS } as const;
+
+/**
+ * The catalog's component names: the claim rule's "known received type" set.
+ * Module scope so the parser's identity is stable across renders.
+ */
+const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(genUiComponentPropNames));
 
 /** At most one render per animation frame; the final value always lands. */
 function useFrameThrottled(value: string): string {
@@ -55,7 +62,7 @@ function useFrameThrottled(value: string): string {
 export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const inReasoning = useContext(GenUIReasoningContext);
   const throttledCode = useFrameThrottled(code);
-  const parser = useMemo(() => createSpecParser({ caps: CAPS }), []);
+  const parser = useMemo(() => createSpecParser({ caps: CAPS, knownTypes: KNOWN_TYPES }), []);
   const parsed = useMemo(() => parser.push(throttledCode), [parser, throttledCode]);
   const spec =
     parsed.status === "ready" ? parsed.spec : parsed.status === "invalid" ? parsed.lastGood : null;

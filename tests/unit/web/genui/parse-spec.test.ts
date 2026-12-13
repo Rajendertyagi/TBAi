@@ -90,6 +90,64 @@ describe("incremental streaming", () => {
     expect(broken.status).toBe("invalid");
     if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
   });
+
+  it("buffers a mid-line delta and applies it exactly once (no invalid flash)", () => {
+    const p = parser();
+    const mainStart = '{"op":"add","path":"/elements/main","value":{"type":"Car';
+    // The second line is incomplete: neither a patch line nor valid JSON.
+    const partial = p.push(`${rootPatch}\n${mainStart}`);
+    // No invalid flash while the line is still arriving.
+    expect(partial.status).toBe("empty");
+
+    const completedLine = `${mainStart}d","props":{},"children":[]}}`;
+    const completed = p.push(`${rootPatch}\n${completedLine}`);
+    expect(completed.status).toBe("ready");
+    if (completed.status === "ready") {
+      expect((completed.spec.elements as Record<string, { type: string }>).main.type).toBe("Card");
+      // The root patch from before the partial line was not lost.
+      expect(completed.spec.root).toBe("main");
+    }
+
+    // A later append does not re-apply old patches.
+    const later = p.push(
+      `${rootPatch}\n${completedLine}\n{"op":"add","path":"/elements/extra","value":{"type":"Text","props":{}}}`,
+    );
+    expect(later.status).toBe("ready");
+    if (later.status === "ready") {
+      expect((later.spec.elements as Record<string, unknown>).extra).toBeDefined();
+    }
+  });
+
+  it("returns invalid instead of throwing on a failing test op", () => {
+    const p = parser();
+    p.push(`${rootPatch}\n${mainPatch}`);
+    let state: ReturnType<typeof p.push> | undefined;
+    expect(() => {
+      state = p.push(`${rootPatch}\n${mainPatch}\n{"op":"test","path":"/root","value":"not-main"}`);
+    }).not.toThrow();
+    expect(state?.status).toBe("invalid");
+    if (state?.status === "invalid") expect(state.lastGood?.root).toBe("main");
+  });
+
+  it("returns invalid instead of throwing on malformed nested JSON", () => {
+    const p = parser();
+    expect(() => p.push('{"type":"Card","props":{},"children":[{"props":{}}]}')).not.toThrow();
+  });
+
+  it("holds the block on a received type the catalog does not know", () => {
+    const strict = createSpecParser({ caps: CAPS, knownTypes: new Set(["Card"]) });
+    const known = strict.push(
+      '{"root":"main","elements":{"main":{"type":"Card","props":{},"children":[]}}}',
+    );
+    expect(known.status).toBe("ready");
+    const unknown = strict.push(
+      '{"root":"main","elements":{"main":{"type":"Mystery","props":{},"children":[]}}}',
+    );
+    expect(unknown.status).toBe("invalid");
+    if (unknown.status === "invalid") {
+      expect(unknown.lastGood?.root).toBe("main");
+    }
+  });
 });
 
 describe("caps", () => {

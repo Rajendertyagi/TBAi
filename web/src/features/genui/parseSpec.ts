@@ -11,6 +11,10 @@
  * State is the `empty | ready | invalid` union. A failure NEVER erases the last
  * good spec, and non-append text (edit, reset, reconnect replay) resets the
  * compiler and replays from zero so patches apply exactly once.
+ *
+ * JSONL has no comment syntax (§7.5): blank lines are ignored, `//`/`#` lines
+ * are not invented as comments. A bad line is silently dropped by the official
+ * compiler; the ready state reports how many.
  */
 
 import {
@@ -18,6 +22,7 @@ import {
   nestedToFlat,
   type Spec,
   type SpecStreamCompiler,
+  type UIElement,
 } from "@json-render/core";
 import { genUiComponentPropNames } from "@shared/genui/catalog";
 import type { GenUIDiagnostic, GenUIParseCaps, GenUIParseState, GenUIReadyState } from "./types";
@@ -50,6 +55,8 @@ const FORM_TYPES = new Set([
   "DropdownMenu",
 ]);
 
+type ElementMap = Record<string, UIElement>;
+
 interface SpecParserOptions {
   readonly caps: GenUIParseCaps;
   readonly knownTypes?: ReadonlySet<string>;
@@ -62,8 +69,11 @@ export interface SpecParser {
   reset(): void;
 }
 
-type ElementMap = Record<string, Record<string, unknown>>;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
+/** A complete patch line: a JSON object with `op` and `path`. */
 function isPatchLine(line: string): boolean {
   try {
     const value = JSON.parse(line) as { op?: unknown; path?: unknown } | null;
@@ -71,6 +81,55 @@ function isPatchLine(line: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether text looks like a patch stream.
+ *
+ * The `{"op"` PREFIX is what matters: while streaming, the first line is often
+ * incomplete, so a full JSON parse would misclassify the whole block as a JSON
+ * object and it would never recover.
+ */
+function looksLikePatchStream(trimmed: string): boolean {
+  const firstLine = trimmed.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return /^\{\s*"op"\s*:/.test(firstLine) || isPatchLine(firstLine);
+}
+
+/** One raw element as a typed UI element, or null when its shape is unusable. */
+function toElement(raw: unknown): UIElement | null {
+  if (!isRecord(raw)) return null;
+  const type = raw.type;
+  if (typeof type !== "string") return null;
+  const props = isRecord(raw.props) ? raw.props : raw.props === undefined ? {} : null;
+  if (props === null) return null;
+  const element: UIElement = { type, props };
+  // Copies the optional fields (children, slots, visible, on, repeat, watch)
+  // without an assertion: the static type stays UIElement.
+  const { type: _type, props: _props, ...rest } = raw;
+  Object.assign(element, rest);
+  return element;
+}
+
+/** A flat spec from an untyped JSON object, or null when it has no usable root. */
+function toSpec(
+  value: Record<string, unknown>,
+  options: { inferRoot?: boolean } = {},
+): Spec | null {
+  const rawElements = value.elements;
+  const root =
+    typeof value.root === "string"
+      ? value.root
+      : value.root === undefined && options.inferRoot && isRecord(rawElements)
+        ? Object.keys(rawElements)[0]
+        : undefined;
+  if (root === undefined || !isRecord(rawElements)) return null;
+  const elements: Record<string, UIElement> = {};
+  for (const [key, raw] of Object.entries(rawElements)) {
+    const element = toElement(raw);
+    if (element === null) return null;
+    elements[key] = element;
+  }
+  return { ...value, root, elements };
 }
 
 /** Elements reachable from the root through `children`. */
@@ -81,17 +140,15 @@ function reachableElements(root: string, elements: ElementMap): Set<string> {
     const key = queue.pop();
     if (key === undefined || reached.has(key)) continue;
     reached.add(key);
-    const element = elements[key];
-    const children = Array.isArray(element?.children) ? (element.children as unknown[]) : [];
-    for (const child of children) if (typeof child === "string") queue.push(child);
+    for (const child of elements[key]?.children ?? []) queue.push(child);
   }
   return reached;
 }
 
 /** A display-only element may be salvaged; forms and expressions may not. */
-function isSalvageable(type: unknown, props: Record<string, unknown>): boolean {
-  if (typeof type !== "string" || FORM_TYPES.has(type)) return false;
-  return !Object.values(props).some(
+function isSalvageable(element: UIElement): boolean {
+  if (FORM_TYPES.has(element.type)) return false;
+  return !Object.values(element.props).some(
     (value) =>
       (typeof value === "string" && value.includes("$")) ||
       (value !== null && typeof value === "object" && JSON.stringify(value).includes("$")),
@@ -109,19 +166,11 @@ function mergeLastValid(current: ElementMap, previous: ElementMap | null): Eleme
   for (const [key, element] of Object.entries(current)) {
     const before = previous[key];
     if (before === undefined) continue;
-    merged[key] = {
-      ...element,
-      props: {
-        ...(before.props as Record<string, unknown> | undefined),
-        ...(element.props as Record<string, unknown> | undefined),
-      },
-    };
+    merged[key] = { ...element, props: { ...before.props, ...element.props } };
   }
   for (const [key, before] of Object.entries(previous)) {
     if (key in merged) continue;
-    if (isSalvageable(before.type, (before.props as Record<string, unknown>) ?? {})) {
-      merged[key] = before;
-    }
+    if (isSalvageable(before)) merged[key] = before;
   }
   return merged;
 }
@@ -130,8 +179,7 @@ function mergeLastValid(current: ElementMap, previous: ElementMap | null): Eleme
 function normalizeProps(elements: ElementMap): GenUIDiagnostic[] {
   const diagnostics: GenUIDiagnostic[] = [];
   for (const [key, element] of Object.entries(elements)) {
-    if (typeof element.type !== "string") continue;
-    const props = (element.props as Record<string, unknown> | undefined) ?? {};
+    const props: Record<string, unknown> = { ...element.props };
     const aliases = PROP_ALIASES[element.type];
     if (aliases) {
       for (const [from, to] of Object.entries(aliases)) {
@@ -141,7 +189,7 @@ function normalizeProps(elements: ElementMap): GenUIDiagnostic[] {
         }
       }
     }
-    element.props = props;
+    elements[key] = { ...element, props };
     const known = genUiComponentPropNames[element.type];
     if (!known) continue;
     for (const name of Object.keys(props)) {
@@ -156,34 +204,26 @@ function normalizeProps(elements: ElementMap): GenUIDiagnostic[] {
   return diagnostics;
 }
 
-function specFromObject(value: Record<string, unknown>): Spec | null {
-  if (typeof value.type === "string") {
-    // A nested tree: the official converter owns the flattening.
-    return nestedToFlat(value) as Spec;
-  }
-  const elements = value.elements;
-  if (elements === undefined || elements === null || typeof elements !== "object") return null;
-  if (typeof value.root === "string") return value as unknown as Spec;
-  const root = Object.keys(elements as Record<string, unknown>)[0];
-  if (root === undefined) return null;
-  return { ...value, root } as unknown as Spec;
-}
+type SourceMode = "jsonl" | "json";
 
 /**
  * Creates a parser for one fence block.
  *
- * The compiler is per-block and incremental: append-only text pushes only its
- * delta; anything else resets and replays.
+ * The compiler is per-block and incremental: append-only text always pushes
+ * only its delta into the EXISTING compiler (which buffers an incomplete
+ * trailing line by design); anything else resets and replays.
  */
 export function createSpecParser(options: SpecParserOptions): SpecParser {
   const { caps, knownTypes } = options;
   let compiler: SpecStreamCompiler<Record<string, unknown>> | null = null;
+  let mode: SourceMode | null = null;
   let lastSource = "";
   let lastGood: Spec | null = null;
   let lastGoodElements: ElementMap | null = null;
 
   function reset(): void {
     compiler = null;
+    mode = null;
     lastSource = "";
     lastGood = null;
     lastGoodElements = null;
@@ -194,42 +234,35 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
   }
 
   function ready(spec: Spec, dropped: number): GenUIReadyState {
-    const elements = spec.elements as unknown as ElementMap;
-    const merged = mergeLastValid(elements, lastGoodElements);
-    const normalized = normalizeProps(merged);
-    const finalSpec: Spec = { ...spec, elements: merged as unknown as Spec["elements"] };
+    const merged = mergeLastValid({ ...spec.elements }, lastGoodElements);
+    const warnings = normalizeProps(merged);
+    const finalSpec: Spec = { ...spec, elements: merged };
     lastGood = finalSpec;
     lastGoodElements = merged;
     const reached = reachableElements(finalSpec.root, merged);
     const unused = Object.keys(merged).filter((key) => !reached.has(key));
-    return {
-      status: "ready",
-      spec: finalSpec,
-      dropped,
-      unused,
-      warnings: normalized,
-    };
+    return { status: "ready", spec: finalSpec, dropped, unused, warnings };
   }
 
   function checkCapsAndRoot(spec: Spec | null, dropped: number): GenUIParseState {
     if (spec === null) return invalid([{ code: "unsupported-format", message: "No spec found" }]);
-    const elements = spec.elements as unknown as ElementMap;
-    if (Object.keys(elements).length > caps.maxElements) {
+    const elementCount = Object.keys(spec.elements).length;
+    if (elementCount > caps.maxElements) {
       return invalid([
         {
           code: "too-many-elements",
-          message: `Spec has ${Object.keys(elements).length} elements; the limit is ${caps.maxElements}`,
+          message: `Spec has ${elementCount} elements; the limit is ${caps.maxElements}`,
         },
       ]);
     }
     const root = spec.root;
-    if (typeof root !== "string" || root === "" || elements[root] === undefined) {
+    if (typeof root !== "string" || root === "" || spec.elements[root] === undefined) {
       // Not a failure while streaming: the root line may not have arrived.
       return { status: "empty" };
     }
     if (knownTypes !== undefined) {
-      for (const [key, element] of Object.entries(elements)) {
-        if (typeof element.type === "string" && !knownTypes.has(element.type)) {
+      for (const [key, element] of Object.entries(spec.elements)) {
+        if (!knownTypes.has(element.type)) {
           return invalid([
             {
               code: "unsupported-format",
@@ -254,53 +287,70 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
     const trimmed = source.trim();
     if (trimmed === "") return { status: "empty" };
 
-    const lines = trimmed
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-
-    if (lines.every(isPatchLine)) {
-      const appendOnly = lastSource.length > 0 && source.startsWith(lastSource);
-      if (compiler === null || !appendOnly) compiler = createSpecStreamCompiler();
-      compiler.push(appendOnly ? source.slice(lastSource.length) : source);
-      lastSource = source;
-      const result = compiler.getResult() as Record<string, unknown>;
-      // Lines the official compiler silently discarded (it never throws on a
-      // bad line, so this is the only trace they leave).
-      const dropped = Math.max(0, lines.length - compiler.getPatches().length);
-      const spec =
-        typeof result.root === "string" && typeof result.elements === "object"
-          ? (result as unknown as Spec)
-          : null;
-      if (spec === null) {
-        // Patches may have applied without a root yet - not a failure, just
-        // nothing usable. Zero usable lines is a failure.
-        if (lines.length > 0 && Object.keys(result).length === 0) {
-          return invalid([{ code: "invalid-patch", message: "No patch line could be applied" }]);
-        }
-        return { status: "empty" };
-      }
-      return checkCapsAndRoot(spec, dropped);
-    }
-
-    // JSON object formats are parsed whole; a non-append edit naturally re-reads.
+    // Append-only is decided FIRST: a mid-line delta must reach the existing
+    // compiler, which buffers the incomplete line, instead of being re-routed.
+    const appendOnly = lastSource.length > 0 && source.startsWith(lastSource);
+    const delta = appendOnly ? source.slice(lastSource.length) : source;
     lastSource = source;
-    compiler = null;
-    let value: unknown;
+    if (!appendOnly) {
+      compiler = null;
+      mode = null;
+    }
+    mode ??= looksLikePatchStream(trimmed) ? "jsonl" : "json";
+
     try {
-      value = JSON.parse(trimmed);
+      if (mode === "jsonl") {
+        compiler ??= createSpecStreamCompiler();
+        const lines = trimmed.split(/\r?\n/).filter((line) => line.trim().length > 0);
+        // A COMPLETE final line has no trailing newline yet; push one so the
+        // compiler applies it. An incomplete line is left buffered.
+        const lastLine = lines.at(-1) ?? "";
+        const flush = isPatchLine(lastLine) && !delta.endsWith("\n") ? "\n" : "";
+        const { result } = compiler.push(delta + flush);
+        const applied = compiler.getPatches().length;
+        const dropped = Math.max(0, lines.length - applied);
+        const spec = toSpec(result);
+        if (spec === null) {
+          // Patches may have applied without a root yet - not a failure, just
+          // nothing usable. Zero applied lines is a failure.
+          if (applied === 0 && lines.length > 0) {
+            return invalid([{ code: "invalid-patch", message: "No patch line could be applied" }]);
+          }
+          return { status: "empty" };
+        }
+        return checkCapsAndRoot(spec, dropped);
+      }
+
+      let value: unknown;
+      try {
+        value = JSON.parse(trimmed);
+      } catch (error) {
+        return invalid([
+          {
+            code: "invalid-json",
+            message: error instanceof Error ? error.message : "Invalid JSON",
+          },
+        ]);
+      }
+      if (!isRecord(value)) {
+        return invalid([{ code: "unsupported-format", message: "Spec is not a JSON object" }]);
+      }
+      if (typeof value.type === "string") {
+        // A nested tree: the official converter owns the flattening (and its
+        // declared return type is already Spec).
+        return checkCapsAndRoot(nestedToFlat(value), 0);
+      }
+      return checkCapsAndRoot(toSpec(value, { inferRoot: true }), 0);
     } catch (error) {
+      // A failing RFC 6902 test op (or any library throw on model JSON) is a
+      // parse failure, never a render crash - the boundary is Phase 3.
       return invalid([
         {
-          code: "invalid-json",
-          message: error instanceof Error ? error.message : "Invalid JSON",
+          code: "invalid-patch",
+          message: error instanceof Error ? error.message : String(error),
         },
       ]);
     }
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-      return invalid([{ code: "unsupported-format", message: "Spec is not a JSON object" }]);
-    }
-    return checkCapsAndRoot(specFromObject(value as Record<string, unknown>), 0);
   }
 
   return { push, reset };
