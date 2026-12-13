@@ -9315,6 +9315,30 @@ text, never an `<img>`. A user who wants a host edits config and rebuilds.
 in-memory objects); relative/local images are blocked like any host not on
 the list. Plan: `docs/2026-12-13-streamdown-audit-remediation-plan.md`.
 
+## ADR: `src/shared` ownership and the zero-React boundary (2026-12-13)
+
+**Decision.** `src/shared/` is a top-level ownership area for modules that BOTH
+TypeScript programs compile - the backend (`tsconfig.json` includes `src`) and
+the web app. Its first tenant is `src/shared/genui/` (the json-render catalog
+and the catalog-generated prompt). Modules there are **zero-React**: no JSX, no
+React imports, only schema-only library entries (`@json-render/react/schema`,
+`@json-render/shadcn/catalog`). The backend imports them as `@/shared/...`;
+web code imports them as `@shared/...` (a `paths` entry in `web/tsconfig.json`
+plus the matching `@shared` Vite alias). `tests/tsconfig.web.json` already maps
+`@backend/*` for the test tree.
+
+**Reason.** The GenUI catalog must be the single source of truth for the model
+prompt and the renderer registry (no drift), and the backend needs the same
+prompt text for its system-instruction assembly. Duplicating it per program
+would be exactly the second list the plan forbids. AGENTS.md requires a new
+top-level ownership area to be surfaced with rationale: this is the record.
+Plan: `docs/2026-12-13-TBAi-json-render-genui-implementation-plan.md` §3.4.
+
+**Consequences.** Import direction is one-way: `web -> src/shared <- backend`.
+`src/shared` may not import from `src/` services, routes, db or `web/src`, and
+the backend may not import React through it. A source guard test in Phase 1
+asserts the zero-React rule.
+
 ## Tracked follow-up: Mermaid v13 (2026-12-12)
 
 v13 is beta (`13.0.0-beta.5`); upstream guidance is not to use it in

@@ -145,7 +145,7 @@ Proposed dependency versions, once approved:
 }
 ```
 
-Declare these in BOTH the root `package.json` and `web/package.json` at the same exact versions, because the shared catalog/prompt under `src/shared/genui/` is compiled by both TypeScript programs. The backend imports only `@json-render/react/schema` and `@json-render/shadcn/catalog` (never the React runtime or the shadcn components), so it stays zero-React. `src/shared/genui/` itself stays zero-React too: no JSX and no React imports, only core, `/schema` and `/catalog`. The web imports the shared modules by relative path - never through `@/`, which means `web/src` in the web program and `src` in the backend program.
+Declare these in BOTH the root `package.json` and `web/package.json` at the same exact versions, because the shared catalog/prompt under `src/shared/genui/` is compiled by both TypeScript programs. The backend imports only `@json-render/react/schema` and `@json-render/shadcn/catalog` (never the React runtime or the shadcn components), so it stays zero-React. `src/shared/genui/` itself stays zero-React too: no JSX and no React imports, only core, `/schema` and `/catalog`. Import direction (recorded in `docs/decisions.md`): the backend imports shared modules as `@/shared/...`; web code imports them as `@shared/...` (`web/tsconfig.json` paths + the matching Vite alias), never through `@/`, which means `web/src` in the web program and `src` in the backend program.
 
 Pin exact versions; do not use caret ranges for this new, pre-1.0 integration. Before editing the project, confirm all three `0.24.0` artifacts are published and installable from the registry actually used by Bun. One cached npm package result was behind the upstream GitHub manifest for shadcn, so the registry check is a real Phase 0 step. If one package is not yet published at `0.24.0`, select the newest mutually compatible release set and document the exact three versions together. Do not mix unverified versions.
 
@@ -222,7 +222,7 @@ Use the actual catalog's `prompt()` API. The above is illustrative custom-rule c
 
 **Prompt-mode note:** there is no real conflict between `mode: "inline"` and the spec fence - the runtime prompt instructs wrapping patches in a ` ```spec ` fence, and the JSDoc's transform-flow wording is stale. The custom rules above already require the fence; Phase 0 task 16 still asserts the generated prompt says so and proves it with a real-model run.
 
-**Do not append this to every turn.** The catalog guidance is a token tax on every request that never renders UI - the 36-component prompt is ~15.4 KB. Deliver it on demand through two opt-in surfaces:
+**Do not append this to every turn.** The catalog guidance is a token tax on every request that never renders UI - the 36-component prompt is 25,528 characters (measured, Phase 0). Deliver it on demand through two opt-in surfaces:
 
 - an **OpenCode skill** for Code/OpenCode mode, loaded only when the task involves generated UI;
 - a **Direct Chat toggle/option** (UI state in Zustand) that enables GenUI for the conversation or the next message and only then injects the guidance.
@@ -589,13 +589,12 @@ Tasks:
 10. Test the per-block LRU: scroll-away/scroll-back restores form state, and the entry clears with the message.
 11. Verify shadcn CSS classes are emitted with TBAi's Tailwind v4 source path and that core theme variables render correctly.
 12. Exercise the claim rule: lenient while streaming (`root` + `elements[root]` + known received types), and a non-blocking settle pass (`autoFixSpec({ lossy: false })` -> `validateSpec` -> `catalog.validate`; warnings in the Raw view, no render block).
-13. Verify the Image/Avatar/Link registry wrappers enforce TBAi's URL/origin policy; 0.24.0 has no `imageOrigins`/`referrerPolicy`.
-14. Confirm `nestedToFlat` and `createStateStore` import from `@json-render/core@0.24.0`, and that `mode: "chat"` is deprecated in favour of `inline`.
-15. Measure the 36-component prompt size (~15.4 KB) and confirm the on-demand delivery path (OpenCode skill + Direct toggle).
-16. Assert the generated `catalog.prompt({ mode: "inline" })` guidance tells the model to wrap patches in the ` ```spec ` fence (the custom rules already require it), and run one real-model request proving the model actually emits the fence.
-17. Establish deterministic fence/block identity: Streamdown's `CustomRendererProps` has no ordinal or AST offset. Prove matching the fence start index in the message text from `useMessagePartText()` or a counter context from `MarkdownText`, and document the identical-fence fallback (§4.3).
+13. Confirm `nestedToFlat` and `createStateStore` import from `@json-render/core@0.24.0`, and that `mode: "chat"` is deprecated in favour of `inline`.
+14. Measure the 36-component prompt size (Phase 0 measured 25,528 characters) and confirm the on-demand delivery path (OpenCode skill + Direct toggle).
+15. Assert the generated `catalog.prompt({ mode: "inline" })` guidance tells the model to wrap patches in the ` ```spec ` fence (the custom rules already require it), and run one real-model request proving the model actually emits the fence.
+16. Establish deterministic fence/block identity: Streamdown's `CustomRendererProps` has no ordinal or AST offset. Prove matching the fence start index in the message text from `useMessagePartText()` or a counter context from `MarkdownText`, and document the identical-fence fallback (§4.3).
 
-**Exit criteria:** the three packages typecheck and render together through the fence in both modes; parser formats and claim rule behave; ordinary text/tool/data parts still work; the deferred submit bridge's append path is proven; history/replay, LRU state and virtualization behavior are understood. Any failed point must be resolved or explicitly documented before Phase 1.
+**Exit criteria:** the three packages typecheck and render together through the fence in both modes; parser formats and claim rule behave; ordinary text/tool/data parts still work; the deferred submit bridge's append path is deferred to Phase 4B (the existing composer tests already cover the `aui.thread().append(...)` path); history/replay, LRU state and virtualization behavior are understood. Any failed point must be resolved or explicitly documented before Phase 1.
 
 ### Phase 1 — Package integration, catalog and visual foundation
 
@@ -614,7 +613,7 @@ Tasks:
 
 1. Keep catalog and registry names in one source of truth; test that every catalog component is registered and that the shipped guidance matches the catalog (staleness test).
 2. Include all standard shadcn definitions and implementations.
-3. Add custom components only where the stock library is insufficient and a real implementation exists. Wrap `Image`, `Avatar` and `Link` with the URL/origin policy.
+3. Add custom components only where the stock library is insufficient and a real implementation exists. Wrap `Image`, `Avatar` and `Link` with the URL/origin policy (moved here from Phase 0 by the audit: it is product code, and 0.24.0 has no `imageOrigins`/`referrerPolicy`).
 4. Verify CSS tokens, theme variants, narrow-column layouts and overlays.
 5. Record the dependency decision in `docs/decisions.md` as required by AGENTS.
 6. Add the small prop-alias normalizer in `parseSpec.ts` (§7.5) and surface unknown-prop diagnostics in the Raw view; do not grow the alias map beyond the five high-confidence entries without evidence.
@@ -830,7 +829,7 @@ Avoid scattering GenUI-specific logic into the composer, generic tool renderers,
 | `repeat` has no virtualization | Many items mount at once and index keys mis-associate. | Use `repeat.key`; document item caps. |
 | Model-chosen URLs beacon | 0.24.0 has no `imageOrigins`/`referrerPolicy`. | Origin/URL policy in the Image/Avatar/Link wrappers. |
 | Duplicate `lucide-react` | shadcn wants `^0.564`, TBAi has 1.89.0. | Measure the second copy's bundle cost; do not alias/dedupe without evidence. |
-| Prompt token tax | Always-on catalog guidance costs every turn (~15.4 KB). | On-demand skill/toggle + staleness test. |
+| Prompt token tax | Always-on catalog guidance costs every turn (25,528 characters, measured). | On-demand skill/toggle + staleness test. |
 | Provider API misuse | `JSONUIProvider` requires `registry`; the spec belongs on `Renderer`. | Pin the verified contract in tests. |
 
 ### Deliberate non-goals for v1
@@ -982,7 +981,7 @@ Folded in from the full audit:
 2. **Confirmed facts** against `@json-render/core@0.24.0`: `nestedToFlat` is exported (`dist/index.d.ts` re-export from `store-utils-fdfDHtNl`), and `mode: "chat"` is deprecated at `dist/index.d.ts:816` ("use inline instead"). Recorded in §3.1/§3.4/§7.5.
 3. **Settle validation is non-blocking:** warnings surface in the Raw view; raw/error only on parse failure or a caught render crash. Recorded in §7.2 and Phase 0.
 4. **Virtualization state:** per-block `createStateStore()` (built into core 0.24.0, no new package) in a bounded in-memory LRU keyed by conversation/message/block, passed as `<JSONUIProvider store={...}>`; `@json-render/zustand` is no longer adopted. Recorded in §4.4/§9/Phase 3/Phase 5/§12.
-5. **Kept (verified present):** on-demand catalog guidance (skill + Direct toggle; the 36-component prompt is ~15.4 KB), Doc 1's Phase 0 spikes/exit criteria/non-goals, the normal send gate, and the 36 shadcn components + Tauri-safe Link before custom Metric/CodeSnippet.
+5. **Kept (verified present):** on-demand catalog guidance (skill + Direct toggle; the 36-component prompt is 25,528 characters (measured, Phase 0)), Doc 1's Phase 0 spikes/exit criteria/non-goals, the normal send gate, and the 36 shadcn components + Tauri-safe Link before custom Metric/CodeSnippet.
    - `sendPrompt`: no helper of that name exists in the tree (checked `web/src` and `src`); the plan keeps the existing `aui.thread().append(...)` path guarded by the composer's sendability rules, which is the same send gate.
 6. **Superseded material from earlier rounds:** the data-part adapter sketch and `DataMessagePart.id` identity (round 2 item 12), the renderer-ownership hazard (round 2 item 7), and the Phase 0 carrier question (round 3 item 5) - the fence carrier removes the first two and answers the third. The renderer file is renamed `GenUIFence.tsx`, and `parts.ts` is folded into `parseSpec.ts`.
 
@@ -1026,3 +1025,14 @@ Folded in from the full audit:
 
 Phase 0 tasks are unchanged.
 
+
+### Phase 0 audit corrections (round 9, after `f119fd0`)
+
+Supersedes the "Phase 0 tasks are unchanged" line above.
+
+1. **test:dom count:** the Phase 0 evidence doc's stale 975 is corrected to the measured **976 pass / 0 fail across 114 files** (`bun run test:dom`).
+2. **`src/shared` ownership:** recorded as an ADR in `docs/decisions.md`. Import direction is `@shared/*` for web code (`web/tsconfig.json` paths + the matching Vite alias) and `@/shared/*` for the backend - no relative escapes.
+3. **Prompt size:** �4.2, �13 and the kept-items note now say **25,528 characters (measured)** instead of ~15.4 KB.
+4. **Phase 0 task 13 (URL policy wrappers) moved to Phase 1 task 3:** it is product code. Phase 0 now has 16 tasks.
+5. **Exit criteria wording:** the submit bridge's append path is deferred to Phase 4B; the existing composer tests cover `aui.thread().append(...)`. It is no longer described as proven.
+6. **Clean install and gates:** `bun install --frozen-lockfile`, `bun run format:check` and `bun run test:locations` results are recorded in `docs/genui-phase-0-evidence.md`.

@@ -2,8 +2,9 @@
  * The shared GenUI catalog and prompt (zero-React).
  *
  * These run in the WEB test program (they import the shared modules through
- * `@backend/*`), which is the other half of "compiled by both programs": the
- * backend program checks `src/shared/genui` directly via the root tsconfig.
+ * `@backend/*`; the web app itself uses the `@shared/*` alias), which is the
+ * other half of "compiled by both programs": the backend program checks
+ * `src/shared/genui` directly via the root tsconfig.
  */
 import { describe, expect, it } from "bun:test";
 import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";

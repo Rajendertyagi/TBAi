@@ -123,6 +123,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
+      // The zero-React shared modules compiled by both programs.
+      "@shared": path.resolve(import.meta.dirname, "../src/shared"),
     },
   },
   build: isProfileBuild

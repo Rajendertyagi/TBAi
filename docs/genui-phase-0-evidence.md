@@ -28,7 +28,7 @@ cd web && bun build ../tests/genui-spike/lazy-entry.tsx --target=browser --split
 | 2 | Exact install + resolved tree | **PASS** | three packages at `0.24.0` in root and web manifests; `radix-ui@1.8.1` single (deduped); `react@19.3.1`/`react-dom@19.3.1`/`zod@4.6.7` single; `lucide-react` duplicated as predicted: `1.89.0` (TBAi) + `0.564.0` under `@json-render/shadcn` |
 | 3 | Isolated TS proof of the real APIs | **PASS** | `tests/dom/genui/render-state-spike.test.tsx` (5 pass) and `tests/unit/web/genui/catalog.test.ts` (6 pass): catalog schema, all shadcn definitions, `defineCatalog`, `defineRegistry`, `JSONUIProvider`, `Renderer`, `createSpecStreamCompiler`, `nestedToFlat`, `createStateStore` all imported and exercised |
 | 4 | Trivial `spec` fence renderer + both modes | **PARTIAL / DEVIATION** | the carrier is proven in `tests/dom/genui/fence-carrier-spike.test.tsx` (6 pass) with the exact Streamdown version: `spec` and `ui-spec` fences reach a `plugins.renderers` component, `json`/`jsonl` do not. It is NOT registered in the product `STREAMDOWN_RENDERERS`: Phase 0 ships no half-feature, and Phase 2 owns the registration. Both chat modes share that one registry by construction (`MarkdownText` is the single text renderer; the OpenCode host mounts the same `ChatWindow` - prior phases' evidence), so no separate pipeline exists. |
-| 5 | Stream/settlement path untouched | **PASS** | no route, data part or stream code changed; `bun run test:dom` 975 pass / 0 fail includes the existing stream lifecycle suites |
+| 5 | Stream/settlement path untouched | **PASS** | no route, data part or stream code changed; `bun run test:dom` **976 pass / 0 fail across 114 files** includes the existing stream lifecycle suites |
 | 6 | Spec fence persists/reloads/replays as Markdown text | **PASS (by construction)** | the fence is ordinary text: no serializer, data part or adapter exists. The existing history/replay suites cover text; nothing GenUI-specific is stored. |
 | 7 | Parser formats | **PASS** | `tests/unit/web/genui/parser-spike.test.ts` 13 pass: JSONL patches, flat JSON, nested via `nestedToFlat`, bare `{elements}` (first key as root), blank lines, incomplete trailing line |
 | 8 | Stateful input across patches, late `/state`, silent holes, per-element errors | **PARTIAL** | input bound to `/name`, a `/state/name` patch arriving after root seeded through `seededPaths`, user edit protected, remount restore (5 pass). Silent holes proven. Per-element error isolation is the library's quiet `console.error` boundary; TBAi's own boundary is Phase 3. |
@@ -36,11 +36,10 @@ cd web && bun build ../tests/genui-spike/lazy-entry.tsx --target=browser --split
 | 10 | Per-block LRU | **PASS** | same store across unmount/remount restores "Grace"; bounded eviction asserted |
 | 11 | shadcn CSS emitted + theme renders | **PARTIAL** | CSS generation **PASS**: `@source` added for `.js` and `.mjs`; `vaul-drawer-direction` selector matches went 0 -> 50 and `animate-accordion-down` 0 -> 1; CSS 457.60 -> 481.92 kB (gzip 76.99 -> 80.80 kB). Theme rendering is a visual check owned by Phase 1's gallery. |
 | 12 | Claim rule + non-blocking settle | **PASS** | lenient model in the parser spike; `autoFixSpec({lossy:false})` fixed nothing on a dangling child while `lossy:true` removed it (1 fix); `validateSpec` reports the issue while root/elements stay intact; `catalog.validate` issues do not mutate the spec |
-| 13 | Image/Avatar/Link URL wrappers | **NOT IN PHASE 0 SCOPE** | Phase 1 product work (`web/src/features/genui/urlPolicy.ts`). The separate Markdown image policy is already enforced (`MARKDOWN_IMAGE_HOSTS`). |
-| 14 | `nestedToFlat`/`createStateStore` imports, `mode: "chat"` deprecated | **PASS with correction** | both are root exports of `@json-render/core`; the d.ts marks `"chat"` deprecated in favour of `"inline"`. **Correction to the plan:** `flattenToPointers` is NOT a root export - it is on the documented `@json-render/core/store-utils` subpath. |
-| 15 | Prompt size + on-demand path | **PASS (size) / PARTIAL (delivery)** | generated prompt measured at **25,528 chars** (the plan estimated ~15.4 KB - a bigger token tax, which reinforces on-demand delivery). The skill/toggle delivery is Phase 2. |
-| 16 | Prompt fence assertion + real-model run | **PASS / UNVERIFIABLE** | the generated prompt already says "wrap all JSONL patches in a ```spec code fence" (5 fence mentions) plus our custom rule. Real-model run: **UNVERIFIABLE** - the prompt-injection seam that would put this guidance in front of the model is Phase 2 work; the backend at `localhost:3015` is reachable but using it would spend the user's provider tokens and write to real conversation data without proving the Phase 2 delivery path. |
-| 17 | Deterministic fence identity | **PASS** | fence start index in the message text gives identical fences distinct identities; content+occurrence fallback tested |
+| 13 | `nestedToFlat`/`createStateStore` imports, `mode: "chat"` deprecated | **PASS with correction** | both are root exports of `@json-render/core`; the d.ts marks `"chat"` deprecated in favour of `"inline"`. **Correction to the plan:** `flattenToPointers` is NOT a root export - it is on the documented `@json-render/core/store-utils` subpath. |
+| 14 | Prompt size + on-demand path | **PASS (size) / PARTIAL (delivery)** | generated prompt measured at **25,528 chars** (the plan estimated ~15.4 KB - a bigger token tax, which reinforces on-demand delivery). The skill/toggle delivery is Phase 2. |
+| 15 | Prompt fence assertion + real-model run | **PASS / UNVERIFIABLE** | the generated prompt already says "wrap all JSONL patches in a ```spec code fence" (5 fence mentions) plus our custom rule. Real-model run: **UNVERIFIABLE** - the prompt-injection seam that would put this guidance in front of the model is Phase 2 work; the backend at `localhost:3015` is reachable but using it would spend the user's provider tokens and write to real conversation data without proving the Phase 2 delivery path. |
+| 16 | Deterministic fence identity | **PASS** | fence start index in the message text gives identical fences distinct identities; content+occurrence fallback tested |
 
 ## Additional findings (for the next phase)
 
@@ -53,4 +52,17 @@ cd web && bun build ../tests/genui-spike/lazy-entry.tsx --target=browser --split
 
 ## Exit criteria
 
-The packages typecheck and render together (catalog, registry, provider, renderer, state), the parser formats and the claim rule behave, the fence carrier delivers growing text with `isIncomplete`, and LRU/virtualization behavior is understood. Items 4, 8, 9, 11, 13, 15, 16 are recorded as PARTIAL/DEFERRED/UNVERIFIABLE with their reasons above; none is a blocker for Phase 1.
+The packages typecheck and render together (catalog, registry, provider, renderer, state), the parser formats and the claim rule behave, the fence carrier delivers growing text with `isIncomplete`, and LRU/virtualization behavior is understood. Items 4, 8, 9, 11, 14, 15 are recorded as PARTIAL/DEFERRED/UNVERIFIABLE with their reasons above; none is a blocker for Phase 1.
+
+## Clean install and repository gates (2026-12-13)
+
+| Command | Result |
+|---|---|
+| `bun install --frozen-lockfile` | exit 0 - "Checked 517 installs across 604 packages (no changes)", so the committed lockfile reproduces the installed tree exactly |
+| `bun run format:check` | exit 0 - 1364 files checked, no fixes needed |
+| `bun run test:locations` | exit 0 - "every test file lives under ./tests" |
+| `bun run typecheck` | exit 0 (backend + tests + web + web node projects) |
+| `bun run lint` | exit 0 |
+| `bun run test:dom` | 976 pass / 0 fail across 114 files |
+
+The frozen install was run in THIS checkout: it verified the lockfile without changing anything ("no changes"), so no node_modules wipe and no detached worktree was needed.
