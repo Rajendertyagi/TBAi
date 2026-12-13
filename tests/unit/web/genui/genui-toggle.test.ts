@@ -44,6 +44,17 @@ describe("GenUI guidance scope", () => {
     expect(Object.keys(map)).toEqual([GENUI_DRAFT_KEY]);
   });
 
+  it("the draft scope is one-shot: the first send snapshots it, then it is cleared", () => {
+    useGenUiToggleStore.getState().toggle(null); // on for the draft
+    // The send snapshot reads the draft scope...
+    expect(genUiGuidanceFor(useGenUiToggleStore.getState().byConversation, null)).toBe(true);
+    // ...and the composer clears it once a real conversation id exists.
+    useGenUiToggleStore.getState().setEnabled(null, false);
+    // The new conversation starts off, and the draft flag cannot reappear.
+    expect(genUiGuidanceFor(useGenUiToggleStore.getState().byConversation, "conv_new")).toBe(false);
+    expect(genUiGuidanceFor(useGenUiToggleStore.getState().byConversation, null)).toBe(false);
+  });
+
   it("snapshots the flag per logical send (runtime reads sel.genui, not the live store)", () => {
     // Source guard: the request body must read the per-send snapshot, or a
     // continuation would flip when the user toggles mid-turn.
