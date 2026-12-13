@@ -10,6 +10,7 @@ import {
 } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
 import { messageErrorText } from "@/lib/assistant-message-error";
+import { GenUIHostProvider } from "@/features/genui/hostIdentity";
 import { AlertCircle, RefreshCw, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownText } from "./assistant-ui/elements/markdown-text";
@@ -79,7 +80,7 @@ export function shouldShowThreadBoot({
  * Whether the per-message tool timeline renders. Pure (no hooks) so the
  * engine gate is unit-testable without a DOM runner.
  *
- * The timeline speaks the OpenCode vocabulary — "N steps", "M files changed" —
+ * The timeline speaks the OpenCode vocabulary Ã¢â‚¬â€ "N steps", "M files changed" Ã¢â‚¬â€
  * because a coding session is a sequence of steps that change files. The Direct
  * engine has neither concept: a Direct message is one model turn whose tool
  * calls are the model's own decisions, and its `edit_file` / `write_file`
@@ -175,13 +176,13 @@ export function ChatWindow({
   // Single composer instance for the whole app: one tag, one live mount,
   // identical size/features everywhere. Identity is structural, never
   // message-derived: welcome shows iff this is a draft thread AND it is
-  // empty. A bound thread never mounts welcome — while its history loads
+  // empty. A bound thread never mounts welcome Ã¢â‚¬â€ while its history loads
   // (`thread.isLoading`, assistant-ui's canonical history-loading signal)
   // it renders the boot skeleton instead. The folder scope chip renders as
   // a separate row below the composer box (editable on drafts, static on
   // bound threads) so the box itself never changes.
   // In agent (Code) mode the OpenCode runtime owns the thread and directory,
-  // so welcome/scope-chip are suppressed — only the message surface and
+  // so welcome/scope-chip are suppressed Ã¢â‚¬â€ only the message surface and
   // composer remain, reused verbatim. The boot skeleton is NOT suppressed:
   // an existing OpenCode conversation shows it while history loads.
   // Stable owner identity for Direct history-recovery tracking. Created once
@@ -199,7 +200,7 @@ export function ChatWindow({
   // provider chips; the two engines' model worlds never mix.
   const isCodeSurface = mode === "agent";
   // In agent mode the OpenCode session owns the working directory (resolved
-  // server-side at session create). The workspace chip is display-only here —
+  // server-side at session create). The workspace chip is display-only here Ã¢â‚¬â€
   // it reads the bound conversation's workspaceMode/folder via the thread's
   // `custom` bag and never allows re-rooting mid-session.
   const showAgentScopeChip = mode === "agent";
@@ -214,7 +215,7 @@ export function ChatWindow({
 
   // The row renderer for the virtualized timeline. It switches on assistant-ui's
   // own row type, so the timeline decides only WHICH rows are mounted, never
-  // what a row looks like — every case reuses an existing component, and the
+  // what a row looks like Ã¢â‚¬â€ every case reuses an existing component, and the
   // part case shares `AssistantPart` with the ordinary message renderer.
   //
   // Its identity is stable (memoized on `mode`): the timeline invokes it for
@@ -224,85 +225,86 @@ export function ChatWindow({
   >((info) => <ChatRow info={info} mode={mode} />, [mode]);
 
   return (
-    <ThreadPrimitive.Root className="relative flex h-full min-h-0 flex-col">
-      {showWelcome ? (
-        <ThreadPrimitive.Viewport className="flex-1 overflow-y-auto py-6 pb-4">
-          <WelcomeScreen composer={composer} />
-        </ThreadPrimitive.Viewport>
-      ) : (
-        <>
-          {/* P2 rebased architecture: one virtualized timeline for history AND
+    <GenUIHostProvider>
+      <ThreadPrimitive.Root className="relative flex h-full min-h-0 flex-col">
+        {showWelcome ? (
+          <ThreadPrimitive.Viewport className="flex-1 overflow-y-auto py-6 pb-4">
+            <WelcomeScreen composer={composer} />
+          </ThreadPrimitive.Viewport>
+        ) : (
+          <>
+            {/* P2 rebased architecture: one virtualized timeline for history AND
               the live streaming tail, so there is a single scroll position.
-              `ThreadPrimitive.Viewport` is deliberately NOT used — its auto-scroll
+              `ThreadPrimitive.Viewport` is deliberately NOT used Ã¢â‚¬â€ its auto-scroll
               assumes every message is mounted, which is exactly what
               virtualization removes. The bridge supplies measurements and the
               paging control; it holds no window policy. */}
-          <VirtualizedTranscript
-            // The vertical spacing is MARGIN, not padding, and that is load-bearing.
-            //
-            // Padding on a scroll container is part of its scrollable overflow, so
-            // `py-6 pb-4` added 40px to `scrollHeight` that the virtualizer's
-            // `getTotalSize()` cannot see. That made the scrollport's end-distance
-            // disagree with virtual-core's by exactly 40px, which is why
-            // `resizeItem`'s `wasAtEnd` reported "at end" while the viewport was
-            // not. Margin is outside the border box and contributes nothing to the
-            // scrollable region, so the spacing is identical and the geometry is
-            // exact: `scrollHeight === getTotalSize()`.
-            //
-            // Horizontal padding is untouched - it affects scrollWidth, not the
-            // vertical geometry this corrects.
-            //
-            // No bottom margin: the composer is now an OVERLAY (`ComposerDock`)
-            // positioned against the bottom of this column, and the scrollport
-            // must reach that same bottom edge. A `mb-4` would leave a 16px band
-            // the scrollport could not enter, and the transcript's live end would
-            // sit that far above the dock. The bottom spacing the margin used to
-            // provide now lives in the dock's own padding, inside the measured
-            // reserve.
-            // Horizontal geometry is the chat column: `mx-auto max-w-[…]` caps
-            // the scrollport at `--chat-column-width` and centres it, while the
-            // inner `px-4` gutter is unchanged. The composer dock caps the same
-            // width with the same inner gutter, so the text and the box it is
-            // typed into share one left edge. Horizontal only — the vertical
-            // invariant above (margin, not padding; `scrollHeight ===
-            // getTotalSize()`) is untouched.
-            className="mx-auto w-full min-h-0 max-w-[var(--chat-column-width)] flex-1 overflow-y-auto overflow-x-hidden px-4 mt-6"
-            // The overlay's measured height plus the tail gap.
-            // `paddingEnd` is virtualizer-aware: it is part of
-            // `getTotalSize()`, so the total-size container grows by exactly the
-            // reserve and `scrollHeight === getTotalSize()` still holds. CSS
-            // padding on the scrollport would break that invariant (see the
-            // header note in `VirtualizedTranscript`).
-            paddingEnd={composerReserve}
-            renderRow={renderRow}
-            // The scroll-to-latest control lives INSIDE the transcript, next to
-            // the paging control: it reads the virtualizer through context, and
-            // that context only exists below the transcript that owns it. It is
-            // passed as `overlay`, not `header`, because it is a fixed chip that
-            // floats over the transcript - the header slot is the paging bar.
-            header={
-              <>
-                {showBoot ? <ThreadBootSkeleton /> : null}
-                <DirectViewportBridge owner={historyOwner} />
-              </>
-            }
-            overlay={<ScrollPill bottomOffset={composerInset} />}
-          />
+            <VirtualizedTranscript
+              // The vertical spacing is MARGIN, not padding, and that is load-bearing.
+              //
+              // Padding on a scroll container is part of its scrollable overflow, so
+              // `py-6 pb-4` added 40px to `scrollHeight` that the virtualizer's
+              // `getTotalSize()` cannot see. That made the scrollport's end-distance
+              // disagree with virtual-core's by exactly 40px, which is why
+              // `resizeItem`'s `wasAtEnd` reported "at end" while the viewport was
+              // not. Margin is outside the border box and contributes nothing to the
+              // scrollable region, so the spacing is identical and the geometry is
+              // exact: `scrollHeight === getTotalSize()`.
+              //
+              // Horizontal padding is untouched - it affects scrollWidth, not the
+              // vertical geometry this corrects.
+              //
+              // No bottom margin: the composer is now an OVERLAY (`ComposerDock`)
+              // positioned against the bottom of this column, and the scrollport
+              // must reach that same bottom edge. A `mb-4` would leave a 16px band
+              // the scrollport could not enter, and the transcript's live end would
+              // sit that far above the dock. The bottom spacing the margin used to
+              // provide now lives in the dock's own padding, inside the measured
+              // reserve.
+              // Horizontal geometry is the chat column: `mx-auto max-w-[Ã¢â‚¬Â¦]` caps
+              // the scrollport at `--chat-column-width` and centres it, while the
+              // inner `px-4` gutter is unchanged. The composer dock caps the same
+              // width with the same inner gutter, so the text and the box it is
+              // typed into share one left edge. Horizontal only Ã¢â‚¬â€ the vertical
+              // invariant above (margin, not padding; `scrollHeight ===
+              // getTotalSize()`) is untouched.
+              className="mx-auto w-full min-h-0 max-w-[var(--chat-column-width)] flex-1 overflow-y-auto overflow-x-hidden px-4 mt-6"
+              // The overlay's measured height plus the tail gap.
+              // `paddingEnd` is virtualizer-aware: it is part of
+              // `getTotalSize()`, so the total-size container grows by exactly the
+              // reserve and `scrollHeight === getTotalSize()` still holds. CSS
+              // padding on the scrollport would break that invariant (see the
+              // header note in `VirtualizedTranscript`).
+              paddingEnd={composerReserve}
+              renderRow={renderRow}
+              // The scroll-to-latest control lives INSIDE the transcript, next to
+              // the paging control: it reads the virtualizer through context, and
+              // that context only exists below the transcript that owns it. It is
+              // passed as `overlay`, not `header`, because it is a fixed chip that
+              // floats over the transcript - the header slot is the paging bar.
+              header={
+                <>
+                  {showBoot ? <ThreadBootSkeleton /> : null}
+                  <DirectViewportBridge owner={historyOwner} />
+                </>
+              }
+              overlay={<ScrollPill bottomOffset={composerInset} />}
+            />
 
-          <ComposerDock>
-            {/* Interactive content sits ABOVE the reserved row and keeps its
+            <ComposerDock>
+              {/* Interactive content sits ABOVE the reserved row and keeps its
                 natural height: a question form is content, and clipping it to a
                 status pill's height would make it unusable. Its own add/remove
                 flow height is intentional, not a status jump. */}
-            {composerExtras?.interactive ? (
-              <div data-composer-interactive className="pt-2">
-                {composerExtras.interactive}
-              </div>
-            ) : null}
-            {/* The reserved status row. It is ALWAYS mounted and its one-line
+              {composerExtras?.interactive ? (
+                <div data-composer-interactive className="pt-2">
+                  {composerExtras.interactive}
+                </div>
+              ) : null}
+              {/* The reserved status row. It is ALWAYS mounted and its one-line
                 height is fixed by `--status-reserved-height`, so a status pill
                 appearing, disappearing or changing label cannot resize the
-                composer folder — which is what used to move the transcript and
+                composer folder Ã¢â‚¬â€ which is what used to move the transcript and
                 composer. `flex-wrap` lets the primary and the restoration
                 notice coexist as sibling pills and wrap to a second line only
                 when the row is too narrow to hold both; `gap-2` is also the
@@ -314,37 +316,38 @@ export function ChatWindow({
                 The Direct pill renders here only in chat mode: Code mode's
                 primary is supplied by its own runtime owner through `status`,
                 and composing both would report one turn twice. */}
-            <div
-              data-status-row
-              className="flex flex-wrap items-center gap-2 min-w-0 overflow-x-clip pb-2 min-h-[var(--status-reserved-height)]"
-            >
-              {mode === "chat" ? <AssistantStatusPill /> : null}
-              {composerExtras?.status ?? null}
-            </div>
-            {composer}
-            {showScopePicker && (
-              <div className="px-1 pt-1">
-                <WelcomeScopePicker editable={false} />
+              <div
+                data-status-row
+                className="flex flex-wrap items-center gap-2 min-w-0 overflow-x-clip pb-2 min-h-[var(--status-reserved-height)]"
+              >
+                {mode === "chat" ? <AssistantStatusPill /> : null}
+                {composerExtras?.status ?? null}
               </div>
-            )}
-            {/* Agent (Code) mode: display-only workspace chip — the OpenCode
+              {composer}
+              {showScopePicker && (
+                <div className="px-1 pt-1">
+                  <WelcomeScopePicker editable={false} />
+                </div>
+              )}
+              {/* Agent (Code) mode: display-only workspace chip Ã¢â‚¬â€ the OpenCode
                 session's working directory is set at session-create time and
                 cannot be re-rooted mid-session. Reuses the same static chip
                 as bound Direct threads. The connection heart shares this
                 constant-height row; it is deliberately OUTSIDE the reserved
                 status row, and its popover is an out-of-flow overlay. */}
-            {showAgentScopeChip && (
-              <div data-composer-below className="flex items-center gap-1 px-1 pt-1">
-                <div className="min-w-0 flex-1">
-                  <WelcomeScopePicker editable={false} />
+              {showAgentScopeChip && (
+                <div data-composer-below className="flex items-center gap-1 px-1 pt-1">
+                  <div className="min-w-0 flex-1">
+                    <WelcomeScopePicker editable={false} />
+                  </div>
+                  {composerExtras?.below}
                 </div>
-                {composerExtras?.below}
-              </div>
-            )}
-          </ComposerDock>
-        </>
-      )}
-    </ThreadPrimitive.Root>
+              )}
+            </ComposerDock>
+          </>
+        )}
+      </ThreadPrimitive.Root>
+    </GenUIHostProvider>
   );
 }
 
@@ -356,8 +359,8 @@ type ThreadRowInfo = Parameters<
 /**
  * Renders one assistant-ui thread row using TBAi's own components.
  *
- * Exported so the DOM suite can mount the REAL row composition — this switch
- * together with `selectTranscriptRows` — under a real runtime. A virtualizer
+ * Exported so the DOM suite can mount the REAL row composition Ã¢â‚¬â€ this switch
+ * together with `selectTranscriptRows` Ã¢â‚¬â€ under a real runtime. A virtualizer
  * needs measurable scroll geometry that a DOM test cannot provide; the rows it
  * feeds are the part whose behaviour is asserted.
  *
@@ -369,7 +372,7 @@ type ThreadRowInfo = Parameters<
  * assistant message the composer is editing; every other assistant message
  * becomes `part` rows (and a part-less one becomes no rows at all). So
  * `AssistantMessage`, which owns the error card, the action bar and the
- * timeline, never mounted for the messages a reader actually sees — a failed
+ * timeline, never mounted for the messages a reader actually sees Ã¢â‚¬â€ a failed
  * turn carried `status: { type: "incomplete", reason: "error" }` and showed
  * nothing. The chrome is therefore rendered from the row that owns it: the
  * first part row (timeline), the last part row (error + footer), and the
@@ -431,7 +434,7 @@ function AssistantPartRow({
  * own.
  *
  * Both engines can produce an assistant message with `content: []` and an error
- * status — the AI SDK converter appends one when the last message is not an
+ * status Ã¢â‚¬â€ the AI SDK converter appends one when the last message is not an
  * assistant, and the OpenCode projection does the same when no assistant
  * message can be named. Such a message yields no part rows, so its error would
  * otherwise have nowhere to render. Every other assistant message renders its
@@ -480,14 +483,14 @@ function UserMessage() {
 // Flattened on purpose: a tool group is a SIBLING of a reasoning block, never
 // its child. `groupPartByType` nests by shared path prefix, so the previous
 // `group-chainOfThought` prefix on `tool-call` rendered every tool group inside
-// the thinking block — the "tools in a nested block" defect. Adjacent tool calls
+// the thinking block Ã¢â‚¬â€ the "tools in a nested block" defect. Adjacent tool calls
 // still coalesce into a single `group-tool` (the helper merges runs sharing a
 // path), so the "N tool calls" collapsible survives.
 //
 // `"standalone-tool-call": []` is an EMPTY path, i.e. ungrouped: the part renders
 // as a leaf, outside the grouping. That is how a registry tool opting into
 // `display: "standalone"` keeps its approval card out of a collapsed group, and
-// it is why the `tool-call` case below is reachable at all — every other tool
+// it is why the `tool-call` case below is reachable at all Ã¢â‚¬â€ every other tool
 // call arrives as a `group-tool` node.
 //
 // `TKey` is stated explicitly because it cannot be inferred from this literal.
@@ -511,7 +514,7 @@ function AssistantMessage({ mode }: { mode: "chat" | "agent" }) {
       {/* No single assistant bubble. Each node below owns its own surface, so a
           reasoning panel, a tool group and a paragraph read as separate blocks
           instead of one nested stack. `max-w-[85%]` is carried over from the old
-          bubble so the column width is unchanged — only the shared background
+          bubble so the column width is unchanged Ã¢â‚¬â€ only the shared background
           and padding are gone. */}
       <div className="flex w-full max-w-[85%] min-w-0 flex-col gap-2 text-sm text-foreground">
         {/* One-line summary of the turn's tool work, above the parts.
@@ -521,21 +524,21 @@ function AssistantMessage({ mode }: { mode: "chat" | "agent" }) {
             block for shell calls) that carry output a verb/chip row cannot, and
             dropping them would delete working capability to avoid a cosmetic
             overlap. So the timeline is a COLLAPSED summary and the detailed
-            cards stay below it — summary on top, detail underneath, which is the
+            cards stay below it Ã¢â‚¬â€ summary on top, detail underneath, which is the
             same shape as any log viewer. It renders nothing for a message with no
             tool calls, so ordinary replies are untouched.
 
-            AGENT MODE ONLY. "N steps · M files changed" is the OpenCode
+            AGENT MODE ONLY. "N steps Ã‚Â· M files changed" is the OpenCode
             session's vocabulary, and only that runtime produces the data it
             counts: OpenCode's `edit` / `write` results carry per-file line counts
             in `state.metadata.files[]`, while the Direct engine's
             `write_file` / `edit_file` results carry none (`{ path, bytes,
-            created }`, `{ path, occurrences, diff }`) — so on the Direct surface
+            created }`, `{ path, occurrences, diff }`) Ã¢â‚¬â€ so on the Direct surface
             the count is structurally always 0 and the line reads as a bug. See
             {@link shouldShowSessionTimeline}. */}
         {shouldShowSessionTimeline({ mode }) ? <SessionTimeline /> : null}
         {/* `GroupedParts` takes a render FUNCTION, so the shared part renderer is
-            passed as a reference — the same one the virtualized row renderer
+            passed as a reference Ã¢â‚¬â€ the same one the virtualized row renderer
             uses, so an assistant part is rendered by one implementation. */}
         <MessagePrimitive.GroupedParts groupBy={groupedBy}>
           {AssistantPartSlot}
@@ -578,7 +581,7 @@ function compactTokenCount(total: number): string {
 
 /**
  * `google` -> `Google`. The first letter only, so a configured name that already
- * carries its own capitalisation — `OpenRouter`, `Ollama` — is left alone.
+ * carries its own capitalisation Ã¢â‚¬â€ `OpenRouter`, `Ollama` Ã¢â‚¬â€ is left alone.
  */
 function capitalizeFirst(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
@@ -636,7 +639,7 @@ function deriveThreadHasActiveWork(threadIsRunning: boolean, threadExtras: unkno
  * The message's closing footer.
  *
  * One line, in reading order: what answered (model details), how (agent, Code
- * only), how long it took, and when it was sent — then the token count and the
+ * only), how long it took, and when it was sent Ã¢â‚¬â€ then the token count and the
  * copy/regenerate actions. Everything flows in that order at one type size;
  * nothing is pushed to the trailing edge, so the end of the line is the end of
  * the reading, not a separate right-hand column.
@@ -652,7 +655,7 @@ function deriveThreadHasActiveWork(threadIsRunning: boolean, threadExtras: unkno
  *  - `custom.turnStartedAt` is written on the stream's `start` event (Direct)
  *    or taken from the assistant record's `time.created` (Code). The live
  *    count is `now - turnStartedAt`, so it is anchored to the request, not to
- *    the moment the footer mounted — a new part remounting the last row cannot
+ *    the moment the footer mounted Ã¢â‚¬â€ a new part remounting the last row cannot
  *    restart it.
  *  - `custom.turnTiming` is closed on `finish` (Direct) or from
  *    `time.completed` (Code), so the settled duration is the same number
@@ -662,7 +665,7 @@ function deriveThreadHasActiveWork(threadIsRunning: boolean, threadExtras: unkno
  * footer shows no duration and no clock. That is deliberate: the only time the
  * runtime can supply for restored Direct history is `createdAt`, which it
  * assigns when the page loads, so a fallback to it would print the current time
- * as the send time — the exact confusion being fixed here.
+ * as the send time Ã¢â‚¬â€ the exact confusion being fixed here.
  *
  * The vendor's `useMessageTiming` is deliberately not read: it is measured from
  * the first streamed chunk, lives in memory only, and its converter overwrites
@@ -677,7 +680,7 @@ function AssistantTurnFooter() {
   // which is what backs Direct (`useChatRuntime`) and Code (the OpenCode
   // projection) alike. The previous predicate paired a per-message signal
   // (`timing`, never persisted) with `thread.isRunning`, so every restored or
-  // completed message looked live for as long as any turn was streaming — a
+  // completed message looked live for as long as any turn was streaming Ã¢â‚¬â€ a
   // spinner on all history, and the provenance row hidden behind it.
   const isRunningMessage = useAuiState((s) => s.message.status?.type === "running");
   // Kept here on purpose: the footer's live clock reads this too (`liveAnchor`),
@@ -747,7 +750,7 @@ function AssistantTurnFooter() {
         : formatDuration(Math.max(0, now - liveAnchor))
       : formatDuration(settledDurationMs);
 
-  // When the turn was sent — from the persisted turn record, and nothing else.
+  // When the turn was sent Ã¢â‚¬â€ from the persisted turn record, and nothing else.
   //
   // `message.createdAt` is deliberately NOT a fallback. On a restored Direct
   // history the runtime assigns it at import time, because the history window
@@ -833,7 +836,7 @@ function AssistantTurnFooter() {
         liveAnchor === undefined ? "opacity-80 hover:opacity-100" : "opacity-100",
       )}
     >
-      {/* Every segment in reading order, separated uniformly, then the actions —
+      {/* Every segment in reading order, separated uniformly, then the actions Ã¢â‚¬â€
           nothing is pinned to the trailing edge, so the line reads left to right
           all the way through. */}
       {segments.map((segment, index) => (
@@ -854,7 +857,7 @@ function AssistantTurnFooter() {
 /**
  * Tool group that opens itself while there is something to watch: a running
  * call, or one waiting on approval. `pending` is deliberately separate from
- * `active` — a `requires-action` group is not running, but leaving it collapsed
+ * `active` Ã¢â‚¬â€ a `requires-action` group is not running, but leaving it collapsed
  * hides the approval card inside it, which is how a permission ended up
  * invisible inside a nested block.
  */
@@ -886,7 +889,7 @@ function AssistantPart({
       // `defaultOpen`: the thinking block is expanded and STAYS expanded once the
       // stream ends. Without it the disclosure falls back to collapsed the moment
       // `streaming` goes false, so the reasoning a reader just watched stream in
-      // vanished behind a one-line trigger. A manual toggle still wins — see
+      // vanished behind a one-line trigger. A manual toggle still wins Ã¢â‚¬â€ see
       // `ReasoningRoot`'s `userOpen ?? (streaming || initialOpen)`.
       return (
         <ReasoningRoot streaming={running} defaultOpen>
@@ -919,8 +922,8 @@ function AssistantPart({
     case "tool-call":
       return part.toolUI ?? <ToolFallback {...part} toolName={prettyToolName(part.toolName)} />;
     // Data parts are LEAF parts: `children` is a sentinel that throws (see the
-    // library's `GroupedParts` docs — `children` is only meaningful for
-    // `group-…` cases), so the part must render itself. This is what makes the
+    // library's `GroupedParts` docs Ã¢â‚¬â€ `children` is only meaningful for
+    // `group-Ã¢â‚¬Â¦` cases), so the part must render itself. This is what makes the
     // Direct compaction divider appear at all. Keyed on the part name rather
     // than rendering every data part, so an unregistered name renders nothing.
     case "data":

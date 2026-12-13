@@ -9,3 +9,16 @@ Measured (`tests/dom/genui/genui-overlay-lifecycle.test.tsx`, 1 pass):
 - after remounting the same message, the overlay opens again from the per-block store, and unmounting removes it again.
 
 No fix was needed: the current behavior is correct, and this test is the deliverable that proves it.
+## GenUI overlay lifecycle under virtualized rows (2026-12-14, corrected)
+
+Tested (`tests/dom/genui/genui-overlay-lifecycle.test.tsx`): a `spec` fence renders a shadcn Dialog whose open state is `/dialogOpen` (seeded) with an Input bound to `/note` (seeded "seed"). The row SUBTREE is unmounted and remounted while the SAME provider/runtime stays mounted - the real virtualization shape.
+
+Measured (1 pass):
+- an edit inside the overlay ("edited") survives the row unmount/remount: the overlay reopens with "edited", not the seed;
+- the Radix portal is gone with the row (no orphan on document.body);
+- a console-error spy asserts nothing is logged in either direction;
+- the full-root unmount cleanup case is kept.
+
+This required the host-identity fix: the AUI client identity changes across a row remount (host_1 -> host_2 measured), so a GenUIHostProvider now owns one id per provider instance. It is mounted ONCE in ChatWindow (the shared layer Direct AND OpenCode both render through), inside their runtime providers - never per row. `hostIdFor` stays only as a fallback for harnesses without the provider.
+
+PRODUCT DECISION: an overlay whose row was scrolled away and back REOPENS when its state says open. That is the intended UX - the state-survives-remount goal applies to the whole block, and a form half-filled in a dialog must not silently close. Dismissing is the user's action (the dialog's own close control).

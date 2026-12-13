@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { GenUIHostProvider } from "@/features/genui/hostIdentity";
 import { threadListAdapter } from "../../../app/adapter";
 import { useAppChatRuntime } from "../../../runtime";
 import { ChatWindow } from "../../../components/ChatWindow";
@@ -47,23 +46,20 @@ function DirectChatInner({ threadId, isDraft }: { threadId: string; isDraft: boo
   const config = useMemo(() => createDirectAuiConfig(), []);
   return (
     <AssistantRuntimeProvider runtime={runtime} config={config}>
-      {/* One GenUI host id per provider instance, around every row/part. */}
-      <GenUIHostProvider>
-        <DirectDataUIs />
-        <div
-          className="flex h-full min-h-0 flex-col"
-          data-testid="direct-chat-host"
-          data-thread-id={threadId}
-          data-is-draft={isDraft}
-        >
-          <div data-testid="direct-conversation-header" data-conversation-id={threadId}>
-            <ChatHeader threadId={threadId} />
-          </div>
-          <div className="min-h-0 flex-1">
-            <ChatWindow isDraft={isDraft} />
-          </div>
+      <DirectDataUIs />
+      <div
+        className="flex h-full min-h-0 flex-col"
+        data-testid="direct-chat-host"
+        data-thread-id={threadId}
+        data-is-draft={isDraft}
+      >
+        <div data-testid="direct-conversation-header" data-conversation-id={threadId}>
+          <ChatHeader threadId={threadId} />
         </div>
-      </GenUIHostProvider>
+        <div className="min-h-0 flex-1">
+          <ChatWindow isDraft={isDraft} />
+        </div>
+      </div>
     </AssistantRuntimeProvider>
   );
 }
