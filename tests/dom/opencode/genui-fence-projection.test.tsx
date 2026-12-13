@@ -170,6 +170,28 @@ it("projection vs direct streaming fence", async () => {
   ]);
   // Layer 2: the real v2 projection of the same unclosed fence.
   const projected = await render(projectedMessages(open));
-  console.log("[gate][direct]", direct, "[gate][projection]", projected);
+  // Running variant: message and text part status running.
+  const running = projectedMessages(open).map((message) => ({
+    ...message,
+    status: { type: "running" as const },
+    content: Array.isArray(message.content)
+      ? message.content.map((part) =>
+          part.type === "text" ? { ...part, status: { type: "running" as const } } : part,
+        )
+      : message.content,
+  }));
+  const runningClass = await render(running);
+  console.log(
+    "[gate][direct]",
+    direct,
+    "[gate][projection]",
+    projected,
+    "[gate][running]",
+    runningClass,
+  );
   expect(direct).toBe("genui-surface");
+  expect(projected).toBe("genui-surface");
+  // The running path renders too: the earlier emptiness was the harness, not
+  // a mid-stream gap in the projection.
+  expect(runningClass).toBe("genui-surface");
 }, 180000);

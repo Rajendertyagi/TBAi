@@ -75,3 +75,17 @@ renders observed earlier therefore come from the RUNNING path (the running
 status override in the harness, or running-status handling), not from the
 projection's text mapping. The running path itself was not isolated further.
 No gating was changed.
+
+## Correction (2026-12-14): the classifications are asserted, and the running path renders
+
+The earlier section logged the projection classification without asserting
+it. Now pinned in `tests/dom/opencode/genui-fence-projection.test.tsx`
+(3 pass): the same unclosed fence classifies as `genui-surface` in all
+three mounts - hand-built settled control, real v2 projection (settled), and
+real v2 projection of a RUNNING message (message + text part status
+running).
+
+Conclusion: there is no mid-stream projection gap in what reaches
+MarkdownText. The empty renders seen in the earlier attempts came from the
+old harness, not from the projection or the running status. No gating was
+changed.
