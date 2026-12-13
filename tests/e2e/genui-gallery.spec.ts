@@ -1,0 +1,150 @@
+import { expect, test } from "@playwright/test";
+
+/**
+ * The GenUI gallery in a REAL browser: theme, layout and narrow-pane behavior
+ * that happy-dom cannot evaluate (container queries, computed grid tracks,
+ * scroll geometry). The message is seeded through the API and rendered by the
+ * real app, so the app's own Tailwind output and theme tokens are in play.
+ */
+
+const FENCE = "```";
+
+const SPEC_LINES = [
+  '{"op":"add","path":"/root","value":"main"}',
+  '{"op":"add","path":"/elements/main","value":{"type":"Stack","props":{},"children":["card"]}}',
+  '{"op":"add","path":"/elements/card","value":{"type":"Card","props":{"title":"Gallery"},"children":["grid","progress","table"]}}',
+  '{"op":"add","path":"/elements/grid","value":{"type":"Grid","props":{"columns":2,"gap":"md"},"children":["left","right"]}}',
+  '{"op":"add","path":"/elements/left","value":{"type":"Text","props":{"text":"left"},"children":[]}}',
+  '{"op":"add","path":"/elements/right","value":{"type":"Text","props":{"text":"right"},"children":[]}}',
+  '{"op":"add","path":"/elements/progress","value":{"type":"Progress","props":{"value":40},"children":[]}}',
+  '{"op":"add","path":"/elements/table","value":{"type":"Table","props":{"columns":["Column A","Column B","Column C","Column D","Column E"],"rows":[["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx3","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx4","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx5"]]},"children":[]}}',
+];
+
+const SPEC_FENCE = [`${FENCE}spec`, ...SPEC_LINES, FENCE].join("\n");
+
+async function seedConversation(
+  request: import("@playwright/test").APIRequestContext,
+  label: string,
+): Promise<string> {
+  const created = await request.post("/api/conversations", {
+    data: { title: label, workspaceMode: "simple", engine: "direct" },
+  });
+  expect(created.ok()).toBe(true);
+  const conversation = (await created.json()) as { id: string };
+  const user = await request.post(`/api/conversations/${conversation.id}/messages`, {
+    data: {
+      message: {
+        id: `seed-user-${conversation.id}`,
+        parent_id: null,
+        format: "ai-sdk/v6",
+        content: { role: "user", parts: [{ type: "text", text: "draw the gallery" }] },
+      },
+    },
+  });
+  expect(user.ok()).toBe(true);
+  const reply = await request.post(`/api/conversations/${conversation.id}/messages`, {
+    data: {
+      message: {
+        id: `seed-assistant-${conversation.id}`,
+        parent_id: `seed-user-${conversation.id}`,
+        format: "ai-sdk/v6",
+        content: { role: "assistant", parts: [{ type: "text", text: SPEC_FENCE }] },
+      },
+    },
+  });
+  expect(reply.ok()).toBe(true);
+  return conversation.id;
+}
+
+async function openGallery(page: import("@playwright/test").Page, conversationId: string) {
+  await page.goto(`/#/chat/${conversationId}`);
+  await expect(page.getByRole("textbox", { name: /Send a message/i }).first()).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(page.locator("[data-genui-surface]").first()).toBeVisible({ timeout: 30000 });
+  await expect(page.locator(".genui-surface .grid").first()).toBeVisible({ timeout: 30000 });
+}
+
+test("theme, layout and narrow panes", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const conversationId = await seedConversation(request, `genui gallery ${Date.now()}`);
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openGallery(page, conversationId);
+
+    // ── Theme: the surface follows TBAi tokens ──────────────────────────────
+    const surfaceColor = () =>
+      page.evaluate(() => {
+        const el = document.querySelector(".genui-surface");
+        return el ? getComputedStyle(el).color : "";
+      });
+    const lightColor = await surfaceColor();
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.waitForTimeout(100);
+    const darkColor = await surfaceColor();
+    expect(darkColor).not.toBe(lightColor);
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+
+    // A custom palette needs a generated theme attribute that exists; not
+    // attempted here (recorded in the evidence doc instead of guessed).
+
+    // ── Wide: the Grid has multiple columns ────────────────────────────────
+    const tracksAt = () =>
+      page.evaluate(() => {
+        // The Card header is also a `.grid`: select ours by its content.
+        const grid = [...document.querySelectorAll<HTMLElement>(".genui-surface .grid")].find(
+          (candidate) => candidate.textContent?.includes("left"),
+        );
+        if (!grid) return 0;
+        return getComputedStyle(grid)
+          .gridTemplateColumns.split(" ")
+          .filter((track) => track.trim() !== "").length;
+      });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(150);
+    const wideTracks = await tracksAt();
+    expect(wideTracks).toBeGreaterThan(1);
+
+    // ── Narrow: one column, progress full width, table scrolls, no overflow ─
+    await page.setViewportSize({ width: 420, height: 800 });
+    await page.waitForTimeout(150);
+    const narrow = await page.evaluate(() => {
+      const grid = [...document.querySelectorAll<HTMLElement>(".genui-surface .grid")].find(
+        (candidate) => candidate.textContent?.includes("left"),
+      );
+      const progress = document.querySelector<HTMLElement>('.genui-surface [role="progressbar"]');
+      const surface = document.querySelector<HTMLElement>(".genui-surface");
+      const scrollable = [...(surface?.querySelectorAll<HTMLElement>("*") ?? [])].find(
+        (el) =>
+          el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX),
+      );
+      return {
+        gridTracks: grid
+          ? getComputedStyle(grid)
+              .gridTemplateColumns.split(" ")
+              .filter((t) => t.trim() !== "").length
+          : 0,
+        progressWidth: progress?.getBoundingClientRect().width ?? 0,
+        progressParentWidth: progress?.parentElement?.getBoundingClientRect().width ?? 0,
+        surfaceWidth: surface?.getBoundingClientRect().width ?? 0,
+        tableScrolls: scrollable !== undefined,
+        pageOverflows: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    expect(narrow.gridTracks).toBe(1);
+    expect(narrow.progressWidth).toBeGreaterThan(0);
+    // The progress bar fills its own container (the card body), not the page.
+    expect(narrow.progressWidth).toBeGreaterThanOrEqual(narrow.progressParentWidth * 0.9);
+    expect(narrow.tableScrolls).toBe(true);
+    expect(narrow.pageOverflows).toBe(false);
+
+    console.log(
+      `[genui-gallery] tracks wide=${wideTracks} narrow=${narrow.gridTracks} ` +
+        `progress=${narrow.progressWidth.toFixed(0)}/${narrow.progressParentWidth.toFixed(0)} ` +
+        `surface=${narrow.surfaceWidth.toFixed(0)} tableScrolls=${narrow.tableScrolls} ` +
+        `pageOverflows=${narrow.pageOverflows} themeChanged=${darkColor !== lightColor}`,
+    );
+  } finally {
+    await request.delete(`/api/conversations/${conversationId}`).catch(() => {});
+  }
+});

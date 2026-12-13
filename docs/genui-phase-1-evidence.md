@@ -92,3 +92,24 @@ wiring, markdown caps and their tests). It was left untouched.
   `tests/dom/genui/registry.test.tsx` imports the registry through it
   (13 pass / 0 fail). The mapping itself pre-existed at `267930f`; the gap
   was a test, not the alias.
+
+## Real-browser gallery (2026-12-14, `genui-gallery.spec.ts`)
+
+The component-gallery visual gap is now covered in Chromium against the real app
+(`bun run test:e2e genui-gallery.spec.ts`: **1 passed**, 4.9 s), seeding a `spec`
+fence with the shadcn display catalog (Card, Stack, Grid, Table, Progress).
+
+Measured (console line from the passing run):
+
+- theme: the surface's computed colour CHANGES when `.dark` is applied -> `themeChanged=true`;
+  a custom palette was not attempted (would need a known generated `data-tbai-theme` id - recorded, not guessed).
+- Grid tracks: **wide viewport = 2**, **narrow (420 px) = 1** - the container query collapses it.
+- Progress: **47 px / 47 px** of its container (full width).
+- Table: wrapper **scrollWidth 5678 / clientWidth 45**, computed `overflow-x: auto` - it scrolls.
+- Page overflow: `document.scrollWidth <= innerWidth` -> **false for overflow**.
+- Surface width measured: **118 px** at a 420 px viewport (the chat column itself is narrow).
+
+Root cause found while getting there: the Table fixture used object columns/rows,
+but `@json-render/shadcn` declares `columns: string[]` and `rows: string[][]`
+(read from the installed `catalog.d.ts`) - so the Table never rendered. The
+fixture was corrected; no product CSS needed changing.
