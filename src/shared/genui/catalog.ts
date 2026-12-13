@@ -4,7 +4,7 @@
  * Owner of the model-visible component vocabulary: the standard shadcn
  * definitions combined with TBAi's own schema, built once for both programs.
  *
- * Import boundary (AGENTS.md / the GenUI plan Ã‚Â§3.4):
+ * Import boundary (AGENTS.md / the GenUI plan §3.4):
  * - allowed here: `@json-render/core`, `@json-render/react/schema` and
  *   `@json-render/shadcn/catalog` - schema-only entries;
  * - never here: the React runtime (`@json-render/react`) or the shadcn
@@ -49,33 +49,33 @@ export function isGenUiFenceLanguage(language: string): boolean {
  *
  * Upstream `@json-render/shadcn` has examples for 12 of 36 definitions. The
  * catalog is TBAi's, so the missing ones are supplied here with the exact prop
- * names from each Zod schema - the prompt shows them to the model. Minimal on
+ * names from each Zod schema. They complete the documented shape of each definition (upstream entries carry one too); the prompt component vocabulary comes from the schemas, not these literals. Minimal on
  * purpose: only props that make the component's shape obvious.
  */
 const TBaiComponentExamples: Readonly<Record<string, Record<string, unknown>>> = {
   Separator: { orientation: "horizontal" },
-  Tabs: { tabs: [{ label: "Overview", value: "overview" }], defaultValue: "overview" },
-  Accordion: { items: [{ title: "Details", content: "Hidden until opened" }] },
+  Tabs: { tabs: [{ label: "Overview", value: "overview" }], defaultValue: "overview", value: null },
+  Accordion: { items: [{ title: "Details", content: "Hidden until opened" }], type: "single" },
   Collapsible: { title: "More", defaultOpen: false },
-  Dialog: { title: "Confirm", description: "Are you sure?" },
-  Drawer: { title: "Filters", description: "Narrow the list" },
-  Carousel: { items: ["First slide", "Second slide"] },
+  Dialog: { title: "Confirm", description: "Are you sure?", openPath: "/dialogOpen" },
+  Drawer: { title: "Filters", description: "Narrow the list", openPath: "/drawerOpen" },
+  Carousel: { items: [{ title: "First", description: "First slide" }] },
   Image: { src: null, alt: "Preview", width: 320, height: 180 },
-  Skeleton: { width: "100%", height: 16, rounded: true },
+  Skeleton: { width: "100%", height: "1rem", rounded: true },
   Spinner: { size: "md", label: "Loading" },
-  Tooltip: { trigger: "Hover me", content: "Helpful hint" },
+  Tooltip: { content: "Helpful hint", text: "Hover me" },
   Popover: { trigger: "More", content: "Details" },
-  Textarea: { label: "Notes", name: "notes", placeholder: "Write hereÃ¢â‚¬Â¦", rows: 3 },
+  Textarea: { label: "Notes", name: "notes", placeholder: "Write here…", rows: 3 },
   Select: { label: "Country", name: "country", options: ["Kenya", "India"] },
   Checkbox: { label: "Agree", name: "agree", checked: false },
   Radio: { label: "Plan", name: "plan", options: ["Free", "Pro"] },
   Switch: { label: "Notifications", name: "notify", checked: false },
   Slider: { label: "Volume", min: 0, max: 100, step: 1, value: 50 },
   Link: { label: "Docs", href: "https://example.com" },
-  DropdownMenu: { label: "Actions", items: [{ label: "Copy", value: "copy" }] },
+  DropdownMenu: { label: "Actions", items: [{ label: "Copy", value: "copy" }], value: null },
   Toggle: { label: "Bold", pressed: false, variant: "outline" },
-  ToggleGroup: { items: [{ label: "Left", value: "left" }], type: "single" },
-  ButtonGroup: { buttons: [{ label: "Save", value: "save" }] },
+  ToggleGroup: { items: [{ label: "Left", value: "left" }], type: "single", value: null },
+  ButtonGroup: { buttons: [{ label: "Save", value: "save" }], selected: null },
   Pagination: { totalPages: 5, page: 1 },
 };
 

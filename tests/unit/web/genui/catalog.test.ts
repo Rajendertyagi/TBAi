@@ -54,6 +54,43 @@ describe("shared GenUI catalog", () => {
     expect(Object.keys(genUiComponentDefinitions)).toHaveLength(36);
   });
 
+  it("every example is field-level schema valid", () => {
+    // Not a whole-object safeParse: upstream examples also omit required-but-nullable props.
+    const problems: string[] = [];
+    for (const [name, definition] of Object.entries(genUiComponentDefinitions)) {
+      const example = "example" in definition ? definition.example : undefined;
+      if (example === undefined) {
+        problems.push(`${name}: missing example`);
+        continue;
+      }
+      const props = definition.props;
+      if (!("shape" in props) || props.shape === null || typeof props.shape !== "object") continue;
+      const shape = props.shape as Record<
+        string,
+        {
+          safeParse(value: unknown): { success: boolean; error?: { message: string } };
+          isOptional(): boolean;
+          isNullable(): boolean;
+        }
+      >;
+      const values = example as Record<string, unknown>;
+      for (const [key, value] of Object.entries(values)) {
+        const field = shape[key];
+        if (field === undefined) {
+          problems.push(`${name}.${key}: unknown prop`);
+          continue;
+        }
+        const parsed = field.safeParse(value);
+        if (!parsed.success) problems.push(`${name}.${key}: ${parsed.error?.message ?? "invalid"}`);
+      }
+      for (const [key, field] of Object.entries(shape)) {
+        if (field.isOptional() || field.isNullable()) continue;
+        if (!(key in values)) problems.push(`${name}.${key}: required prop missing`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
   it("shows the TBAi-owned examples in the generated prompt", () => {
     // Props that exist only in our overrides.
     expect(GENUI_INSTRUCTIONS).toContain("totalPages");
