@@ -139,3 +139,49 @@ deleted as superseded; e2e spike kept as documented exception).
   render so the absence cannot pass vacuously.
 - "Remaining open items" above still holds: the manual checklist stays
   user-owned.
+
+## P4 evidence (2026-12-13, HEAD `c206549`): long markdown with footnotes
+
+Question: does a footnote/reference-link document collapse to ONE block and
+lose incremental block reuse? Spec:
+`tests/e2e/virtualizer/long-markdown-footnotes-profile.spec.ts` (real
+MarkdownText, stub streaming at 24 chars / 4ms, CDP CPU profile).
+
+**Corpus.** Same long reply twice (~75k chars): headings, paragraphs, lists,
+TS fences, tables, links, inline + display math. The second variant only adds
+footnote and reference-link definitions.
+
+| Measure | plain | footnotes/reference links |
+|---|---|---|
+| characters | 75,011 | 75,229 |
+| blocks (`parseMarkdownIntoBlocks`) | **1,501** | **1** |
+| stream parse cost, 100 prefixes | 29 ms | 33 ms |
+| profiled window | 16,341 ms | 28,962 ms |
+| task | 16,465 ms | 29,304 ms |
+| script | 4,519 ms | 6,808 ms |
+| layout | 768 ms | 1,094 ms |
+| style | 3,598 ms | 9,203 ms |
+| script-time ratio | - | **1.51x** |
+
+**Top self time (plain):** getAnimations 9.1%, getTextAlternativeInternal 8.4%,
+(anonymous) index 7.4%, (anonymous) index 5.7%, isElementHiddenForAria 2.0%,
+_elementMaxScrollOffset 1.3%, query 0.9%, zQe 0.5%, S 0.4%, getAriaRole 0.4%.
+
+**Top self time (footnotes):** getTextAlternativeInternal 22.6%,
+isElementHiddenForAria 12.4%, getAnimations 10.5%, get scrollHeight 9.9%,
+zue 3.0%, query 1.4%, appendChild 0.8%, S 0.8%, getAriaRole 0.6%,
+getCSSContent 0.6%.
+
+**Verdict.** The suspicion is CONFIRMED at the block level (1 vs 1,501), but
+the cost is NOT markdown parsing: raw parse cost is nearly equal (29 vs 33 ms).
+The profile is dominated by accessibility-tree computation
+(getTextAlternativeInternal + isElementHiddenForAria, ~35% in the footnote
+run), animation settling (getAnimations) and layout reads (scrollHeight) -
+the whole single block is re-rendered, re-styled (2.56x) and re-laid-out per
+delta. It is a real but bounded hotspot (1.5x script for this corpus), and the
+honest fix is upstream (split blocks even when link definitions exist), never
+a local parser fork. Recommended follow-up: an upstream issue; no product
+change here.
+
+**Reproduce:** `bun run test:e2e long-markdown-footnotes-profile.spec.ts`
+(1 passed, 50.0 s).
