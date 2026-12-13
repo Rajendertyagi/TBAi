@@ -119,3 +119,23 @@ deleted as superseded; e2e spike kept as documented exception).
   download control (implemented 2026-12-12: SVG download in the inline and
   overlay Mermaid toolbars).
 - Mermaid v13 migration when stable (tracked in decisions.md).
+
+## Follow-up evidence (2026-12-13, direct substrate)
+
+- **Trailing indicator is unreachable in the virtualized transcript.**
+  Verified: `selectTranscriptRows` (`web/src/components/VirtualizedTranscript.tsx:133`)
+  builds rows from `message.parts` only (installed `@assistant-ui/core`
+  `react/utils/threadRows.js:68-93`); rows render through
+  `ThreadPrimitive.Row` (`:527`), which never emits the synthetic `indicator`
+  part. `AssistantPart`'s `case "indicator"` (`web/src/components/ChatWindow.tsx:931`)
+  therefore shows only through `MessagePrimitive.GroupedParts` in
+  `AssistantMessage` (`:540`), the non-virtualized renderer the row layout does
+  not mount for ordinary assistant messages. Impact is small: the indicator is
+  decorative (`aria-hidden`) and streaming is already shown by the caret, the
+  primary status and the action bar. A product fix (render the gate as a
+  trailing element of the last part row) is deliberately NOT made here; the
+  gap is pinned by `tests/dom/components/thread-subscription-scope.test.tsx`
+  ("pins the row-layout gap"), which also asserts text and tool parts still
+  render so the absence cannot pass vacuously.
+- "Remaining open items" above still holds: the manual checklist stays
+  user-owned.

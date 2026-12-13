@@ -281,12 +281,84 @@ regressions of the Streamdown migration.
   - Entry gzip after this work: **832,340 B** (832.34 kB) vs the **763,629 B**
     baseline = **+9.0%**, inside the 10% budget (ceiling 839,992 B; 7,652 B headroom).
   - Concurrent-stream benchmark (`bun scripts/perf-streamdown-parse.ts`):
-    corpus 76,443 chars, 400 parse calls per scenario, medians of 3. Sequential
-    ~20-26 ms; two interleaved streams ~806-937 ms -> **ratio 35.7x-42.2x** across
-    runs (the single module-global parse cache is thrashed). Decision rule: above
-    2x -> report upstream, do NOT re-implement the parser. Recorded; an upstream
-    issue on the single-entry cache is the recommended follow-up.
+    two COMPLETE 150-section documents (77,046 chars total), exactly 400 parse
+    calls per scenario (asserted, not assumed), medians of 3. Sequential
+    ~26-34 ms; the same two documents interleaved ~895-1123 ms ->
+    **ratio ~32x-35x** across runs (the single module-global parse cache is
+    thrashed). Decision rule: above 2x -> report upstream, do NOT
+    re-implement the parser. Recorded; an upstream issue on the single-entry
+    cache is the recommended follow-up.
     The ratio is machine-dependent and parse-only (no rendering, no network):
     it is evidence, and must NEVER become a gate.
 - **F5 - Acceptance.** No action: the GUI checklist stays user-owned and the two
   OpenCode CI failures are a separate workstream.
+
+## Follow-ups: benchmark fairness and P2 test gaps
+
+Recorded after the audit of `8b2030e`. Plan only - no code in this section.
+
+### 1. Benchmark fairness (`scripts/perf-streamdown-parse.ts`)
+
+**Problem.** `chunksOf` (`:50-57`) slices by `ceil(text.length / count)`, so it can
+yield FEWER chunks than requested; the sequential scenario (`:82`, one complete
+document, 400 deltas) and the interleaved one (`:83-86`, two arbitrary half-document
+fragments, 200+200) can therefore run different parse-call counts, and they compare a
+complete document against two fragments that are not documents.
+
+**Change.**
+- Build two COMPLETE, similarly sized documents `A` and `B` (e.g. `corpus(150)` and a
+  variant of it), each streamed in exactly `DELTAS / 2` chunks.
+- Sequential scenario: stream `A`, then `B` (`:82`). Interleaved: alternate `A` and `B`
+  (`:83-86`). Both parse exactly `DELTAS` times over the same two documents.
+- Count actual parse calls inside `timeInterleaved` (`:59-77`) and assert
+  `calls === DELTAS` for each scenario; a mismatch fails the script loudly instead of
+  comparing unequal work.
+- Keep medians of `RUNS = 3` (`:94-99`), the `--json` output (`:102-121`) and the
+  machine-dependent, parse-only, never-a-gate caveat in the header.
+- Re-run and update the F4 evidence numbers above.
+
+**Acceptance (non-vacuous).** A deliberately short `chunksOf` result (today's ceil
+behavior on a non-divisible corpus) must make the call-count assertion fail before the
+fix; after it, both scenarios report exactly 400 calls and the ratio is printed.
+**Risks.** The ratio moves with machine load - it is reported, never asserted.
+**Do NOT:** fork or re-implement the parser; turn the ratio into a gate; change the
+corpus between the two scenarios.
+
+### 2. P2 test gap (`tests/dom/components/thread-subscription-scope.test.tsx:210-222`)
+
+**Problem.** The indicator gate's Direct fallback - `isRunning: true` with
+`extras: undefined` - is never exercised; only the OpenCode extras path and an
+`isRunning: false` case are.
+
+**Change.** Add one `rerender(entry, { isRunning: true, extras: undefined })` step
+expecting `indicatorCount === 1` (the `threadIsRunning` branch), between the existing
+states.
+
+**Acceptance (non-vacuous).** The case fails if the fallback is dropped (e.g. the
+helper returns false for absent extras). **Risks.** None - one assertion.
+**Do NOT:** weaken or reorder the existing four states.
+
+### 3. Production indicator path
+
+**Verified.** `selectTranscriptRows` (`VirtualizedTranscript.tsx:133`) builds rows
+from `message.parts` only (`@assistant-ui/core` `threadRows.js:68-93`); it never emits
+the synthetic `indicator` part. `VirtualizedTranscript` renders rows through
+`ThreadPrimitive.Row` (`:527`), so `AssistantPart`'s `case "indicator"`
+(`ChatWindow.tsx:931`) is unreachable in the virtualized transcript. It is reachable
+only through `MessagePrimitive.GroupedParts` in `AssistantMessage`
+(`ChatWindow.tsx:540`) - the non-virtualized renderer, which the row layout does not
+mount for ordinary assistant messages.
+
+**Decision: record the gap, no code now.** It matters little: the indicator is
+decorative (`aria-hidden`), and streaming is already shown by the caret, the primary
+status and the action bar. If the affordance is wanted later, the minimal correct fix
+is to render `<ThreadThinkingIndicator />` as a trailing element of the last part row
+of a running message (not a new row - the 320px estimate stays), with a test that it
+appears while running and disappears on settle. That is a product call, so it is not
+implemented speculatively.
+
+**Acceptance for the recorded gap.** One DOM case pins it: under a running runtime,
+`ChatRow` rows render no `[data-slot="assistant-indicator"]` while
+`ThreadThinkingIndicator` in the same tree renders one.
+**Do NOT:** change `ESTIMATED_ROW_SIZE_PX` (`VirtualizedTranscript.tsx:119`), restructure
+the row selector, or add a row for the indicator.

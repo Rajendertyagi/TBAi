@@ -218,7 +218,27 @@ describe("thread-level subscriptions are scoped to the indicator", () => {
     await rerender(entry, { isRunning: false, extras: undefined });
     expect(indicatorCount(entry.container)).toBe(0);
 
+    // Direct fallback: no extras at all, the thread running decides it.
+    await rerender(entry, { isRunning: true, extras: undefined });
+    expect(indicatorCount(entry.container)).toBe(1);
+
     await rerender(entry, { isRunning: true, extras: ACTIVE_EXTRAS });
     expect(indicatorCount(entry.container)).toBe(1);
+  }, 30000);
+
+  it("pins the row-layout gap: rows render no indicator while the gate does", async () => {
+    const entry = await mount({ isRunning: true, extras: ACTIVE_EXTRAS });
+
+    // The gate (outside the rows) does render it...
+    expect(indicatorCount(entry.container)).toBe(1);
+    // ...but no ROW does: the row selector never emits the synthetic
+    // indicator part. This is the recorded gap, not a passing feature.
+    expect(
+      entry.container.querySelectorAll('[data-row-key] [data-slot="assistant-indicator"]').length,
+    ).toBe(0);
+    // Companion: the rows really rendered part content, so the absence above
+    // cannot pass because AssistantPart stopped being used at all.
+    expect(entry.container.querySelector('[data-testid="counted-text"]')).not.toBeNull();
+    expect(entry.container.querySelector('[data-testid="counted-tool"]')).not.toBeNull();
   }, 30000);
 });
