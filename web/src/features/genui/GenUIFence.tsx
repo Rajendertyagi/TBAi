@@ -308,6 +308,24 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         ? { kind: "sent" }
         : { kind: "idle" };
 
+  // `pushState` can grow a repeated array after mount: re-apply the budget to
+  // the live store (the plan accepts losing rows; Raw keeps the source).
+  useEffect(() => {
+    if (storeEntry === null || spec === null) return;
+    const enforce = (): void => {
+      for (const element of Object.values(spec.elements)) {
+        const path = element.repeat?.statePath;
+        if (path === undefined || typeof path !== "string") continue;
+        const value = storeEntry.store.get(path);
+        if (Array.isArray(value) && value.length > GENUI_MAX_REPEAT_ITEMS) {
+          storeEntry.store.set(path, value.slice(0, GENUI_MAX_REPEAT_ITEMS));
+        }
+      }
+    };
+    enforce();
+    return storeEntry.store.subscribe(enforce);
+  }, [storeEntry, spec]);
+
   const copySpec = (): void => {
     // BOTH failure branches are handled: no clipboard at all (the optional
     // chain short-circuits to undefined, so a .catch alone would never run)
@@ -454,8 +472,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             </JSONUIProvider>
           </GenUIErrorBoundary>
           {budgeted?.notes.map((note) => (
-            <p key={note} data-genui-repeat-note className="text-muted-foreground mt-1 text-2xs">
-              {note}
+            <p
+              key={note.path}
+              data-genui-repeat-note
+              className="text-muted-foreground mt-1 text-2xs"
+            >
+              {note.message}
             </p>
           ))}
           {shownSubmitStatus.kind !== "idle" ? (

@@ -12,55 +12,84 @@
 
 import type { Spec } from "@json-render/core";
 
+export interface RepeatNote {
+  /** State path that was capped (the note's stable identity). */
+  readonly path: string;
+  readonly message: string;
+}
+
 export interface RepeatBudget {
   readonly spec: Spec;
-  /** Human notes for the capped arrays ("showing first 50 of 500"). */
-  readonly notes: readonly string[];
+  /** One note per capped array. */
+  readonly notes: readonly RepeatNote[];
+}
+
+function pointerKeys(pointer: string): string[] {
+  return pointer
+    .split("/")
+    .filter((raw) => raw !== "")
+    .map((raw) => raw.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
 function readPointer(root: Record<string, unknown>, pointer: string): unknown {
   let current: unknown = root;
-  for (const raw of pointer.split("/")) {
-    if (raw === "") continue;
-    const key = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+  for (const key of pointerKeys(pointer)) {
     if (current === null || typeof current !== "object") return undefined;
     current = (current as Record<string, unknown>)[key];
   }
   return current;
 }
 
-function writePointer(root: Record<string, unknown>, pointer: string, value: unknown): void {
-  const keys = pointer
-    .split("/")
-    .filter((raw) => raw !== "")
-    .map((raw) => raw.replace(/~1/g, "/").replace(/~0/g, "~"));
-  if (keys.length === 0) return;
-  let current: Record<string, unknown> = root;
-  for (const key of keys.slice(0, -1)) {
-    const next = current[key];
-    if (next === null || typeof next !== "object" || Array.isArray(next)) return;
-    current = next as Record<string, unknown>;
-  }
-  current[keys[keys.length - 1]!] = value;
+/**
+ * Immutable pointer write with structural sharing.
+ *
+ * Only the nodes on the path are copied; every sibling keeps its identity, and
+ * the input tree is NEVER mutated (the parser's last-good state is shared with
+ * it and is read during render).
+ */
+function writePointer(
+  root: Record<string, unknown>,
+  pointer: string,
+  value: unknown,
+): Record<string, unknown> {
+  const keys = pointerKeys(pointer);
+  if (keys.length === 0) return root;
+  const write = (node: Record<string, unknown>, index: number): Record<string, unknown> => {
+    const key = keys[index]!;
+    if (index === keys.length - 1) return { ...node, [key]: value };
+    const child = node[key];
+    const next =
+      child !== null && typeof child === "object" && !Array.isArray(child)
+        ? (child as Record<string, unknown>)
+        : {};
+    return { ...node, [key]: write(next, index + 1) };
+  };
+  return write(root, 0);
 }
 
 /**
  * Caps every repeated state array to `cap` items.
  *
+ * Nested repeats whose `statePath` is an item expression (`{ $item: ... }`)
+ * are NOT capped: the path is relative to each repeated item and needs the
+ * render-time item scope this pure pass does not have. They stay bounded by
+ * the parent array's cap (each parent item contributes its own array), and the
+ * source caps bound the input text; the Raw view keeps everything.
+ *
  * @param spec The parsed spec.
  * @param cap Maximum items one `repeat` may mount.
- * @returns The budgeted spec (a copy) and one note per capped array.
+ * @returns The budgeted spec (structurally shared copy) and one note per capped array.
  */
 export function applyRepeatBudget(spec: Spec, cap: number): RepeatBudget {
-  const state: Record<string, unknown> = { ...((spec.state ?? {}) as Record<string, unknown>) };
-  const notes: string[] = [];
+  let state: Record<string, unknown> = { ...((spec.state ?? {}) as Record<string, unknown>) };
+  const notes: RepeatNote[] = [];
   for (const element of Object.values(spec.elements)) {
     const path = element.repeat?.statePath;
-    if (path === undefined) continue;
-    const value = readPointer(state, String(path));
+    if (path === undefined || typeof path !== "string") continue;
+    const value = readPointer(state, path);
     if (!Array.isArray(value) || value.length <= cap) continue;
-    writePointer(state, String(path), value.slice(0, cap));
-    notes.push(`showing first ${cap} of ${value.length} items`);
+    state = writePointer(state, path, value.slice(0, cap));
+    notes.push({ path, message: `showing first ${cap} of ${value.length} items` });
   }
   if (notes.length === 0) return { spec, notes };
   return { spec: { ...spec, state }, notes };
