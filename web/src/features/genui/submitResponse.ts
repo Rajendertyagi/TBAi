@@ -8,6 +8,12 @@
  * ordinary assistant run handles whatever the user's message asks for.
  */
 import type { AssistantClient } from "@assistant-ui/react";
+import {
+  runValidationCheck,
+  type Spec,
+  type StateModel,
+  type ValidationCheck,
+} from "@json-render/core";
 
 /** What the fence shows about the last submit. */
 export type GenUISubmitStatus =
@@ -44,6 +50,58 @@ function formatValue(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+/**
+ * Field errors for the form the spec declares.
+ *
+ * The surface's ValidationProvider does not expose its result to actions, and
+ * json-render's own docs warn that `validateForm` does not prevent the next
+ * action from running - so the SAME catalog checks are run synchronously over
+ * the same store snapshot the form renders.
+ *
+ * @param spec The rendered spec.
+ * @param stateModel The block store's current state.
+ * @returns One message per failing check.
+ */
+export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
+  const errors: string[] = [];
+  for (const [key, element] of Object.entries(spec.elements)) {
+    const checks = element.props.checks;
+    if (!Array.isArray(checks) || checks.length === 0) continue;
+    const expression = element.props.value ?? element.props.checked;
+    if (expression === null || typeof expression !== "object" || Array.isArray(expression)) {
+      continue;
+    }
+    const raw = expression as Record<string, unknown>;
+    const path = typeof raw.$bindState === "string" ? raw.$bindState : raw.$item;
+    if (typeof path !== "string") continue;
+    const value = path
+      .split("/")
+      .filter((part) => part !== "")
+      .reduce<unknown>(
+        (node, part) =>
+          node !== null && typeof node === "object"
+            ? (node as Record<string, unknown>)[part]
+            : undefined,
+        stateModel,
+      );
+    for (const candidate of checks) {
+      if (candidate === null || typeof candidate !== "object") continue;
+      const check = candidate as Record<string, unknown>;
+      if (typeof check.type !== "string") continue;
+      const validationCheck: ValidationCheck = {
+        type: check.type,
+        message: typeof check.message === "string" ? check.message : check.type,
+        ...(check.args !== null && typeof check.args === "object" && !Array.isArray(check.args)
+          ? { args: check.args as Record<string, unknown> }
+          : {}),
+      };
+      const result = runValidationCheck(validationCheck, { value, stateModel });
+      if (!result.valid) errors.push(result.message || `${key}: ${validationCheck.message}`);
+    }
+  }
+  return errors;
 }
 
 /**

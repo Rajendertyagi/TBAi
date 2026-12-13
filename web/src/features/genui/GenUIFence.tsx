@@ -41,7 +41,11 @@ import { GenUIReasoningContext } from "./context";
 import { createSpecParser, type SpecParser } from "./parseSpec";
 import type { GenUIParseState } from "./types";
 import { blockStateKey, createGenUIStateCache, createGenUIStateEntry } from "./stateStore";
-import { createSubmitResponseHandler, type GenUISubmitStatus } from "./submitResponse";
+import {
+  createSubmitResponseHandler,
+  validationErrors,
+  type GenUISubmitStatus,
+} from "./submitResponse";
 
 export interface GenUIFenceProps {
   readonly code: string;
@@ -290,6 +294,9 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
    * render, so the handler must read current state through a ref instead of
    * closing over it - otherwise a run that settled later still looks active.
    */
+  /** Latest spec for the handler (ActionProvider keeps the first handler). */
+  const submitSpec = useRef(spec);
+  submitSpec.current = spec;
   const submitGate = useRef({ isRunning, isSendDisabled, isOffline });
   submitGate.current = { isRunning, isSendDisabled, isOffline };
   const handlers = useMemo(
@@ -298,6 +305,19 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         // Idempotency is BLOCK-scoped: the LRU entry survives a fence remount
         // (and Reset State drops it deliberately, allowing a fresh submit).
         if (storeEntry?.submitted) return;
+        // validateForm does not block the next action: enforce the checks
+        // over the same snapshot the form renders before appending anything.
+        const currentSpec = submitSpec.current;
+        if (currentSpec !== null) {
+          const errors = validationErrors(currentSpec, storeEntry?.store.getSnapshot() ?? {});
+          if (errors.length > 0) {
+            setSubmitStatus({
+              kind: "error",
+              message: `Fix the form first: ${errors.join("; ")}`,
+            });
+            return;
+          }
+        }
         await createSubmitResponseHandler({
           aui,
           ...submitGate.current,

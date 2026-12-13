@@ -328,6 +328,53 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     ).toBe("Grace");
   }, 180000);
 
+  it("blocks submission while the form is invalid", async () => {
+    const text = fence({
+      main: element("Stack", {}, ["email", "send"]),
+      email: element("Input", {
+        value: { $bindState: "/email" },
+        label: "Email",
+        name: "invalid-email",
+        checks: [{ type: "required", message: "Email is required" }],
+      }),
+      send: {
+        ...element("Button", { label: "Send", variant: "outline" }),
+        on: {
+          press: {
+            action: "submitResponse",
+            params: { fields: { Email: { $state: "/email" } } },
+          },
+        },
+      },
+    });
+    const entry = await mountText(text);
+    expect(await waitFor(() => sendButton(entry.container) !== undefined)).toBe(true);
+
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    // No user message was appended; the inline error names the field.
+    expect(
+      await waitFor(
+        () => entry.container.querySelector('[data-genui-submit-status="error"]') !== null,
+      ),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("Email is required");
+    expect(appended).toEqual([]);
+
+    // A valid value lets exactly one through.
+    const input = entry.container.querySelector<HTMLInputElement>("input[name='invalid-email']")!;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "a@b.c");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+  }, 180000);
+
   it("clears the submit outcome on Reset State and allows a new submit", async () => {
     const entry = await mountText(SUBMIT_SPEC);
     expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
