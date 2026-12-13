@@ -12,6 +12,7 @@ export {
   assembleContext,
   buildInstructionsLayer,
   buildToolLayer,
+  composeLayerAInstructions,
   logAssembly,
   logContextOverflow,
 } from "./assemble";

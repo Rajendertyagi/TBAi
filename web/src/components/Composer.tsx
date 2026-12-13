@@ -12,6 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ArrowUp, File, Image, Mic, Paperclip, Square } from "lucide-react";
 import { composerConfig } from "../config/composer";
+import { useGenUiToggleStore } from "../features/chat/state/genUiToggle";
 import { logger } from "../lib/logger";
 import { useSettingsStore } from "@/features/providers/state/providersStore";
 import { useWelcomeEngineStore } from "../features/chat/state/welcomeEngine";
@@ -54,6 +55,8 @@ import { ModelChip, ThinkingChip } from "./composer/DirectChips";
 import { ComposerAlerts } from "./composer/ComposerAlerts";
 
 function AttachDropdown() {
+  const genUiEnabled = useGenUiToggleStore((state) => state.enabled);
+  const toggleGenUi = useGenUiToggleStore((state) => state.toggle);
   const handlePickImage = async () => {
     logger.debug("composer", "attach_not_wired", { message: "pick image" });
   };
@@ -83,6 +86,11 @@ function AttachDropdown() {
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={handlePickGithub}>
           <span>{composerConfig.copy.addGithub}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {/* On-demand GenUI guidance: nothing is sent while this is off. */}
+        <DropdownMenuItem onSelect={toggleGenUi} aria-checked={genUiEnabled}>
+          <span>Generate UI: {genUiEnabled ? "On" : "Off"}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

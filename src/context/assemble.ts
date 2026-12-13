@@ -57,6 +57,7 @@ import { mcpManager } from "../services/mcp/manager";
 import { prepareModelMessages } from "../lib/model-messages";
 import { pruneStaleMessages } from "../lib/prune-messages";
 import { logger } from "../lib/logger";
+import { GENUI_INSTRUCTIONS } from "../shared/genui/prompt";
 import { computeBudget, decideBudget, budgetDiagnostics } from "./budget";
 import { identifyCurrentTurn, reconcileWithStoredHistory } from "./divergence";
 import {
@@ -114,6 +115,27 @@ export interface AssembleContextResult {
   readonly tier2: Tier2Verdict;
   /** Flat, loggable diagnostics. Counts and categories only. */
   readonly diagnostics: Record<string, unknown>;
+}
+
+/**
+ * Layer A text for a turn: the conversation's system prompt, plus the GenUI
+ * catalog guidance when the reader opted in.
+ *
+ * This is the ONE composition point for that guidance. It is not a second
+ * instructions path - the result still feeds the single `instructions:`
+ * literal in {@link buildInstructionsLayer} - and it is never applied unless
+ * the request asked for it, so ordinary turns pay no catalog tokens.
+ *
+ * @param systemPrompt The conversation's system prompt, if any.
+ * @param genui The per-request GenUI flag.
+ * @returns The Layer A text, or undefined when both are absent.
+ */
+export function composeLayerAInstructions(
+  systemPrompt: string | undefined,
+  genui: boolean | undefined,
+): string | undefined {
+  if (genui !== true) return systemPrompt;
+  return systemPrompt ? `${systemPrompt}\n\n${GENUI_INSTRUCTIONS}` : GENUI_INSTRUCTIONS;
 }
 
 /**
@@ -262,7 +284,7 @@ export async function assembleContext(input: AssembleContextInput): Promise<Asse
   }
 
   // ── Layer A ───────────────────────────────────────────────────────────────
-  const layerA = buildInstructionsLayer(systemPrompt);
+  const layerA = buildInstructionsLayer(composeLayerAInstructions(systemPrompt, input.genui));
 
   // ── Layer B ───────────────────────────────────────────────────────────────
   const layerB = buildToolLayer({

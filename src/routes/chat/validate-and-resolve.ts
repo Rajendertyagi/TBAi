@@ -81,6 +81,7 @@ export async function validateAndResolve(
   }
 
   const { reasoningLevel: reasoningOverride, messages: rawMessages } = parsed.data;
+  const genui = parsed.data.genui === true;
   const providerId = parsed.data.providerId?.trim() || undefined;
   const model = parsed.data.model?.trim() || undefined;
   const threadId = parsed.data.id?.trim() || undefined;
@@ -262,6 +263,7 @@ export async function validateAndResolve(
       provider,
       modelConfig,
       reasoning,
+      genui,
       approvalSecret,
       languageModel,
       providerOptions,

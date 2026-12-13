@@ -748,6 +748,12 @@ export interface AssembleContextInput {
   readonly modelId: string;
   /** Server-resolved system prompt (Layer A input). */
   readonly systemPrompt: string | undefined;
+  /**
+   * Append the GenUI catalog guidance to Layer A.
+   *
+   * Opt-in per request (the Direct toggle); absent means no extra tokens.
+   */
+  readonly genui?: boolean;
   /** Per-request extra tools already built by the route (run-scoped closures). */
   readonly extraTools?: Record<string, unknown>;
   /** The terminal-output tap keyed by tool call id, when present. */

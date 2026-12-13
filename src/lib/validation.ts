@@ -58,6 +58,9 @@ export const chatRequestSchema = z
     providerId: z.string().max(200).optional(),
     model: z.string().max(200).optional(),
     reasoningLevel: z.enum(["off", "low", "medium", "high"]).optional(),
+    // Opt-in GenUI guidance for this turn (the Direct toggle). Absent/false
+    // means no catalog instructions are added - never an always-on tax.
+    genui: z.boolean().optional(),
     messages: z.array(z.unknown()).min(1, "messages are required"),
     trigger: z.enum(["submit-message", "regenerate-message"]).optional(),
     messageId: z.string().max(200).optional(),

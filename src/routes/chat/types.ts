@@ -74,6 +74,8 @@ export type DirectRunSetup = {
     model?: string;
   };
   readonly reasoning: string;
+  /** The reader opted into GenUI guidance for this turn. */
+  readonly genui: boolean;
   readonly approvalSecret: string;
   readonly languageModel: ReturnType<typeof getModel>;
   readonly providerOptions: ReturnType<typeof buildReasoningProviderOptions>;
