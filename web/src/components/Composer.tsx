@@ -192,7 +192,7 @@ function Composer({
     // The draft scope is ONE-SHOT: the first send already snapshotted its
     // value into that send's config, and a leftover draft flag must never
     // reappear as an unrelated new chat's default.
-    useGenUiToggleStore.getState().setEnabled(null, false);
+    useGenUiToggleStore.getState().carryDraft(conversationScopeId);
   }, [conversationScopeId]);
   const isOffline = useAvailabilityStore((s) => s.status === "offline");
 

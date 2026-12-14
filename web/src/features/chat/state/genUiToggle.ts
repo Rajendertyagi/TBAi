@@ -33,10 +33,35 @@ export function genUiGuidanceFor(
   return byConversation[genUiScopeKey(conversationId)] === true;
 }
 
+/**
+ * The toggle map after a draft becomes a real conversation.
+ *
+ * CARRIES the draft choice onto the conversation only when it has no explicit
+ * value yet (never overwrites a user's choice) and the draft was ON; the draft
+ * key is consumed either way, so a draft OFF creates no entry and cannot
+ * reappear in a later new chat.
+ *
+ * @param byConversation The current map.
+ * @param conversationId The conversation that just appeared.
+ * @returns The next map.
+ */
+export function carriedToggleState(
+  byConversation: Readonly<Record<string, boolean>>,
+  conversationId: string,
+): Record<string, boolean> {
+  const draft = byConversation[GENUI_DRAFT_KEY];
+  const next: Record<string, boolean> = { ...byConversation };
+  delete next[GENUI_DRAFT_KEY];
+  if (draft === true && byConversation[conversationId] === undefined) next[conversationId] = true;
+  return next;
+}
+
 export interface GenUiToggleState {
   readonly byConversation: Readonly<Record<string, boolean>>;
   readonly setEnabled: (conversationId: string | null | undefined, enabled: boolean) => void;
   readonly toggle: (conversationId: string | null | undefined) => void;
+  /** Moves a draft choice onto the first real conversation (see carriedToggleState). */
+  readonly carryDraft: (conversationId: string) => void;
 }
 
 export const useGenUiToggleStore = create<GenUiToggleState>()((set) => ({
@@ -50,4 +75,6 @@ export const useGenUiToggleStore = create<GenUiToggleState>()((set) => ({
       const key = genUiScopeKey(conversationId);
       return { byConversation: { ...state.byConversation, [key]: !state.byConversation[key] } };
     }),
+  carryDraft: (conversationId) =>
+    set((state) => ({ byConversation: carriedToggleState(state.byConversation, conversationId) })),
 }));

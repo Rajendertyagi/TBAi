@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  carriedToggleState,
   GENUI_DRAFT_KEY,
   genUiGuidanceFor,
   useGenUiToggleStore,
@@ -68,4 +69,15 @@ describe("GenUI guidance scope", () => {
     const bodySite = source.slice(source.indexOf("body: {"));
     expect(bodySite.slice(0, 1200)).not.toContain("useGenUiToggleStore.getState()");
   });
+});
+
+it("carries the draft choice to the first real conversation", () => {
+  // Draft ON arrives with the first conversation id.
+  expect(carriedToggleState({ [GENUI_DRAFT_KEY]: true }, "conv_a")).toEqual({ conv_a: true });
+  // An explicit choice for that conversation is never overwritten.
+  expect(carriedToggleState({ [GENUI_DRAFT_KEY]: true, conv_a: false }, "conv_a")).toEqual({
+    conv_a: false,
+  });
+  // A draft OFF creates no entry (and is consumed).
+  expect(carriedToggleState({ [GENUI_DRAFT_KEY]: false }, "conv_a")).toEqual({});
 });
