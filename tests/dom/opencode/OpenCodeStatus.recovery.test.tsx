@@ -3,7 +3,7 @@
  *
  * ## Why this file exists
  *
- * **M17** â€” `OpenCodeStatus.retry()` called `reconcileStagedRevert()` with no
+ * **M17** — `OpenCodeStatus.retry()` called `reconcileStagedRevert()` with no
  * `.catch`. `reconcileStagedRevert` rejects with a `V2ControllerError` when the
  * recovery fails, and the controller already dispatches that failure into the
  * store - so the state carried the error and the chip rendered it. Without the
@@ -35,7 +35,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-// â”€â”€ the mocked runtime surface â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── the mocked runtime surface ─────────────────────────────────────────────
 
 /** What the mocked `reconcileStagedRevert` does next. */
 let recoveryOutcome: "resolve" | "reject" = "resolve";
@@ -167,11 +167,11 @@ mock.module("@web/features/opencode/useOpenCodeRuntimeStatus.ts", () => ({
   useOpenCodeRuntimeStatus: () => ({ status: null, error: null }),
 }));
 
-// â”€â”€ the component, imported AFTER the mock is registered â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── the component, imported AFTER the mock is registered ───────────────────
 
 const { OpenCodeStatus } = await import("@web/features/opencode/OpenCodeStatus.tsx");
 
-// â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── helpers ────────────────────────────────────────────────────────────────
 
 interface Mounted {
   readonly root: Root;
