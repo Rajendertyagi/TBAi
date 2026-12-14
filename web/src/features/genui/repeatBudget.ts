@@ -54,17 +54,26 @@ function writePointer(
 ): Record<string, unknown> {
   const keys = pointerKeys(pointer);
   if (keys.length === 0) return root;
-  const write = (node: Record<string, unknown>, index: number): Record<string, unknown> => {
+  // Array-aware and immutable: only the nodes on the path are copied, and an
+  // array stays an array (a `/groups/0/items` write used to replace `groups`
+  // with an object keyed "0").
+  const write = (node: unknown, index: number): unknown => {
     const key = keys[index]!;
-    if (index === keys.length - 1) return { ...node, [key]: value };
-    const child = node[key];
-    const next =
-      child !== null && typeof child === "object" && !Array.isArray(child)
-        ? (child as Record<string, unknown>)
-        : {};
-    return { ...node, [key]: write(next, index + 1) };
+    const atEnd = index === keys.length - 1;
+    if (Array.isArray(node)) {
+      const copy = [...node];
+      const position = Number(key);
+      copy[position] = atEnd ? value : write(copy[position], index + 1);
+      return copy;
+    }
+    const record: Record<string, unknown> =
+      node !== null && typeof node === "object" ? (node as Record<string, unknown>) : {};
+    return { ...record, [key]: atEnd ? value : write(record[key], index + 1) };
   };
-  return write(root, 0);
+  const result = write(root, 0);
+  return result !== null && typeof result === "object" && !Array.isArray(result)
+    ? (result as Record<string, unknown>)
+    : root;
 }
 
 /**

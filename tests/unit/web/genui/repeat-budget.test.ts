@@ -37,3 +37,25 @@ describe("applyRepeatBudget", () => {
     expect((result.spec.state as { rows: unknown[] }).rows).toHaveLength(10);
   });
 });
+
+it("keeps arrays as arrays on an indexed path and shares untouched branches", () => {
+  const groups = [{ items: Array.from({ length: 500 }, (_, i) => i), meta: { id: "g1" } }];
+  const source = { groups };
+  const result = applyRepeatBudget(spec(source, { statePath: "/groups/0/items" }), 50);
+  const next = (result.spec.state as { groups: unknown }).groups;
+  expect(Array.isArray(next)).toBe(true);
+  const first = (next as Array<{ items: unknown[]; meta: unknown }>)[0];
+  expect(Array.isArray(first?.items)).toBe(true);
+  expect(first?.items).toHaveLength(50);
+  // Source untouched, untouched branch keeps identity.
+  expect(source.groups[0]?.items).toHaveLength(500);
+  expect(first?.meta).toBe(source.groups[0]?.meta);
+
+  // Nested arrays too.
+  const nested = { grid: [[1, 2, 3, 4, 5]] };
+  const nestedResult = applyRepeatBudget(spec(nested, { statePath: "/grid/0" }), 2);
+  const grid = (nestedResult.spec.state as { grid: unknown }).grid;
+  expect(Array.isArray(grid)).toBe(true);
+  expect(Array.isArray((grid as number[][])[0])).toBe(true);
+  expect((grid as number[][])[0]).toHaveLength(2);
+});
