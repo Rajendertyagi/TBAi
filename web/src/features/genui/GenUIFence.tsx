@@ -113,6 +113,7 @@ import { pruneEmptyShells } from "./pruneShells";
 import { confineSubmitBindings } from "./confineSubmitBindings";
 import { applyRepeatBudget } from "./repeatBudget";
 import { shouldRunSettlePass } from "./settleDecision";
+import { SubmittedContext } from "./submittedContext";
 import { hostIdFor, useGenUIHostId } from "./hostIdentity";
 
 interface BoundaryProps {
@@ -386,6 +387,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
                 storeEntry.submitted = true;
                 // Persisted with the block so a remount can still finish the story.
                 storeEntry.pendingOutcome = record;
+                // The receipt text survives a virtualized remount too.
+                storeEntry.submittedSummary = status.summary ?? null;
               }
             }
             setSubmitStatus(status);
@@ -586,19 +589,26 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       {canRenderUi ? (
         <div className="border-border/50 min-w-0 rounded-b-lg border p-3">
           <GenUIErrorBoundary source={code}>
-            <JSONUIProvider
-              key={`${identity}:${resetKey}`}
-              store={storeEntry.store}
-              registry={registry}
-              handlers={handlers}
+            <SubmittedContext.Provider
+              value={{
+                submitted: storeEntry.submitted,
+                summary: storeEntry.submittedSummary,
+              }}
             >
-              <Renderer
-                spec={isIncomplete ? pruneEmptyShells(renderSpec ?? spec) : (renderSpec ?? spec)}
+              <JSONUIProvider
+                key={`${identity}:${resetKey}`}
+                store={storeEntry.store}
                 registry={registry}
-                loading={isIncomplete}
-                fallback={GenUIFallback}
-              />
-            </JSONUIProvider>
+                handlers={handlers}
+              >
+                <Renderer
+                  spec={isIncomplete ? pruneEmptyShells(renderSpec ?? spec) : (renderSpec ?? spec)}
+                  registry={registry}
+                  loading={isIncomplete}
+                  fallback={GenUIFallback}
+                />
+              </JSONUIProvider>
+            </SubmittedContext.Provider>
           </GenUIErrorBoundary>
           {liveRepeatNote ? (
             <p

@@ -23,7 +23,8 @@ import {
 /** What the fence shows about the last submit. */
 export type GenUISubmitStatus =
   | { readonly kind: "idle" }
-  | { readonly kind: "sent" }
+  // `summary`: what was added to the conversation, for the block's receipt.
+  | { readonly kind: "sent"; readonly summary?: string }
   | { readonly kind: "blocked"; readonly reason: string }
   | { readonly kind: "error"; readonly message: string };
 
@@ -322,7 +323,7 @@ export function createSubmitResponseHandler(options: SubmitResponseOptions) {
         runConfig: aui.composer.getState().runConfig,
         startRun: true,
       });
-      onStatus({ kind: "sent" });
+      onStatus({ kind: "sent", summary: text });
     } catch (error) {
       onStatus({
         kind: "error",

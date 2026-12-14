@@ -53,6 +53,8 @@ const FORM_TYPES = new Set([
   "ButtonGroup",
   "ToggleGroup",
   "DropdownMenu",
+  // A decision card holds the user's answer: never restore a stale one.
+  "ChoiceCard",
 ]);
 
 type ElementMap = Record<string, UIElement>;

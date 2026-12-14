@@ -57,7 +57,7 @@ For lists where users can add/remove items (todos, carts, etc.), use pushState a
 
 IMPORTANT: State paths use RFC 6901 JSON Pointer syntax (e.g. "/todos/0/title"). Do NOT use JavaScript-style dot notation (e.g. "/todos.length" is WRONG). To generate unique IDs for new items, use "$id" instead of trying to read array length.
 
-AVAILABLE COMPONENTS (38):
+AVAILABLE COMPONENTS (39):
 
 - Card: { title?: string, description?: string, maxWidth?: "sm" | "md" | "lg" | "full", centered?: boolean, className?: string } - Container card for content sections. Use for forms/content boxes, NOT for page headers. [accepts children]
 - Stack: { direction?: "horizontal" | "vertical", gap?: "none" | "sm" | "md" | "lg" | "xl", align?: "start" | "center" | "end" | "stretch", justify?: "start" | "center" | "end" | "between" | "around", className?: string } - Flex container for layouts [accepts children]
@@ -96,6 +96,7 @@ AVAILABLE COMPONENTS (38):
 - ButtonGroup: { buttons: Array<{ label: string, value: string }>, selected?: string } - Segmented button group. Use { $bindState } on selected for selected value. [events: change]
 - Pagination: { totalPages: number, page?: number } - Page navigation. Use { $bindState } on page for current page number. [events: change]
 - Metric: { label: string, value: string | number, delta?: string | number, trend?: "up" | "down" | "neutral", caption?: string } - A KPI tile: one label, one value, an optional delta with a trend direction, and an optional caption. Use it for dashboards and summaries instead of nesting Text and Badge.
+- ChoiceCard: { title: string, description?: string, options: Array<string | { label: string, value: string, description?: string }>, multiple?: boolean, allowNote?: boolean, value?: string | Array<string>, note?: string } - A decision card: a question with clickable options (radio-like unless `multiple`, then checkbox-like) and an optional free-form note. Bind `value`/`note` with $bindState when the answer should be collected.
 - CodeSnippet: { code: string, language?: string, title?: string } - A short copyable code or command snippet with an optional title and language label and a Copy button. Use it for one command or a few lines - not for long files (the content is bounded).
 
 AVAILABLE ACTIONS:
@@ -264,4 +265,5 @@ RULES:
 - ButtonGroup: buttons, selected
 - Pagination: totalPages, page
 - Metric: label, value, delta, trend, caption
+- ChoiceCard: title, description, options, multiple, allowNote, value, note
 - CodeSnippet: code, language, title

@@ -10,7 +10,8 @@
  * renderer and resets interaction state.
  */
 
-import { type ComponentRenderProps, defineRegistry } from "@json-render/react";
+import { useContext, useState } from "react";
+import { type ComponentRenderProps, defineRegistry, useBoundProp } from "@json-render/react";
 import { shadcnComponents } from "@json-render/shadcn";
 import { genUiCatalog } from "@shared/genui/catalog";
 import { toast } from "sonner";
@@ -18,7 +19,49 @@ import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { GENUI_MAX_SNIPPET_CHARS } from "@/config/markdown";
+import { SubmittedContext } from "./submittedContext";
 import { isAllowedGenUiUrl, genUiLinkOpenTarget } from "./urlPolicy";
+
+/**
+ * One value that is two-way bound when the spec binds it, and ordinary local
+ * state when it does not - so a card without `$bindState` still clicks.
+ */
+function useChoiceValue(
+  propValue: unknown,
+  bindingPath: string | undefined,
+): [unknown, (next: unknown) => void] {
+  const [bound, setBound] = useBoundProp<unknown>(propValue, bindingPath);
+  const [local, setLocal] = useState<unknown>(propValue);
+  if (bindingPath === undefined) return [local, setLocal];
+  return [bound, setBound];
+}
+
+interface ChoiceOption {
+  readonly label: string;
+  readonly value: string;
+  readonly description: string | null;
+}
+
+/** Accepts plain strings or { label, value, description } objects. */
+function normalizeChoiceOptions(raw: unknown): ChoiceOption[] {
+  if (!Array.isArray(raw)) return [];
+  const options: ChoiceOption[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      options.push({ label: entry, value: entry, description: null });
+      continue;
+    }
+    if (entry === null || typeof entry !== "object") continue;
+    const option = entry as Record<string, unknown>;
+    if (typeof option.label !== "string") continue;
+    options.push({
+      label: option.label,
+      value: typeof option.value === "string" ? option.value : option.label,
+      description: typeof option.description === "string" ? option.description : null,
+    });
+  }
+  return options;
+}
 
 /** Prop names the fallback will show as a label, in preference order. */
 const FALLBACK_TEXT_PROP_NAMES = ["title", "label", "heading", "text", "value"] as const;
@@ -232,6 +275,85 @@ export const { registry } = defineRegistry(genUiCatalog, {
           {truncated ? (
             <p className="text-muted-foreground border-border/50 border-t px-3 py-1 text-2xs">
               Snippet truncated for display ({code.length} characters generated).
+            </p>
+          ) : null}
+        </div>
+      );
+    },
+    ChoiceCard: ({ props, bindings }) => {
+      const receipt = useContext(SubmittedContext);
+      const multiple = props.multiple === true;
+      const [rawValue, setValue] = useChoiceValue(props.value, bindings?.value);
+      const [note, setNote] = useChoiceValue(props.note, bindings?.note);
+      const options = normalizeChoiceOptions(props.options);
+      const selected = new Set<string>(
+        Array.isArray(rawValue)
+          ? rawValue.filter((entry): entry is string => typeof entry === "string")
+          : typeof rawValue === "string"
+            ? [rawValue]
+            : [],
+      );
+      // Once the answer is in the conversation, the card is a receipt.
+      const locked = receipt.submitted;
+      const toggle = (option: string): void => {
+        if (locked) return;
+        if (multiple) {
+          const next = new Set(selected);
+          if (next.has(option)) next.delete(option);
+          else next.add(option);
+          setValue([...next]);
+        } else {
+          setValue(option);
+        }
+      };
+      return (
+        <div
+          data-genui-choice-card
+          className="border-border/50 bg-card-soft ring-card-outline m-1 flex min-w-0 flex-col gap-1 rounded-lg p-3 ring-1"
+        >
+          <p className="text-foreground m-0 text-sm font-medium">{props.title}</p>
+          {props.description ? (
+            <p className="text-muted-foreground m-0 text-xs">{props.description}</p>
+          ) : null}
+          <div role="group" aria-label={props.title} className="mt-2 flex flex-col gap-1.5">
+            {options.map((option) => {
+              const active = selected.has(option.value);
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={locked}
+                  onClick={() => toggle(option.value)}
+                  className={`min-w-0 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
+                    active
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border/60 text-foreground hover:bg-muted/50"
+                  } disabled:cursor-default disabled:opacity-70`}
+                >
+                  <span className="font-medium">{option.label}</span>
+                  {option.description ? (
+                    <span className="text-muted-foreground block text-xs">
+                      {option.description}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          {props.allowNote ? (
+            <input
+              aria-label="Note"
+              placeholder="Add a note (optional)"
+              className="border-border/60 mt-1 rounded-md border bg-transparent px-2 py-1 text-sm"
+              value={typeof note === "string" ? note : ""}
+              disabled={locked}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          ) : null}
+          {locked ? (
+            <p data-genui-receipt className="text-muted-foreground m-0 mt-1 text-2xs">
+              Submitted{receipt.summary ? `: ${receipt.summary}` : ""}
             </p>
           ) : null}
         </div>

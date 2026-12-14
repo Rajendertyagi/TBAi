@@ -154,6 +154,41 @@ const tbaiComponentDefinitions = {
       caption: "from last month",
     },
   },
+  ChoiceCard: {
+    props: z.object({
+      title: z.string(),
+      description: z.string().nullish(),
+      // Models pass either plain strings or full option objects: accept both.
+      options: z.array(
+        z.union([
+          z.string(),
+          z.object({
+            label: z.string(),
+            value: z.string(),
+            description: z.string().nullish(),
+          }),
+        ]),
+      ),
+      multiple: z.boolean().nullish(),
+      allowNote: z.boolean().nullish(),
+      value: z.union([z.string(), z.array(z.string())]).nullish(),
+      note: z.string().nullish(),
+    }),
+    description:
+      "A decision card: a question with clickable options (radio-like unless `multiple`, then checkbox-like) and an optional free-form note. Bind `value`/`note` with $bindState when the answer should be collected.",
+    example: {
+      title: "Which environment?",
+      description: "Pick one to deploy to.",
+      options: [
+        { label: "Staging", value: "staging" },
+        { label: "Production", value: "prod" },
+      ],
+      multiple: false,
+      allowNote: true,
+      value: null,
+      note: null,
+    },
+  },
   CodeSnippet: {
     props: z.object({
       code: z.string(),

@@ -405,6 +405,28 @@ it("does not merge last-good into a replaced source, but keeps it on a replay", 
   }
 });
 
+it("never salvages a decision card", () => {
+  const p = parser();
+  const seed = [
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["ask","plain"]}}',
+    '{"op":"add","path":"/elements/ask","value":{"type":"ChoiceCard","props":{"title":"Pick"}}}',
+    '{"op":"add","path":"/elements/plain","value":{"type":"Text","props":{}}}',
+  ].join("\n");
+  expect(p.push(seed).status).toBe("ready");
+  const state = p.push(
+    `${seed}\n${[
+      '{"op":"remove","path":"/elements/ask"}',
+      '{"op":"remove","path":"/elements/plain"}',
+    ].join("\n")}`,
+  );
+  expect(state.status).toBe("ready");
+  if (state.status === "ready") {
+    expect(state.spec.elements.plain).toBeDefined();
+    expect(state.spec.elements.ask).toBeUndefined();
+  }
+});
+
 it("never salvages an element carrying actions or watchers", () => {
   const p = parser();
   const seed = [

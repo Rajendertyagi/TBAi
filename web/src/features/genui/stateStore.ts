@@ -54,6 +54,8 @@ export interface GenUIStateEntry {
     /** When it was recorded - the TTL in `sweep` reads it. */
     at: number;
   } | null;
+  /** What the "Submitted" receipt shows; cleared by Reset State. */
+  submittedSummary: string | null;
 }
 
 export interface GenUIStateCache {
@@ -115,6 +117,7 @@ export function createGenUIStateEntry(initialState?: Record<string, unknown>): G
     editedPaths: new Set<string>(),
     submitted: false,
     pendingOutcome: null,
+    submittedSummary: null,
   };
   const known = new Map<string, unknown>(
     Object.entries(flattenToPointers(store.getSnapshot() as Record<string, unknown>)),

@@ -52,7 +52,7 @@ describe("shared GenUI catalog", () => {
       .map(([name]) => name);
     expect(missing).toEqual([]);
     // 36 standard shadcn definitions + TBAi-owned components (Metric, CodeSnippet).
-    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(38);
+    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(39);
   });
 
   it("every example is field-level schema valid", () => {

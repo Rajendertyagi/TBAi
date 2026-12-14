@@ -85,7 +85,7 @@ describe("GenUI registry", () => {
     const registryNames = Object.keys(registry).sort();
     expect(registryNames).toEqual(catalogNames);
     // 36 standard shadcn definitions + TBAi-owned components (Metric, CodeSnippet).
-    expect(registryNames).toHaveLength(38);
+    expect(registryNames).toHaveLength(39);
   });
 
   it("renders a fixture spec through the real provider and renderer", () => {
@@ -155,6 +155,56 @@ describe("GenUI registry", () => {
       if (original) Object.defineProperty(navigator, "clipboard", original);
       else Reflect.deleteProperty(navigator, "clipboard");
     }
+  });
+
+  it("renders the TBAi ChoiceCard and toggles options without a binding", async () => {
+    const container = renderSpec(
+      one("ChoiceCard", {
+        title: "Which environment?",
+        options: ["Staging", "Production"],
+        multiple: false,
+        allowNote: true,
+        value: null,
+        note: null,
+      }),
+    );
+    expect(container.querySelector("[data-genui-choice-card]")).not.toBeNull();
+    expect(container.textContent).toContain("Which environment?");
+    const staging = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Staging"),
+    );
+    await act(async () => staging?.click());
+    expect(staging?.getAttribute("aria-pressed")).toBe("true");
+    // Single-select: the other option is not selected.
+    const production = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Production"),
+    );
+    await act(async () => production?.click());
+    expect(production?.getAttribute("aria-pressed")).toBe("true");
+    expect(staging?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("writes a ChoiceCard selection through $bindState", async () => {
+    const container = renderSpec({
+      root: "main",
+      state: { choice: null },
+      elements: {
+        main: {
+          type: "ChoiceCard",
+          props: {
+            title: "Pick one",
+            options: ["A", "B"],
+            value: { $bindState: "/choice" },
+          },
+          children: [],
+        },
+      },
+    });
+    const optionB = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("B"),
+    );
+    await act(async () => optionB?.click());
+    expect(optionB?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("renders the readable fallback for an unknown component type", () => {
