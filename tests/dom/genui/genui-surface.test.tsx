@@ -393,6 +393,46 @@ describe("GenUI fence through MarkdownText", () => {
     }
   }, 180000);
 
+  it("owns the copy timer: a second click restarts the window", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async () => {} },
+    });
+    try {
+      const entry = await mount(<Scene text={SPEC_TEXT} />);
+      expect(
+        await waitFor(() => entry.container.querySelector("[data-genui-surface]") !== null),
+      ).toBe(true);
+      const copyButton = () =>
+        [...entry.container.querySelectorAll("button")].find(
+          (button) => button.textContent === "Copy Spec" || button.textContent === "Copied",
+        );
+      await act(async () => copyButton()?.click());
+      expect(copyButton()?.textContent).toBe("Copied");
+      // Wait past half the first window, then re-click.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      });
+      await act(async () => copyButton()?.click());
+      expect(copyButton()?.textContent).toBe("Copied");
+      // Past the FIRST timer's 2 s deadline (1.2 + 1.2 = 2.4 s): the second
+      // click must have cancelled it - without ownership this flips to idle.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      });
+      expect(copyButton()?.textContent).toBe("Copied");
+      // And the restarted window does end.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      });
+      expect(copyButton()?.textContent).toBe("Copy Spec");
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  }, 180000);
+
   it("shows a visible failure when the clipboard is missing or rejects", async () => {
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     try {

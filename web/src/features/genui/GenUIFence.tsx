@@ -194,6 +194,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const [view, setView] = useState<"ui" | "raw">("ui");
   const [resetKey, setResetKey] = useState(0);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  /** The one "Copied" window timer: restarted on re-click, cleared on unmount. */
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** A cap applied to the LIVE store after mount (pushState growth). */
   const [liveRepeatNote, setLiveRepeatNote] = useState<string | null>(null);
   const [settleWarnings, setSettleWarnings] = useState<readonly string[]>([]);
@@ -371,6 +373,13 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         ? { kind: "sent" }
         : { kind: "idle" };
 
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+
   // `pushState` can grow a repeated array after mount: re-apply the budget to
   // the live store (the plan accepts losing rows; Raw keeps the source).
   useEffect(() => {
@@ -404,7 +413,13 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         () => setCopyState("failed"),
       );
     }
-    setTimeout(() => setCopyState("idle"), 2000);
+    // One OWNED timer: a re-click restarts the window instead of being cleared
+    // by the previous timer, and unmount cancels it.
+    if (copyTimer.current !== null) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => {
+      copyTimer.current = null;
+      setCopyState("idle");
+    }, 2000);
   };
 
   const resetState = (): void => {
