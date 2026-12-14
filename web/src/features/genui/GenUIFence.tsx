@@ -357,7 +357,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               const messagesNow = aui.thread.getState().messages;
               awaitingOutcome.current = {
                 // The just-appended user message is the last one right now.
-                userMessageId: messagesNow.at(-1)?.id ?? null,
+                userMessageId: messagesNow.at(-1)?.role === "user" ? messagesNow.at(-1)!.id : null,
                 messageCountAtSend: messagesNow.length,
               };
               if (storeEntry) storeEntry.submitted = true;
@@ -436,7 +436,9 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       stateCache.adopt(stateKey, fresh);
       if (renderSpec?.state !== undefined) stateCache.seed(stateKey, renderSpec.state);
     }
-    // The previous submit's outcome no longer describes this block.
+    // The previous submit's outcome no longer describes this block, and an
+    // older turn's later failure must not overwrite the reset form.
+    awaitingOutcome.current = null;
     setSubmitStatus({ kind: "idle" });
     setResetKey((value) => value + 1);
   };
