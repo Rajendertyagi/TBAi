@@ -136,3 +136,27 @@ describe("GenUI state cache", () => {
     ]);
   });
 });
+
+it("promotes on adopt and hold: a mounted key survives cache pressure", () => {
+  const cache = createGenUIStateCache(2);
+  // The REAL lifecycle: mount (adopt+hold), never a manual get().
+  cache.ensure("A:mounted");
+  cache.hold("A:mounted");
+  cache.ensure("B:mounted");
+  cache.hold("B:mounted");
+  expect(cache.keys).toEqual(["A:mounted", "B:mounted"]);
+
+  cache.release("A:mounted");
+  cache.ensure("C:mounted");
+  cache.hold("C:mounted");
+  cache.sweep();
+  // B was promoted by its hold at mount, so the released A is the victim.
+  expect(cache.keys).toEqual(["B:mounted", "C:mounted"]);
+
+  cache.release("B:mounted");
+  cache.release("C:mounted");
+  cache.ensure("D:mounted");
+  cache.sweep();
+  // No holds left: the oldest (B) goes, C stays.
+  expect(cache.keys).toEqual(["C:mounted", "D:mounted"]);
+});

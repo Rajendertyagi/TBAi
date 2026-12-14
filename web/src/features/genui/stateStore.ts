@@ -174,12 +174,17 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
     },
     adopt(key, entry) {
       const existing = entries.get(key);
-      if (existing) return existing;
+      // Adopting an existing entry PROMOTES it: a remounted block is in use
+      // now, and must not be evicted right after its unmount for being old.
+      if (existing) return touch(key, existing);
       entries.set(key, entry);
       return entry;
     },
     hold(key) {
       holds.set(key, (holds.get(key) ?? 0) + 1);
+      // Held = mounted, so it is the most recently used (effect-side only).
+      const entry = entries.get(key);
+      if (entry) touch(key, entry);
     },
     release(key) {
       const count = (holds.get(key) ?? 0) - 1;
