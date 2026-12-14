@@ -522,3 +522,27 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     expect(appended[1]?.text).toContain("Name: Ada");
   }, 180000);
 });
+
+it("reset disarms the send outcome", async () => {
+  const entry = await mountText(SUBMIT_SPEC);
+  expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+  await typeName(entry.container, "Grace");
+  await act(async () => {
+    sendButton(entry.container)?.click();
+  });
+  expect(await waitFor(() => appended.length === 1)).toBe(true);
+
+  const reset = [...entry.container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Reset State",
+  );
+  await act(async () => {
+    reset?.click();
+  });
+
+  // The older turn's error arrives AFTER the reset: it must not flip the form.
+  await rerender(entry, SUBMIT_SPEC, false, true);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  expect(entry.container.querySelector('[data-genui-submit-status="error"]')).toBeNull();
+}, 180000);
