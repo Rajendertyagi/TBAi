@@ -372,8 +372,13 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
           } catch {
             continue;
           }
-          if (typeof op === "string" && !PATCH_OPS.has(op)) {
-            return invalid([{ code: "invalid-patch", message: `Unknown patch operation "${op}"` }]);
+          if (op === undefined) {
+            return invalid([{ code: "invalid-patch", message: 'Patch line has no "op"' }]);
+          }
+          if (typeof op !== "string" || !PATCH_OPS.has(op)) {
+            return invalid([
+              { code: "invalid-patch", message: `Unknown patch operation "${String(op)}"` },
+            ]);
           }
         }
         // A COMPLETE final line has no trailing newline yet; push one so the

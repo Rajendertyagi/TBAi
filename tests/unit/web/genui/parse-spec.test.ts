@@ -331,6 +331,22 @@ ${mainPatch}
   if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
 });
 
+it("rejects a non-string or missing patch operation", () => {
+  const seed =
+    '{"op":"add","path":"/root","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}';
+  // Each push receives the WHOLE accumulated source, as streaming does.
+  const nullOp = parser();
+  expect(nullOp.push(seed).status).toBe("ready");
+  expect(nullOp.push(`${seed}\n{"op":null,"path":"/root","value":"x"}`).status).toBe("invalid");
+  const missingOp = parser();
+  expect(missingOp.push(seed).status).toBe("ready");
+  const state = missingOp.push(`${seed}\n{"path":"/root","value":"x"}`);
+  expect(state.status).toBe("invalid");
+  if (state.status === "invalid") {
+    expect(state.errors.some((error) => error.message.includes('no "op"'))).toBe(true);
+  }
+});
+
 it("names an unknown patch operation instead of silently counting it", () => {
   const p = parser();
   expect(
