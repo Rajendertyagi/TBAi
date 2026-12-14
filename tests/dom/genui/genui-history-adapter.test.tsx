@@ -3,10 +3,10 @@
  *
  * Drives the REAL `createThreadHistoryAdapter().withFormat(...)` append path
  * with a fake host, a fake format adapter and a stubbed fetch, then decodes the
- * persisted storage JSON and renders it through the real MarkdownText. The
- * windowed LOAD path is not exercised: it is owned by the WindowController
- * (runtime-bound), so the decode half below is the same `formatAdapter.decode`
- * the adapter hands that controller.
+ * persisted storage JSON with the same `formatAdapter.decode` the adapter hands
+ * its window controller (no MarkdownText render here - the reload-identity DOM
+ * case covers render equality). The windowed LOAD path is not exercised: it is
+ * owned by the WindowController (runtime-bound).
  */
 import { describe, expect, it } from "bun:test";
 import { createThreadHistoryAdapter } from "@web/adapters/threadHistoryAdapter.ts";
