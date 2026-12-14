@@ -197,7 +197,20 @@ export function applyRepeatBudget(
 ): RepeatBudget {
   let state: Record<string, unknown> = { ...((spec.state ?? {}) as Record<string, unknown>) };
   const notes: RepeatNote[] = [];
-  for (const element of Object.values(spec.elements)) {
+  // Only REACHABLE repeats may truncate shared state: an unused last-good
+  // element can reference the same array a visible component reads for another
+  // purpose. The walk is the same rule as `reachableElements` in parseSpec.ts
+  // (children and named slots, cycle guard).
+  const reachable = new Set<string>();
+  const queue: string[] = [spec.root];
+  while (queue.length > 0) {
+    const key = queue.pop();
+    if (key === undefined || reachable.has(key)) continue;
+    reachable.add(key);
+    queue.push(...childrenOf(spec.elements[key]));
+  }
+  for (const [key, element] of Object.entries(spec.elements)) {
+    if (!reachable.has(key)) continue;
     const path = element.repeat?.statePath;
     if (path === undefined || typeof path !== "string") continue;
     // The OFFICIAL resolver for plain pointers too (array indices via parseInt, its own empty-segment and escape rules).

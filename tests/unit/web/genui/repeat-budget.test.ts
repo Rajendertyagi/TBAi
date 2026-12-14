@@ -355,3 +355,29 @@ it("resolves escaped pointer keys", () => {
   const result = applyRepeatBudget(spec({ "a/b": [1, 2, 3] }, { statePath: "/a~1b" }), 2);
   expect((result.spec.state as Record<string, number[]>)["a/b"]).toHaveLength(2);
 });
+
+it("caps only reachable repeat arrays", () => {
+  const data = Array.from({ length: 100 }, (_, index) => index);
+  const source = {
+    root: "main",
+    elements: {
+      main: { type: "Table", props: {}, children: [] },
+      ghost: { type: "Stack", props: {}, children: [], repeat: { statePath: "/data" } },
+    },
+    state: { data },
+  };
+  // The unreachable repeat must not truncate /data the visible Table reads.
+  const unreachable = applyRepeatBudget(source as never, 10);
+  expect((unreachable.spec.state as { data: number[] }).data).toHaveLength(100);
+  expect(unreachable.notes).toHaveLength(0);
+
+  // The SAME repeat, reachable, does cap it.
+  const reachable = applyRepeatBudget(
+    {
+      ...source,
+      elements: { ...source.elements, main: { ...source.elements.main, children: ["ghost"] } },
+    } as never,
+    10,
+  );
+  expect((reachable.spec.state as { data: number[] }).data).toHaveLength(10);
+});
