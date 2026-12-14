@@ -20,7 +20,10 @@ import { JSONUIProvider, Renderer, defineRegistry } from "@json-render/react";
 import { shadcnComponents } from "@json-render/shadcn";
 import { genUiCatalog } from "@backend/shared/genui/catalog.ts";
 
-const { registry } = defineRegistry(genUiCatalog, { components: shadcnComponents });
+const { registry } = defineRegistry(genUiCatalog, {
+  components: shadcnComponents,
+  actions: { submitResponse: async () => {} },
+});
 
 interface SpecLike {
   root: string;
