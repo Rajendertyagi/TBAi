@@ -105,10 +105,10 @@ export function generateOpenCodeSessionId(descending = true, nowMs = Date.now())
 
 /**
  * Caller error: the conversation row is not an OpenCode row. The row is
- * authoritative â€” a Direct (or legacy pre-engine) conversation must never
+ * authoritative — a Direct (or legacy pre-engine) conversation must never
  * gain an OpenCode session pointer. Carries a stable code so the route maps
  * it to 422 instead of the generic 500; the message names only engine kinds
- * (safe to surface). Canonical home of the ENGINE_MISMATCH code â€” the chat
+ * (safe to surface). Canonical home of the ENGINE_MISMATCH code — the chat
  * route's mirror guard cites this class rather than redefining the code.
  */
 export class EngineMismatchError extends Error {
@@ -125,7 +125,7 @@ export class EngineMismatchError extends Error {
 /**
  * Caller error: the requested conversation does not own the requested OpenCode
  * session. Carries a stable code so the route maps it to 404 instead of the
- * generic 500. The message names no transcript data â€” it only states that the
+ * generic 500. The message names no transcript data — it only states that the
  * pair is not a binding TBAi knows about.
  */
 export class OpenCodeSessionMismatchError extends Error {
@@ -149,7 +149,7 @@ export class OpenCodeSessionMismatchError extends Error {
  *    so no claim about the session's current state is made). TBAi never
  *    deletes a shared session from a failed create.
  *  - `recorded` is true when a durable recovery record was actually written
- *    (or was already open) â€” the answer to "can a future reconciler act on
+ *    (or was already open) — the answer to "can a future reconciler act on
  *    this?". A false here means the journal write itself failed and the
  *    only record is the error-level log.
  *
@@ -215,7 +215,7 @@ export class OpenCodeSessionIntentError extends Error {
  * directory scopes it. OpenCode keys most routes on a directory, and the event
  * stream is the one that matters here: `GET /event` **without** a `directory`
  * answers with a stub carrying only `server.connected` + `server.heartbeat`, so
- * a client that subscribes unscoped receives no session events at all â€” the
+ * a client that subscribes unscoped receives no session events at all — the
  * completed reply then only appears after a history reload. Returning the two
  * together means a caller can never hold an id without its scope.
  */
@@ -259,7 +259,7 @@ const SESSION_NOT_FOUND_STATUS = 404;
  * Fetches the server's record for a session, or `null` when the server
  * definitively does not have it. Returns the session's **directory** as well,
  * because that value is the scope every directory-keyed OpenCode route needs
- * and the server's own record is its authoritative source â€” reading it from
+ * and the server's own record is its authoritative source — reading it from
  * TBAi's folder table instead would go stale the moment a workspace migrates.
  *
  * The directory is read from the V2 `location.directory` field exposed by the
@@ -376,7 +376,7 @@ async function assignSessionModelIfMissing(
 
 /**
  * Liveness probe for a stored session id: does the service that owns it still
- * know this session? The id is only a pointer â€” a server restarts
+ * know this session? The id is only a pointer — a server restarts
  * independently, so a persisted id may reference a session that no longer
  * exists.
  *
@@ -402,16 +402,16 @@ export async function isOpenCodeSessionLive(
  * A thrown `conversationService.update` is not proof the pointer is absent:
  * the UPDATE may have committed and a later step (or a later read) failed.
  * Only a **successful** read that positively identifies the pointer (or proves
- * its absence) is evidence. A read that fails is NOT evidence of absence â€”
+ * its absence) is evidence. A read that fails is NOT evidence of absence —
  * it is `unknown`, and the caller must refuse compensating cleanup and record
  * the unresolved state instead of guessing.
  *
- *  - `bound` â€” the read succeeded and the row carries exactly this session
+ *  - `bound` — the read succeeded and the row carries exactly this session
  *    id. The remote session is TBAi's; keep it.
- *  - `unbound` â€” the read succeeded and the row has no pointer or a different
+ *  - `unbound` — the read succeeded and the row has no pointer or a different
  *    one. No TBAi handle exists; the remote session is kept and recorded as an
  *    orphan diagnostic.
- *  - `unknown` â€” the read failed. The caller may NOT delete the session.
+ *  - `unknown` — the read failed. The caller may NOT delete the session.
  *
  * @returns The outcome; never throws.
  */
@@ -479,8 +479,8 @@ async function requireCreateIntent(
  * request and refused it, so this request did not create a session.
  *
  * Only declared 4xx answers qualify. A transport fault, timeout, abort, 5xx,
- * or unparseable body proves nothing about whether the request committed â€” the
- * response may simply have been lost â€” so those stay ambiguous.
+ * or unparseable body proves nothing about whether the request committed — the
+ * response may simply have been lost — so those stay ambiguous.
  */
 function isDefinitiveCreateRejection(failure: OpenCodeError): boolean {
   if (failure.kind === "auth") return true;
@@ -639,14 +639,14 @@ async function recordOrphan(input: {
 
 /**
  * Ensures an OpenCode session exists for a conversation and returns its
- * **binding** â€” the session id plus the directory scope that id is addressed
+ * **binding** — the session id plus the directory scope that id is addressed
  * by. Reuses the conversation's resolved workspace directory as the session
  * cwd, creating the session once and persisting the id on the conversation row.
  * Subsequent calls return the stored id (idempotent resume).
  *
  * The directory is read back from the server's own session record rather than
  * re-derived from the folder table, so callers always receive the scope the
- * server actually bound â€” including after the conversation's workspace has
+ * server actually bound — including after the conversation's workspace has
  * been migrated out from under an existing session.
  *
  * @param conversationId - TBAi conversation whose workspace roots the session.
@@ -707,7 +707,7 @@ export async function ensureOpenCodeSession(
   options?: EnsureSessionOptions,
 ): Promise<OpenCodeSessionBinding> {
   // Phase 4 singleflight: concurrent callers for one conversation share a
-  // single ensure â€” no second session.create, no last-writer-wins orphan. The
+  // single ensure — no second session.create, no last-writer-wins orphan. The
   // key is per-conversation (NOT per permission shape): two callers with
   // different option shapes must still dedupe. A later caller's permissions are
   // merged into the in-flight options with most-restrictive-wins so a
@@ -747,7 +747,7 @@ async function ensureOpenCodeSessionInner(
     throw new Error(`Conversation not found: ${conversationId}`);
   }
   // Row-authoritative engine guard: refuse before spawning anything (no
-  // server, no session, no pointer write). Absent engine reads as Direct â€”
+  // server, no session, no pointer write). Absent engine reads as Direct —
   // legacy conversations predate the engine column and are all Direct.
   if (conversation.engine !== "opencode") {
     throw new EngineMismatchError(conversationId, conversation.engine ?? "direct");
@@ -840,7 +840,7 @@ async function ensureOpenCodeSessionInner(
   const sessionDirectory: string = directory;
 
   // `session.create` posts to `POST /api/session` and accepts a flat
-  // `{ id?, location: { directory }, agent?, model? }` body â€” `location.directory`
+  // `{ id?, location: { directory }, agent?, model? }` body — `location.directory`
   // is what roots the session in the conversation's workspace (it is NOT a
   // query param).
   //
@@ -874,7 +874,7 @@ async function ensureOpenCodeSessionInner(
   // own default. Without this the session is created unbound, the composer sits
   // at "Select a model", and a turn sent to it does nothing at all. It is the
   // same rule the adopt path applies, so a session ends up bound however it came
-  // into being â€” and it only runs when the stored branch above did not, so a
+  // into being — and it only runs when the stored branch above did not, so a
   // reader's explicit choice can never be overridden here.
   if (!params.model) {
     // M11: a catalogue-read failure DEGRADES, it does not abort. The session
@@ -931,7 +931,7 @@ async function ensureOpenCodeSessionInner(
       await settleBoundIntent(conversationId, sessionId, duplicateCreatePossible);
       lazyCapabilityRegistry.recordCapability("session.create", true);
     } catch (persistError) {
-      // A thrown update is not proof the pointer is absent â€” it may have
+      // A thrown update is not proof the pointer is absent — it may have
       // committed before a later step failed. Verify before acting.
       const verification = await verifySessionPointer(conversationId, sessionId);
       if (verification.outcome === "bound") {
@@ -1030,7 +1030,7 @@ async function ensureOpenCodeSessionInner(
    *    not create anything, so the intent has no obligation and is removed.
    *  - **Everything else** (transport, timeout, abort, 5xx, malformed/absent
    *    response body): ambiguous. The intent is kept, and a 404 does NOT
-   *    authorise deleting it â€” absence at lookup time says nothing about a
+   *    authorise deleting it — absence at lookup time says nothing about a
    *    request whose response was lost.
    *
    * On a 404 the SAME id is retried once. That is safe only because upstream
@@ -1193,13 +1193,13 @@ async function ensureOpenCodeSessionInner(
 /**
  * Process-local activity of one OpenCode session.
  *
- * - `running` â€” this OpenCode process currently holds an active drain for the
+ * - `running` — this OpenCode process currently holds an active drain for the
  *   session. It does **not** prove the engine is retrying; only retry events
  *   and status set the retry banner.
- * - `not-running` â€” the session is absent from this process's active map. It
+ * - `not-running` — the session is absent from this process's active map. It
  *   does **not** mean "no work exists": a durable execution claim, a queued
  *   inbox row, or an orphaned server can coexist with it.
- * - `unknown` â€” the read could not establish a result. Never treated as idle.
+ * - `unknown` — the read could not establish a result. Never treated as idle.
  */
 export type OpenCodeSessionActivity = "running" | "not-running" | "unknown";
 
@@ -1214,7 +1214,7 @@ export type OpenCodeSessionActivity = "running" | "not-running" | "unknown";
  *
  * Note on server start: this path resolves the conversation's service owner
  * (H3/B3). A managed conversation may start TBAi's managed server, which is
- * accepted and deliberate â€” the read has nothing to answer otherwise; an
+ * accepted and deliberate — the read has nothing to answer otherwise; an
  * adopted binding is addressed at the adopted origin and never starts a
  * managed process. Either way it never creates an OpenCode *session* (the P7
  * decision).
@@ -1242,7 +1242,7 @@ export async function getOpenCodeSessionActivity(
     });
     const active = await client.session.active();
     // Only the requested entry is read. The map itself never leaves this
-    // function â€” not in the return value and not in a log line.
+    // function — not in the return value and not in a log line.
     return active[sessionId]?.type === "running" ? "running" : "not-running";
   } catch (error) {
     if (error instanceof OpenCodeHistoryBoundaryError) {

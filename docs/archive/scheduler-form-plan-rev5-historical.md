@@ -1303,7 +1303,7 @@ Revision 3 (2026-11-03):
   and `package.json` were already modified before this task and were left untouched.
 - **One file written:** `docs/scheduler-form-plan.md` (untracked, as it was before).
 - **Two kinds of edit, both disclosed.** (1) Encoding repair: the revision-2 file carried
-  **139** double-encoded UTF-8 sequences (`â€”`, `â†’`, `Â§`, `â‰¥`, `â‡’`, `â€¦`, `â‰¤`)
+  **139** double-encoded UTF-8 sequences (`—`, `→`, `§`, `≥`, `⇒`, `…`, `≤`)
   across 90 lines — an em dash written as UTF-8, re-read as CP1252 and re-encoded. Each was
   replaced with its intended character, verified to reduce the residual count to 0. This is
   a separate concern from the content corrections and touched no prose meaning. (2) The

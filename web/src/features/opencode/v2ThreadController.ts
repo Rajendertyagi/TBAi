@@ -902,7 +902,7 @@ export function createV2ThreadController(
    * Opens a history-read scope and records the transcript as it stands.
    *
    * The returned ids are the merge's `held` set: a held message the snapshot no
-   * longer contains was deleted server-side. An optimistic prompt is excluded â€”
+   * longer contains was deleted server-side. An optimistic prompt is excluded —
    * the server has not admitted it yet, so its absence from the snapshot says
    * nothing.
    *
@@ -1078,7 +1078,7 @@ export function createV2ThreadController(
    *
    * Deliberately NOT awaited: the event loop must never block on a permission
    * round-trip. Unlike the drain, this also covers requests with no linked tool
-   * card â€” those render only in the fallback panel, so a user may have no other
+   * card — those render only in the fallback panel, so a user may have no other
    * way to answer them.
    *
    * **FAILS CLOSED.** The policy is read live on every event, never captured, so
@@ -1137,7 +1137,7 @@ export function createV2ThreadController(
       .catch((error: unknown) => {
         if (disposed) return;
         // Definitive failure (already settled / not found): release protection.
-        // Ambiguous (network): keep protected â€” the request may still be pending.
+        // Ambiguous (network): keep protected — the request may still be pending.
         if (isAlreadySettled(error) || isPermissionNotFoundError(error)) {
           autoApproveAttempted.release(event.data.id);
         }
@@ -1521,7 +1521,7 @@ export function createV2ThreadController(
    * The two filters close a race the event stream does not cover: a reply
    * dispatched moments before this snapshot was taken would otherwise re-add a
    * form or permission the reader has already answered. A locally-resolved
-   * record is authoritative â€” we know it is settled, regardless of what the
+   * record is authoritative — we know it is settled, regardless of what the
    * list still returns.
    */
   function applyAuxiliary(snapshot: V2AuxiliarySnapshot): void {
@@ -1570,7 +1570,7 @@ export function createV2ThreadController(
   /**
    * Projects the attempt's first history into the transcript.
    *
-   * Returns early â€” never resolving readiness â€” as soon as the attempt it was
+   * Returns early — never resolving readiness — as soon as the attempt it was
    * started for stops owning the runtime. The caller decides whether the
    * attempt completed; an early return is not a completion.
    *
@@ -1682,7 +1682,7 @@ export function createV2ThreadController(
    * the reader waits for a restart. This is the backstop for precisely that
    * failure, and the reason it is a poll rather than a fix to the stream.
    *
-   * Bounded to one in-flight request â€” a caller arriving while a re-sync is
+   * Bounded to one in-flight request — a caller arriving while a re-sync is
    * running is a no-op, not a second round of three GETs. Never rejects: this
    * runs from a timer and from a visibility handler, where there is no caller
    * to hand an error to.
@@ -2123,8 +2123,8 @@ export function createV2ThreadController(
    * Establishes one connection attempt and hydrates it.
    *
    * The attempt is minted synchronously and the returned promise is recorded as
-   * THAT attempt's load, so every caller â€” the retry timer, `ensureLoaded`, a
-   * manual `load()` â€” either joins the attempt in flight or starts one only
+   * THAT attempt's load, so every caller — the retry timer, `ensureLoaded`, a
+   * manual `load()` — either joins the attempt in flight or starts one only
    * after it has failed. Recording the load here rather than at each call site
    * is what keeps a retry-started attempt from being duplicated by a concurrent
    * `load()`.
@@ -2171,8 +2171,8 @@ export function createV2ThreadController(
    * (M2, L4).
    *
    * A hydration that fails is routed to the same retry path as a connection
-   * that fails, so a failed history read reaches a defined state â€” reconnect
-   * within the budget, or terminal failure â€” instead of freezing (M4).
+   * that fails, so a failed history read reaches a defined state — reconnect
+   * within the budget, or terminal failure — instead of freezing (M4).
    *
    * @param live - The attempt this call owns.
    */
@@ -2301,8 +2301,8 @@ export function createV2ThreadController(
    *
    * A wait is about the RUNTIME, not about one attempt: if the attempt it was
    * waiting on is superseded, it waits for the attempt that replaced it rather
-   * than reporting the replacement as a failure. Only a real failure â€” a
-   * terminal one, or a disposed runtime â€” is thrown.
+   * than reporting the replacement as a failure. Only a real failure — a
+   * terminal one, or a disposed runtime — is thrown.
    *
    * The wait is BOUNDED, and the bound covers the WHOLE wait: establishing the
    * connection and hydrating it are the readiness work, so waiting for those

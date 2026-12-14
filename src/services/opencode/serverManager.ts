@@ -360,7 +360,7 @@ export async function waitForHttpReady(deps: ReadinessDeps): Promise<void> {
       ),
       exitRejection,
     ]).catch((err: unknown) => {
-      // A process exit must fail readiness immediately â€” never wait out the
+      // A process exit must fail readiness immediately — never wait out the
       // interval before surfacing it.
       clearTimeout(timer);
       throw err;
@@ -404,11 +404,11 @@ export type ManagedCleanupCause = "shutdown" | "start-failure" | "fallback" | "m
 /** Who asked for a child to stop. */
 export type ManagedCleanupRequester = "shutdown" | "manager";
 
-/** A deferred retry trigger for a cleanup request that could not initiate (Â§3.4). */
+/** A deferred retry trigger for a cleanup request that could not initiate (§3.4). */
 export type ManagedCleanupTrigger = "T1" | "T2" | "T3" | "T4";
 
 /**
- * One acquisition of the shared managed start (Â§3.4.1). The handle keeps its
+ * One acquisition of the shared managed start (§3.4.1). The handle keeps its
  * own waiter so the caller can release its share exactly once.
  */
 export interface ManagedStartHandle {
@@ -436,7 +436,7 @@ export interface ManagedStartSnapshot {
    * The promise the manager published for its current start, by identity.
    *
    * `readyPromisePresent` answers "is one published?"; AT3 asks the stronger
-   * question â€” is it the SAME object the record and every caller hold? â€” so the
+   * question — is it the SAME object the record and every caller hold? — so the
    * seam has to expose the promise itself. Test-only, like the rest of this view.
    */
   readonly readyPromise: Promise<string> | null;
@@ -503,10 +503,10 @@ function cleanupRequestKey(request: CleanupRequest): string {
  * and stops it gracefully on shutdown.
  *
  * Readiness is gated on an actual HTTP probe (see `waitForHttpReady`), so the
- * base URL is only ever returned once the server is reachable â€” never merely
+ * base URL is only ever returned once the server is reachable — never merely
  * spawned.
  *
- * Child ownership (Â§3.4): every child the manager spawns is registered in
+ * Child ownership (§3.4): every child the manager spawns is registered in
  * `liveChildren` synchronously at `spawn()`; a start is a reservation in
  * `startRecords`; an attempt is a waiter on that start, never an owner of the
  * child. Every stop is published once per child in `childStops`, and a
@@ -645,7 +645,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
    * Returns the base URL of a running, ready server, starting one if needed.
    *
    * The started child is published as the connection state's managed target
-   * after readiness succeeds and before this resolves (Â§1.9.3). This is the
+   * after readiness succeeds and before this resolves (§1.9.3). This is the
    * manager-owned path: it has no attempt, holds no waiter, and is the only
    * caller allowed to publish without an attempt guard.
    *
@@ -1083,8 +1083,8 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
       );
     }
     // The moment this process became reachable. `waitForHttpReady` proves the
-    // server is LISTENING â€” not that its provider catalogue has finished
-    // loading â€” and the two are seconds apart. Consumers that need the
+    // server is LISTENING — not that its provider catalogue has finished
+    // loading — and the two are seconds apart. Consumers that need the
     // catalogue (rather than just a URL) use this to tell "still starting"
     // from "genuinely empty", instead of guessing with their own heuristic.
     if (this.child === child) this.readyAtMs = Date.now();
@@ -1120,7 +1120,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
-   * Settles one start as fulfilled, exactly once (Â§3.4).
+   * Settles one start as fulfilled, exactly once (§3.4).
    *
    * Separate from {@link settleRejected} rather than one branch on a union: the
    * tests project compiles this file with `strictNullChecks: false`, where
@@ -1139,7 +1139,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
-   * Settles one start as failed, exactly once (Â§3.4). The order is fixed:
+   * Settles one start as failed, exactly once (§3.4). The order is fixed:
    * state, releases, pointer detachment by identity, one cleanup request,
    * identity-guarded binding eviction, then delivery of the outcome.
    */
@@ -1237,7 +1237,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
-   * Exit is per-child and identity-guarded (Â§3.4.1). Pointer nullness is never
+   * Exit is per-child and identity-guarded (§3.4.1). Pointer nullness is never
    * used as a proxy for child identity: a stale child's late exit may reap only
    * itself and must not disturb a newer child's pointers, binding or recovery.
    */
@@ -1339,7 +1339,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
-   * The one decision point for whether a child may be stopped (Â§3.4).
+   * The one decision point for whether a child may be stopped (§3.4).
    *
    * Joining a published stop happens first and is unconditional. Otherwise the
    * three conditions are evaluated; a request that cannot initiate is recorded
@@ -1412,8 +1412,8 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   /**
    * Publishes the one stop promise for a child, before anything is signalled.
    *
-   * Steps 1â€“3 are synchronous and invoke no process API; re-entrant callers
-   * therefore find the published promise and join it (Â§3.4, RC16).
+   * Steps 1–3 are synchronous and invoke no process API; re-entrant callers
+   * therefore find the published promise and join it (§3.4, RC16).
    */
   private stopChild(child: Subprocess): Promise<OpenCodeShutdownResult> {
     const existing = this.childStops.get(child);
@@ -1427,7 +1427,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     this.lifecycleEvent("stop:published");
     // One settlement path for every outcome. A failed stop is reported exactly
     // once with the child's pid, and the published promise always RESOLVES:
-    // a throw and a returned rejection both arrive here as `{ok:false}` (Â§1.9.3.2).
+    // a throw and a returned rejection both arrive here as `{ok:false}` (§1.9.3.2).
     let settled = false;
     const finish = (result: OpenCodeShutdownResult): void => {
       if (settled) return;
@@ -1458,7 +1458,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   /**
    * SIGTERM, a bounded wait, SIGKILL, and a second bounded wait. A stop that
    * cannot confirm termination is reported as such; it never claims the
-   * process is gone (Â§6.5).
+   * process is gone (§6.5).
    */
   protected async runStopSequence(child: Subprocess): Promise<OpenCodeShutdownResult> {
     try {
@@ -1562,7 +1562,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
 
   /**
    * Shutdown step 4's synchronous half: clear the cached binding and copy the
-   * live-child registry before any per-child decision is collected (Â§1.9.3.2).
+   * live-child registry before any per-child decision is collected (§1.9.3.2).
    */
   private clearBindingForShutdown(): void {
     if (this.currentStartId !== null) {
@@ -1606,7 +1606,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
   }
 
   /**
-   * Read-only snapshot of the start/cleanup state (Â§3.4.1). Test-only: no
+   * Read-only snapshot of the start/cleanup state (§3.4.1). Test-only: no
    * production call site exists, and it exposes no mutator.
    */
   protected startStateSnapshot(child?: Subprocess): ManagedStartSnapshot {

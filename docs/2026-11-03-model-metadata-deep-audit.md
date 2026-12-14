@@ -1202,7 +1202,7 @@ Severity: **H** = user-visible wrong behaviour or data loss; **M** = capability 
 | P9 | **M** | There is no validation anywhere that a stored reasoning selection is valid for the selected model — chat, conversation, provider, or scheduler. | `validation.ts:56,560`; `schedulerValidation.ts` (no thinking check) |
 | P10 | **M** | Reasoning encoding now differs in kind: Direct Chat delegates to AI SDK v7 native reasoning, while the Scheduler keeps an inline provider encoder that has diverged. | §1.5 |
 | P11 | **L** | `model_catalog` is mentioned in prose (`capabilityDiscovery.ts:22-27`, `decisions.md:3083-3107`) but does not exist in types, so the documented design and the code disagree. | `capabilityDiscovery.ts:22-27` |
-| P12 | **L** | `ProviderDialog.tsx` and `src/types/index.ts` contain pre-existing mojibake (`â€”`). Unrelated to this work; recorded so it is not mistaken for a regression from it. | `ProviderDialog.tsx:329,530,616` |
+| P12 | **L** | `ProviderDialog.tsx` and `src/types/index.ts` contain pre-existing mojibake (`—`). Unrelated to this work; recorded so it is not mistaken for a regression from it. | `ProviderDialog.tsx:329,530,616` |
 | P13 | **M** | No shared validity rule: the UI's fixed list and the Scheduler's inline encoder can disagree. Toggle-only, effort-only, budget-only, toggle+effort, and toggle+budget models have no defined offered set, and nothing proves every rendered choice is encodable. Direct Chat no longer encodes effort itself. | `DirectChips.tsx:27-32,159`; `JobEditor.tsx:812-818`; `schedulerExecution.ts:199-217` |
 
 ### 8.1 Risks in the proposed direction

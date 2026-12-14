@@ -500,7 +500,7 @@ describe("waitForHttpReady", () => {
   it("resolves when a probe is slower than the poll interval", async () => {
     // During cold start a probe can take longer than `pollMs` to answer. The
     // loop must pace itself with the poll interval yet never *add* that delay
-    // on top of a slow probe â€” otherwise readiness would lag behind the server
+    // on top of a slow probe — otherwise readiness would lag behind the server
     // by one interval per attempt. Here the first probe is deliberately slower
     // than `pollMs`; readiness must still resolve as soon as it answers.
     const port = allocateTestLoopbackPort();
@@ -834,7 +834,7 @@ class FakeOpenCodeServerManager extends OpenCodeServerManager {
  * These managers run a REAL readiness loop: `waitForHttpReady` polls
  * `probeOpenCodeInfo` over the genuine `globalThis.fetch` until
  * `startupTimeoutMs` elapses (5s at `readyPollMs: 5` in the never-serves
- * cases â€” up to a thousand live fetches). Cleanup used to be `stopFake()` as
+ * cases — up to a thousand live fetches). Cleanup used to be `stopFake()` as
  * the last line of each test body, so a FAILING assertion skipped it and the
  * loop kept polling for the rest of the process. Because this file sorts before
  * `web/src/features/opencode/sessionBootstrap.test.ts`, that leaked poll landed

@@ -1,5 +1,5 @@
 /**
- * P2 Direct History Window â€” the production bridge between SQLite's bounded
+ * P2 Direct History Window — the production bridge between SQLite's bounded
  * window and the live assistant-ui Direct runtime.
  *
  * ## Where it plugs in (and why)
@@ -21,7 +21,7 @@
  * `messageRepository` is deliberately NOT used. Upstream documents it as a
  * one-shot seed for threads that have no history adapter ("Persisted threads
  * that already go through `adapters.history` do not need this"), and
- * `useAISDKRuntime` only feeds it while the chat is initially empty â€” so a
+ * `useAISDKRuntime` only feeds it while the chat is initially empty — so a
  * repeatedly-committing window cannot be driven through it, and running both
  * creates two competing history writers.
  *
@@ -42,7 +42,7 @@
  *
  * On anchors: an earlier version of this comment claimed the controller's
  * `anchors` were REQUIRED and "only ever filled from real DOM measurement".
- * That was inaccurate, and the controller's own doc is the correct one â€”
+ * That was inaccurate, and the controller's own doc is the correct one —
  * `anchors` is OPTIONAL, defaults to `{ top: null, bottom: null }`
  * (`windowController.ts:171`), and this module never supplies it. It is carried
  * into `state.protectedRegion`, which nothing reads.
@@ -93,7 +93,7 @@ export type StoredRow = {
  */
 export type RowDecoder = (stored: StoredRow) => { parentId: string | null; message: unknown };
 
-/* â”€â”€ module state (per conversation) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── module state (per conversation) ──────────────────────────────────────── */
 
 type ControllerSlot = {
   /** Assigned immediately after construction; read only once it exists. */
@@ -243,7 +243,7 @@ export function ensureWindowController(
         limit,
       );
       // A row with no stored content cannot be decoded. Dropping it would leave a
-      // hole, which the frozen core treats as a broken window â€” fail-closed by
+      // hole, which the frozen core treats as a broken window — fail-closed by
       // returning the row so the invariant check refuses the commit.
       const decoded: PersistedRow[] = rows.map((row) => {
         if (row.content == null) {
@@ -351,7 +351,7 @@ export function clearAllWindowControllers(): void {
   for (const listener of uiListeners) listener();
 }
 
-/* â”€â”€ UI-facing window state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── UI-facing window state ───────────────────────────────────────────────── */
 
 export type DirectHistoryWindowUi = {
   /** Bumped on every committed navigation, so views can re-read the window. */
@@ -396,8 +396,8 @@ const loadFailures = new Set<string>();
  * ## Why this exists
  *
  * A failed history load earns ONE automatic recovery attempt, recorded
- * module-scoped so the recovery's own runtime restart â€” which REMOUNTS this
- * surface â€” cannot fire a second one. The cost of that record is that it never
+ * module-scoped so the recovery's own runtime restart — which REMOUNTS this
+ * surface — cannot fire a second one. The cost of that record is that it never
  * expires: switching threads does not detach a started thread, so a conversation
  * that failed stayed failed with its budget spent, and coming back to it bought
  * nothing. The transcript simply rendered empty.
@@ -558,7 +558,7 @@ export function useIsHistoryConversationActive(conversationId: string | null): b
  * recovery, and recovery is bounded: a thread whose backend stays unreachable
  * stops being retried once its budget is spent for a visit, and a started thread
  * is never detached, so nothing else would report it. Without a diagnostic the
- * transcript simply renders empty and the cause is undiscoverable â€”
+ * transcript simply renders empty and the cause is undiscoverable —
  * indistinguishable from a conversation that genuinely has no messages. Emitted
  * on the TRANSITION only, so a repeatedly failing load cannot flood the log.
  */
@@ -575,7 +575,7 @@ export function markHistoryLoadFailed(conversationId: string): void {
 
 /**
  * Clear the failure record. Only a successful fetch or an authoritative cache
- * invalidation may do this â€” never the passage of time or a re-render.
+ * invalidation may do this — never the passage of time or a re-render.
  */
 export function clearHistoryLoadFailed(conversationId: string): void {
   // The load SETTLED (succeeded). Released unconditionally, BEFORE the early
@@ -600,7 +600,7 @@ export function isHistoryLoadFailed(conversationId: string | null | undefined): 
  * Conversations a recovery refresh has already been requested for.
  *
  * Module-scoped on purpose. The refresh restarts the thread runtime, which
- * REMOUNTS everything inside it â€” including the component that requested it â€” so
+ * REMOUNTS everything inside it — including the component that requested it — so
  * a `useRef` latch would be recreated as `null` and the request would fire
  * again, producing a second `load()` per entry. This set survives that remount.
  *
@@ -679,8 +679,8 @@ export function isHistoryReloadInFlight(conversationId: string): boolean {
 /**
  * Release the single-flight slot.
  *
- * Both load outcomes pass through this module â€” `markHistoryLoadFailed` from the
- * adapter's catch and `clearHistoryLoadFailed` from its success path â€” so those
+ * Both load outcomes pass through this module — `markHistoryLoadFailed` from the
+ * adapter's catch and `clearHistoryLoadFailed` from its success path — so those
  * are the load-SETTLED boundaries, and releasing there is what makes the latch
  * safe rather than a leak.
  *
@@ -703,7 +703,7 @@ const subscribeUi = (onChange: () => void): (() => void) => {
  *
  * Every call stores a NEW snapshot object, so `useSyncExternalStore` sees a
  * changed reference and subscribers re-render on each publish. The comparison
- * below is not a render guard â€” it decides whether the snapshot is rebuilt from
+ * below is not a render guard — it decides whether the snapshot is rebuilt from
  * `current` or from `next`, and any field left out of it is carried forward from
  * the PREVIOUS value instead of the one just computed. That is why every field
  * this function can emit must appear in the comparison.
@@ -726,7 +726,7 @@ export function publishWindowUi(conversationId: string, controller: WindowContro
     // `current`, so any field left out of the comparison is carried forward from
     // the PREVIOUS value instead of the one just computed. Omit `loadFailed` and a
     // failure that changes nothing else takes this branch and republishes the
-    // stale `loadFailed: false` â€” the recovery would then silently never fire
+    // stale `loadFailed: false` — the recovery would then silently never fire
     // while every other value still read correctly.
     current.loadFailed === next.loadFailed
   ) {
@@ -824,7 +824,7 @@ export function useDirectHistoryWindowUi(conversationId: string | null): DirectH
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-/* â”€â”€ the Direct window hook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── the Direct window hook ───────────────────────────────────────────────── */
 
 /**
  * The message shape `useAISDKChat()` deals in, derived from the public hook
@@ -927,7 +927,7 @@ export function useDirectHistoryWindow(conversationId: string | null): DirectHis
    * This is upstream's paging contract verbatim: the host prepends the previous
    * page and the stable persisted ids keep rendered rows and scroll position in
    * place. Nothing is removed, because the live chat array is the execution
-   * feed, not the loading window â€” the bound belongs to the controller, which
+   * feed, not the loading window — the bound belongs to the controller, which
    * still evicts, and whose window is what every invariant test measures.
    */
   const loadEarlier = useCallback(async () => {
@@ -948,7 +948,7 @@ export function useDirectHistoryWindow(conversationId: string | null): DirectHis
       // Recorded here, at the failure itself, rather than left to the caller: the
       // window is deliberately unchanged, so a paging failure is otherwise
       // indistinguishable from a click that did nothing. The event name is
-      // deliberately distinct from `history.load_failed` â€” that one means the
+      // deliberately distinct from `history.load_failed` — that one means the
       // initial load never arrived and drives the full-reload Retry row, which
       // would be a false claim while messages are already on screen.
       // Currency first: a failure from a controller that no longer owns the

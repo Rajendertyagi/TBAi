@@ -6,7 +6,7 @@ import * as realOpenCodeClient from "@/services/opencode/client.ts";
  * Tests for session termination (V2 interrupt -> remove), the liveness probe,
  * and the RT-001 create/persist window.
  *
- * Isolation: `sessions.ts` reaches the outside world through four seams â€”
+ * Isolation: `sessions.ts` reaches the outside world through four seams —
  * `conversationService` (storage), `opencodeOrphanService` (the durable
  * journal), `openCodeServerManager.ensureBaseUrl` (process ownership) and
  * `createOpenCodeClient` (the official V2 client). All four are stubbed, so no
@@ -336,7 +336,7 @@ describe("terminateOpenCodeSession - interrupt only", () => {
   });
 });
 
-describe("isOpenCodeSessionLive â€” liveness semantics", () => {
+describe("isOpenCodeSessionLive — liveness semantics", () => {
   it("G. reads a healthy V2 response as live", async () => {
     getImpl = async () => ({ id: LIVE_ID });
     expect(await isOpenCodeSessionLive(stubClient, LIVE_ID)).toBe(true);
@@ -399,7 +399,7 @@ describe("isOpenCodeSessionLive â€” liveness semantics", () => {
   });
 });
 
-describe("ensureOpenCodeSession â€” the binding carries the event-stream scope", () => {
+describe("ensureOpenCodeSession — the binding carries the event-stream scope", () => {
   // The browser runtime addresses a session's event stream by its directory: an
   // unscoped `GET /event` is a stub that carries no session events, which is why
   // a finished reply used to appear only after a refresh. The seam therefore has
@@ -490,18 +490,18 @@ describe("ensureOpenCodeSession â€” the binding carries the event-stream sc
 });
 
 /**
- * RT-001 â€” the createâ†’persist window. A successful remote create must never be
+ * RT-001 — the create→persist window. A successful remote create must never be
  * followed by a persistence failure that silently loses TBAi's only handle to
  * the remote session. These cases force `conversationService.update` to fail
  * immediately after a real (mocked) remote create and assert the resulting
- * state â€” no false success, no silent orphan, no unredacted log leak.
+ * state — no false success, no silent orphan, no unredacted log leak.
  *
  * Three-outcome verification: a read that FAILS is "unknown", and the code
  * must NOT treat it as absence. The remote session stays put, an open
  * durable record is written via `opencodeOrphanService`, and the operation
  * still fails.
  */
-describe("ensureOpenCodeSession â€” RT-001 create/persist window", () => {
+describe("ensureOpenCodeSession — RT-001 create/persist window", () => {
   /** A create-path conversation: no stored pointer, so `create` runs. */
   function noPointerConversation(): void {
     conversation = { engine: "opencode", opencodeSessionId: null };
@@ -1122,9 +1122,9 @@ describe("ensureOpenCodeSession â€” RT-001 create/persist window", () => {
 
 /**
  * Legacy external-bound conversations are refused without probing or starting
- * or settle the journal itself â€” those belong to the coordinator.
+ * or settle the journal itself — those belong to the coordinator.
  */
-describe("ensureOpenCodeSession â€” legacy external-bound conversations", () => {
+describe("ensureOpenCodeSession — legacy external-bound conversations", () => {
   it("refuses a legacy remote-bound conversation without probing or starting managed runtime", async () => {
     conversation = {
       engine: "opencode",

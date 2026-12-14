@@ -137,7 +137,7 @@ function ProviderDialog({ mode, provider, open, onOpenChange, onSaved }: Provide
     setSaving(false);
   }, [open, mode, provider]);
 
-  /** Models actually being saved: stored list plus anything still staged â€”
+  /** Models actually being saved: stored list plus anything still staged —
       ticked discovery picks and even unconfirmed manual text (both used to
       be silently dropped on Save). */
   const effectiveModels = (): ModelOption[] => {
@@ -340,8 +340,8 @@ function ProviderDialog({ mode, provider, open, onOpenChange, onSaved }: Provide
    * `form.models`, so the save path needs no extra validation.
    *
    * R1: a number typed here is `configured` by construction, and the stance is
-   * written through `configuredLimit` so it cannot be mistaken for â€” or later
-   * reinterpreted as â€” a figure the provider reported. Unsetting the draft
+   * written through `configuredLimit` so it cannot be mistaken for — or later
+   * reinterpreted as — a figure the provider reported. Unsetting the draft
    * clears the stance with the value; a bare value is never left behind.
    */
   const commitWindow = () => {
@@ -515,7 +515,7 @@ function ProviderDialog({ mode, provider, open, onOpenChange, onSaved }: Provide
                 onClick={() => void handleDiscover()}
                 disabled={discovering}
               >
-                {discovering ? "Findingâ€¦" : "Find models"}
+                {discovering ? "Finding…" : "Find models"}
               </Button>
               {discoverError && <span className="text-xs text-destructive">{discoverError}</span>}
             </div>
@@ -541,7 +541,7 @@ function ProviderDialog({ mode, provider, open, onOpenChange, onSaved }: Provide
                       )}
                       {m.contextWindow ? (
                         <span className="text-xs text-muted-foreground">
-                          Â· {formatContextWindow(m.contextWindow)}
+                          · {formatContextWindow(m.contextWindow)}
                         </span>
                       ) : null}
                     </label>
@@ -649,7 +649,7 @@ function ProviderDialog({ mode, provider, open, onOpenChange, onSaved }: Provide
 
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" onClick={() => void handleTest()} disabled={testing}>
-              {testing ? "Testingâ€¦" : "Test connection"}
+              {testing ? "Testing…" : "Test connection"}
             </Button>
             {testResult && (
               <span className={testResult.ok ? "text-xs text-success" : "text-xs text-destructive"}>

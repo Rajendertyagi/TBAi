@@ -63,7 +63,7 @@ afterEach(() => {
   messageService.deleteByConversation(CONVERSATION);
 });
 
-describe("P2 window slice â€” older direction", () => {
+describe("P2 window slice — older direction", () => {
   beforeEach(async () => {
     await seedChain(["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]);
   });
@@ -188,7 +188,7 @@ describe("P2 window slice â€” older direction", () => {
   });
 });
 
-describe("P2 window slice â€” newer direction", () => {
+describe("P2 window slice — newer direction", () => {
   beforeEach(async () => {
     await seedChain(["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]);
   });
@@ -231,7 +231,7 @@ describe("P2 window slice â€” newer direction", () => {
   });
 });
 
-describe("P2 window slice â€” pagination cannot change the selected branch", () => {
+describe("P2 window slice — pagination cannot change the selected branch", () => {
   it("excludes off-branch siblings from every slice", async () => {
     await seedChain(["m1", "m2", "m3", "m4"]);
     // A sibling of m3: same parent, different id, written AFTER the tip. Because
@@ -321,7 +321,7 @@ describe("P2 window slice â€” pagination cannot change the selected branch"
   });
 });
 
-describe("P2 window slice â€” fail-closed boundaries", () => {
+describe("P2 window slice — fail-closed boundaries", () => {
   it("fails closed on a dangling parent link", async () => {
     await seedChain(["m1", "m2", "m3"]);
     // Detach m2's parent so the walk cannot prove it reached a root.
