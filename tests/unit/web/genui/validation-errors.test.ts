@@ -97,6 +97,77 @@ describe("validationErrors repeat scope", () => {
     expect(validationErrors(spec(elements), { rows: [{ status: "done", name: "" }] })).toEqual([]);
   });
 
+  it("checks a repeat container once, not once per row", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {
+          value: { $state: "/x" },
+          checks: [{ type: "required", message: "Container required" }],
+        },
+        children: ["leaf"],
+        repeat: { statePath: "/rows" },
+      },
+      leaf: { type: "Text", props: {}, children: [] },
+    };
+    const errors = validationErrors(spec(elements), { x: "", rows: [{}, {}, {}] });
+    expect(errors.filter((error) => error === "Container required")).toHaveLength(1);
+  });
+
+  it("validates slot content once, outside the repeated rows", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        slots: { footer: ["foot"] },
+        repeat: { statePath: "/rows" },
+      },
+      leaf: { type: "Text", props: {}, children: [] },
+      foot: {
+        type: "Input",
+        props: {
+          value: { $bindState: "/name" },
+          checks: [{ type: "required", message: "Footer required" }],
+        },
+        children: [],
+      },
+    };
+    const errors = validationErrors(spec(elements), { name: "", rows: [{}, {}, {}] });
+    // The slot renders once; walking it per row would report it three times.
+    expect(errors.filter((error) => error === "Footer required")).toHaveLength(1);
+  });
+
+  it("evaluates a nested repeat's visibility in the enclosing row scope", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["inner"], repeat: { statePath: "/rows" } },
+      inner: {
+        type: "Stack",
+        props: {},
+        children: ["field"],
+        repeat: { statePath: { $item: "sub" } },
+        visible: { $item: "flag", eq: true },
+      },
+      field: {
+        type: "Input",
+        props: {
+          value: { $bindState: "/name" },
+          checks: [{ type: "required", message: "Field required" }],
+        },
+        children: [],
+      },
+    };
+    const errors = validationErrors(spec(elements), {
+      name: "",
+      rows: [
+        { flag: true, sub: [{}] },
+        { flag: false, sub: [{}] },
+      ],
+    });
+    // Only the row whose flag is true renders the inner repeat.
+    expect(errors.filter((error) => error === "Field required")).toHaveLength(1);
+  });
+
   it("validates nested repeat rows against their own item, once each", () => {
     const elements = {
       main: { type: "Stack", props: {}, children: ["group"], repeat: { statePath: "/groups" } },

@@ -163,47 +163,58 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
 
   // One visit per (element, row): a repeated element is validated for each
   // item, never twice for the same one, and a cycle terminates.
+  //
+  // The walk mirrors `ReactiveElementRenderer` + `RepeatChildren`:
+  //  - a repeat container renders ONCE and its own controls are checked at
+  //    the PARENT scope;
+  //  - only `children` render per row (in the row scope);
+  //  - named `slots` render once, OUTSIDE the repeated children scope;
+  //  - the visibility condition is split only at the OUTERMOST repeat; a
+  //    nested repeat evaluates it in the existing row scope.
   const visited = new Set<string>();
-  const walk = (key: string, scope: RowScope | null): void => {
+  const walk = (key: string, scope: RowScope | null, inRepeat: boolean): void => {
     const visitKey = `${key}#${scope?.basePath ?? ""}`;
     if (visited.has(visitKey)) return;
     visited.add(visitKey);
     const element = spec.elements[key];
     if (element === undefined) return;
-    // Hidden conditional sections must not block submission: resolve
-    // `visible` with the SAME semantics the renderer uses, including the
-    // repeat item scope.
-    // A repeat element's condition splits the way the renderer splits it:
-    // the container half is evaluated once, the item filter per row.
-    const children = [...(element.children ?? []), ...Object.values(element.slots ?? {}).flat()];
+    const children = element.children ?? [];
+    const slots = Object.values(element.slots ?? {}).flat();
+
     if (element.repeat) {
-      const { container, itemFilter } = splitRepeatVisibility(element.visible);
+      // Nested repeats inherit the enclosing row scope; only the outermost
+      // splits container vs item filter (the renderer's `repeatScope == null`).
+      const { container, itemFilter } = inRepeat
+        ? { container: element.visible, itemFilter: undefined }
+        : splitRepeatVisibility(element.visible);
       if (!evaluateVisibility(container, visibilityContext(scope))) return;
+      // The container itself renders once, at the parent scope.
+      check(key, element, scope);
+      // Slots are outside the repeated children scope.
+      for (const slot of slots) walk(slot, scope, inRepeat);
       const items = arrayOf(element.repeat.statePath, scope);
-      if (items !== null) {
-        // A repeating element is validated once per ROW it renders, never
-        // once for the container too - the container's checks would read the
-        // parent scope and double-report.
-        items.forEach((item, index) => {
-          const row = { item, basePath: rowBase(element.repeat?.statePath, scope, index) };
-          // The renderer hides a row whose item filter is false: never
-          // validate a field the user cannot see.
-          if (itemFilter !== undefined && !evaluateVisibility(itemFilter, visibilityContext(row))) {
-            return;
-          }
-          check(key, element, row);
-          for (const child of children) walk(child, row);
-        });
+      if (items === null) {
+        for (const child of children) walk(child, scope, inRepeat);
         return;
       }
+      items.forEach((item, index) => {
+        const row = { item, basePath: rowBase(element.repeat?.statePath, scope, index) };
+        // The renderer hides a row whose item filter is false: never
+        // validate a field the user cannot see.
+        if (itemFilter !== undefined && !evaluateVisibility(itemFilter, visibilityContext(row))) {
+          return;
+        }
+        for (const child of children) walk(child, row, true);
+      });
+      return;
     }
-    // Not a repeat: the WHOLE condition applies (both halves), with this
-    // element's scope - a $item condition inside a repeat row still hides it.
+
+    // Not a repeat: the WHOLE condition applies with this element's scope.
     if (!evaluateVisibility(element.visible, visibilityContext(scope))) return;
     check(key, element, scope);
-    for (const child of children) walk(child, scope);
+    for (const child of [...children, ...slots]) walk(child, scope, inRepeat);
   };
-  if (spec.root !== undefined) walk(spec.root, null);
+  if (spec.root !== undefined) walk(spec.root, null, false);
   return errors;
 }
 
