@@ -6,7 +6,7 @@
  * The budget caps the array the renderer sees, BEFORE the first render (a
  * post-render cap would already have mounted them all).
  *
- * Trade-off (plan §10A item 11): legitimate large lists lose rows; the note
+ * Trade-off (plan Â§10A item 11): legitimate large lists lose rows; the note
  * says so and the Raw view keeps the full source.
  */
 
@@ -23,22 +23,6 @@ export interface RepeatBudget {
   readonly spec: Spec;
   /** One note per capped array. */
   readonly notes: readonly RepeatNote[];
-}
-
-function pointerKeys(pointer: string): string[] {
-  return pointer
-    .split("/")
-    .filter((raw) => raw !== "")
-    .map((raw) => raw.replace(/~1/g, "/").replace(/~0/g, "~"));
-}
-
-function readPointer(root: Record<string, unknown>, pointer: string): unknown {
-  let current: unknown = root;
-  for (const key of pointerKeys(pointer)) {
-    if (current === null || typeof current !== "object") return undefined;
-    current = (current as Record<string, unknown>)[key];
-  }
-  return current;
 }
 
 /**
@@ -94,7 +78,8 @@ function repeatItems(
   basePath: string | null,
 ): { items: unknown[]; base: string } | null {
   if (typeof path === "string") {
-    const value = readPointer(state, path);
+    // The OFFICIAL resolver for plain pointers too (array indices via parseInt, its own empty-segment and escape rules).
+    const value = getByPath(state, path);
     return Array.isArray(value) ? { items: value, base: path } : null;
   }
   if (path === null || typeof path !== "object" || basePath === null) return null;
@@ -215,7 +200,8 @@ export function applyRepeatBudget(
   for (const element of Object.values(spec.elements)) {
     const path = element.repeat?.statePath;
     if (path === undefined || typeof path !== "string") continue;
-    const value = readPointer(state, path);
+    // The OFFICIAL resolver for plain pointers too (array indices via parseInt, its own empty-segment and escape rules).
+    const value = getByPath(state, path);
     if (!Array.isArray(value) || value.length <= cap) continue;
     state = writePointer(state, path, value.slice(0, cap));
     notes.push({ path, message: `showing first ${cap} of ${value.length} items` });

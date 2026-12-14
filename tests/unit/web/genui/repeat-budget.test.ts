@@ -332,3 +332,26 @@ it("keeps arrays as arrays on an indexed path and shares untouched branches", ()
   expect(Array.isArray((grid as number[][])[0])).toBe(true);
   expect((grid as number[][])[0]).toHaveLength(2);
 });
+
+it("resolves noncanonical array indices like the official pointer reader", () => {
+  // "00" is index 0 for getByPath (parseInt); the old reader did a string
+  // lookup and saw undefined, so nothing was capped.
+  const result = applyRepeatBudget(spec({ rows: [[1, 2, 3]] }, { statePath: "/rows/00" }), 2);
+  expect((result.spec.state as { rows: number[][] }).rows[0]).toHaveLength(2);
+  expect(result.notes).toHaveLength(1);
+});
+
+it("resolves empty pointer segments like the official reader", () => {
+  const result = applyRepeatBudget(
+    spec({ rows: { "": { items: [1, 2, 3] } } }, { statePath: "/rows//items" }),
+    2,
+  );
+  expect((result.spec.state as { rows: { "": { items: number[] } } }).rows[""].items).toHaveLength(
+    2,
+  );
+});
+
+it("resolves escaped pointer keys", () => {
+  const result = applyRepeatBudget(spec({ "a/b": [1, 2, 3] }, { statePath: "/a~1b" }), 2);
+  expect((result.spec.state as Record<string, number[]>)["a/b"]).toHaveLength(2);
+});
