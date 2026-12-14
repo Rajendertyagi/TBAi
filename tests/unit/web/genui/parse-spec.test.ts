@@ -313,3 +313,20 @@ it("reachability follows named slots", () => {
     expect(state.unused).toContain("orphan");
   }
 });
+
+it("never promotes unvalidated compiler state after a throw", () => {
+  const p = parser();
+  const good = p.push(`${rootPatch}
+${mainPatch}`);
+  expect(good.status).toBe("ready");
+  // The replace moves the root to a missing id; the failing test op throws.
+  const broken = p.push(
+    `${rootPatch}
+${mainPatch}
+{"op":"replace","path":"/root","value":"missing"}
+{"op":"test","path":"/root","value":"main"}`,
+  );
+  expect(broken.status).toBe("invalid");
+  // lastGood is the previous VALIDATED UI, never the half-mutated compiler.
+  if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
+});
