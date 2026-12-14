@@ -181,6 +181,9 @@ function isSalvageable(element: UIElement): boolean {
   // An element with actions or watchers is not a plain display node: restoring
   // it could re-arm an event (including a submit) the model bound earlier.
   if (element.on !== undefined || element.watch !== undefined) return false;
+  // Conditional or repeated nodes are not static display either: their old
+  // condition could show content the current state hides.
+  if (element.visible !== undefined || element.repeat !== undefined) return false;
   return !Object.values(element.props).some(
     (value) =>
       (typeof value === "string" && value.includes("$")) ||
@@ -199,6 +202,9 @@ function mergeLastValid(current: ElementMap, previous: ElementMap | null): Eleme
   for (const [key, element] of Object.entries(current)) {
     const before = previous[key];
     if (before === undefined) continue;
+    // A changed component type is a different component: its old props mean
+    // nothing (a Text's `text` must not leak into a Card).
+    if (before.type !== element.type) continue;
     merged[key] = { ...element, props: { ...before.props, ...element.props } };
   }
   for (const [key, before] of Object.entries(previous)) {
@@ -253,6 +259,8 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
   let lastSource = "";
   let lastGood: Spec | null = null;
   let lastGoodElements: ElementMap | null = null;
+  /** Whether the current push extends the previous source (same stream). */
+  let sameStream = false;
 
   function reset(): void {
     compiler = null;
@@ -271,7 +279,11 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
     dropped: number,
     extraWarnings: readonly GenUIDiagnostic[] = [],
   ): GenUIParseState {
-    const merged = mergeLastValid({ ...spec.elements }, lastGoodElements);
+    // Only a continuation of the same stream reconciles against the previous
+    // tree; a replaced source starts from its own elements.
+    const merged = sameStream
+      ? mergeLastValid({ ...spec.elements }, lastGoodElements)
+      : { ...spec.elements };
     // The cap was checked on the pre-merge spec; restoring salvaged elements
     // can push the final tree back over it, so it is checked again here.
     if (Object.keys(merged).length > caps.maxElements) {
@@ -343,6 +355,11 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
     const appendOnly = lastSource.length > 0 && source.startsWith(lastSource);
     const delta = appendOnly ? source.slice(lastSource.length) : source;
     lastSource = source;
+    // A non-prefix source is a NEW stream, not a replay: its parse must not
+    // MERGE the previous source's elements (prefix extensions - reconnect
+    // replays - stay continuations). `lastGood` itself is kept so a failure
+    // still has something to fall back to.
+    sameStream = appendOnly;
     if (!appendOnly) {
       compiler = null;
       mode = null;

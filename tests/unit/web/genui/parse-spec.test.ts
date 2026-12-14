@@ -249,11 +249,11 @@ describe("prop robustness", () => {
 
   it("does not clear an already valid prop with a later patch", () => {
     const p = parser();
-    p.push(
-      `${rootPatch}\n{"op":"add","path":"/elements/main","value":{"type":"Button","props":{"label":"A"},"children":[]}}`,
-    );
+    const first = `${rootPatch}\n{"op":"add","path":"/elements/main","value":{"type":"Button","props":{"label":"A"},"children":[]}}`;
+    p.push(first);
+    // A continuation of the SAME stream: the merge reconciles against it.
     const later = p.push(
-      `${rootPatch}\n{"op":"replace","path":"/elements/main","value":{"type":"Button","props":{},"children":[]}}`,
+      `${first}\n{"op":"replace","path":"/elements/main","value":{"type":"Button","props":{},"children":[]}}`,
     );
     expect(later.status).toBe("ready");
     if (later.status === "ready") {
@@ -265,11 +265,12 @@ describe("prop robustness", () => {
 
   it("salvages a removed display node but not a form control", () => {
     const p = parser();
-    p.push(
-      `${rootPatch}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["text","input"]}}\n{"op":"add","path":"/elements/text","value":{"type":"Text","props":{}}}\n{"op":"add","path":"/elements/input","value":{"type":"Input","props":{}}}`,
-    );
+    const first = `${rootPatch}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["text","input"]}}\n{"op":"add","path":"/elements/text","value":{"type":"Text","props":{}}}\n{"op":"add","path":"/elements/input","value":{"type":"Input","props":{}}}`;
+    p.push(first);
+    // Same-stream continuation whose elements really disappear: salvage
+    // applies to this stream's own tree.
     const later = p.push(
-      `${rootPatch}\n{"op":"replace","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}`,
+      `${first}\n{"op":"remove","path":"/elements/text"}\n{"op":"remove","path":"/elements/input"}\n{"op":"replace","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}`,
     );
     expect(later.status).toBe("ready");
     if (later.status !== "ready") return;
@@ -329,6 +330,68 @@ ${mainPatch}
   expect(broken.status).toBe("invalid");
   // lastGood is the previous VALIDATED UI, never the half-mutated compiler.
   if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
+});
+
+it("never salvages a conditional, repeated or retyped element", () => {
+  const p = parser();
+  const seed = [
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["vis","rep","child","plain"]}}',
+    '{"op":"add","path":"/elements/vis","value":{"type":"Text","props":{},"visible":{"$state":"/x"}}}',
+    '{"op":"add","path":"/elements/rep","value":{"type":"Text","props":{},"repeat":{"statePath":"/rows"}}}',
+    '{"op":"add","path":"/elements/child","value":{"type":"Text","props":{"text":"hello"}}}',
+    '{"op":"add","path":"/elements/plain","value":{"type":"Text","props":{}}}',
+  ].join("\n");
+  expect(p.push(seed).status).toBe("ready");
+  const state = p.push(
+    `${seed}\n${[
+      '{"op":"remove","path":"/elements/vis"}',
+      '{"op":"remove","path":"/elements/rep"}',
+      '{"op":"remove","path":"/elements/plain"}',
+      '{"op":"replace","path":"/elements/child","value":{"type":"Card","props":{},"children":[]}}',
+    ].join("\n")}`,
+  );
+  expect(state.status).toBe("ready");
+  if (state.status === "ready") {
+    // Only the plain static display node is salvaged.
+    expect(state.spec.elements.plain).toBeDefined();
+    expect(state.spec.elements.vis).toBeUndefined();
+    expect(state.spec.elements.rep).toBeUndefined();
+    // A changed component type keeps none of the old props.
+    expect(state.spec.elements.child?.type).toBe("Card");
+    const childProps = state.spec.elements.child?.props as Record<string, unknown> | undefined;
+    expect(childProps?.text).toBeUndefined();
+  }
+});
+
+it("does not merge last-good into a replaced source, but keeps it on a replay", () => {
+  const first = [
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["ghost"]}}',
+    '{"op":"add","path":"/elements/ghost","value":{"type":"Text","props":{}}}',
+  ].join("\n");
+  const replaced = [
+    '{"op":"add","path":"/root","value":"main2"}',
+    '{"op":"add","path":"/elements/main2","value":{"type":"Card","props":{},"children":[]}}',
+  ].join("\n");
+  const p = parser();
+  expect(p.push(first).status).toBe("ready");
+  // Not a prefix: a new stream - the old elements must not be merged back in.
+  const state = p.push(replaced);
+  expect(state.status).toBe("ready");
+  if (state.status === "ready") {
+    expect(state.spec.elements.ghost).toBeUndefined();
+    expect(state.spec.elements.main2).toBeDefined();
+  }
+  // A prefix extension is a replay/continuation: last-good still merges.
+  const q = parser();
+  expect(q.push(first).status).toBe("ready");
+  const replay = q.push(`${first}\n{"op":"add","path":"/elements/main/props/title","value":"T"}`);
+  expect(replay.status).toBe("ready");
+  if (replay.status === "ready") {
+    expect(replay.spec.elements.ghost).toBeDefined();
+    expect(replay.spec.elements.main?.props.title).toBe("T");
+  }
 });
 
 it("never salvages an element carrying actions or watchers", () => {
