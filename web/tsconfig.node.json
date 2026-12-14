@@ -31,5 +31,5 @@
   // Only the entry point is listed. generate-themes.ts and theme-color.ts
   // enter the program through vite.config.ts's import graph; listing them
   // was only ever required by composite's closed file list (TS6307).
-  "include": ["vite.config.ts"]
+  "include": ["vite.config.ts", "scripts/perf-streamdown-parse.ts"]
 }
