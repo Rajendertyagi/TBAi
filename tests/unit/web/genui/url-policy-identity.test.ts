@@ -33,20 +33,34 @@ describe("GenUI URL policy", () => {
 });
 
 describe("fence identity", () => {
-  it("uses the fence start index", () => {
-    expect(resolveFenceIdentity("before ```spec\n{}``` after", "```spec\n{}```")).toBe("fence:7");
+  it("uses the part key and the fence start index", () => {
+    expect(resolveFenceIdentity("p1", "before ```spec\n{}``` after", "```spec\n{}```")).toBe(
+      "fence:p1:7",
+    );
+  });
+
+  it("namespaces the same offset in different text parts", () => {
+    const text = "```spec\n{}```";
+    // Two text parts in ONE message both start a fence at 0.
+    expect(resolveFenceIdentity("part:0", text, text)).toBe("fence:part:0:0");
+    expect(resolveFenceIdentity("part:1", text, text)).toBe("fence:part:1:0");
+    expect(resolveFenceIdentity("part:0", text, text)).not.toBe(
+      resolveFenceIdentity("part:1", text, text),
+    );
   });
 
   it("refuses to identify identical fences", () => {
     const code = "```spec\n{}```";
-    expect(resolveFenceIdentity(`${code} and ${code}`, code)).toBeNull();
+    expect(resolveFenceIdentity("p1", `${code} and ${code}`, code)).toBeNull();
   });
 
   it("returns null when the fence is not in the text", () => {
-    expect(resolveFenceIdentity("nothing here", "```spec\n{}```")).toBeNull();
+    expect(resolveFenceIdentity("p1", "nothing here", "```spec\n{}```")).toBeNull();
   });
 
   it("tolerates the rendered fence's trailing newline", () => {
-    expect(resolveFenceIdentity("before ```spec\n{}``` after", "```spec\n{}```\n")).toBe("fence:7");
+    expect(resolveFenceIdentity("p1", "before ```spec\n{}``` after", "```spec\n{}```\n")).toBe(
+      "fence:p1:7",
+    );
   });
 });

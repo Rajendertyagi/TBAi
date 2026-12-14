@@ -14,7 +14,7 @@
  */
 
 import { useContext, useEffect, useState, type ComponentType, type FC } from "react";
-import { useMessagePartText } from "@assistant-ui/react";
+import { useAuiState } from "@assistant-ui/react";
 import type { CustomRendererProps } from "streamdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { GenUIReasoningContext } from "@/features/genui/context";
@@ -36,8 +36,17 @@ function loadFence(): Promise<ComponentType<GenUIFenceProps>> {
 
 export const StreamdownGenUIRenderer: FC<CustomRendererProps> = ({ code, isIncomplete }) => {
   const inReasoning = useContext(GenUIReasoningContext);
-  const messageText = useMessagePartText().text;
-  const identity = resolveFenceIdentity(messageText, code);
+  // The text part, narrowed from the current part (useMessagePartText is
+  // deprecated). The part KEY namespaces the fence identity: two text parts in
+  // one message each start their own fence numbering.
+  const messageText = useAuiState((s) => (s.part.type === "text" ? s.part.text : ""));
+  const partKey = useAuiState((s) => {
+    if (s.part.type !== "text") return "part:0";
+    if (s.part.id !== undefined) return s.part.id;
+    const index = s.message.parts.findIndex((part) => part === s.part);
+    return `part:${index < 0 ? 0 : index}`;
+  });
+  const identity = resolveFenceIdentity(partKey, messageText, code);
   const [Fence, setFence] = useState<ComponentType<GenUIFenceProps> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
