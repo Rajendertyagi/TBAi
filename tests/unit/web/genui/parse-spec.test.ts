@@ -92,6 +92,17 @@ describe("incremental streaming", () => {
     if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
   });
 
+  it("recognizes a patch line whose first member is not op", () => {
+    const p = parser();
+    // Member order is not significant: a FIRST chunk starting with path must
+    // stay undecided, not latch the whole fence into JSON mode.
+    expect(p.push('{"path":"/root","op').status).toBe("empty");
+    const done = p.push(
+      '{"path":"/root","op":"add","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}',
+    );
+    expect(done.status).toBe("ready");
+  });
+
   it("buffers a mid-line delta and applies it exactly once (no invalid flash)", () => {
     const p = parser();
     const mainStart = '{"op":"add","path":"/elements/main","value":{"type":"Car';

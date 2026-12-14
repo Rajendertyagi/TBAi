@@ -19,6 +19,26 @@ function spec(elements: Record<string, unknown>): Spec {
   return { root: "main", elements } as never;
 }
 
+describe("validationErrors unknown checks", () => {
+  it("refuses an unknown check type instead of failing open", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["email"] },
+      email: {
+        type: "Input",
+        props: {
+          value: { $bindState: "/email" },
+          checks: [{ type: "requred", message: "typo" }],
+        },
+        children: [],
+      },
+    };
+    // Upstream returns valid:true for an unknown name; a typo must not pass.
+    expect(validationErrors(spec(elements), { email: "a@b.c" })).toContain(
+      'email: unknown validation check "requred"',
+    );
+  });
+});
+
 describe("validationErrors repeat scope", () => {
   it("validates a repeated row against its own item", () => {
     const elements = {

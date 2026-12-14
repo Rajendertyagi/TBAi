@@ -113,10 +113,33 @@ function isCompleteJsonObject(text: string): boolean {
  * Only used before the mode is latched: `{"op` is a prefix of the patch
  * header, while `{not json` is not and must be reported as invalid JSON.
  */
+/** Members an RFC 6902 patch operation may carry. */
+const PATCH_MEMBERS = new Set(["op", "path", "value", "from"]);
+
 function couldBecomePatchLine(text: string): boolean {
   const compact = text.trim().replace(/\s+/g, "");
-  const header = '{"op"';
-  return header.startsWith(compact) || compact.startsWith(header);
+  // A patch line is a JSON object; anything else is not one yet.
+  if (!compact.startsWith("{")) return false;
+  // Member ORDER is not significant: `{"path":...` is a patch as much as
+  // `{"op":...`. A completed member with an unknown key rules the line out.
+  for (const match of compact.matchAll(/"((?:[^"\\]|\\.)*)"\s*:/g)) {
+    if (!PATCH_MEMBERS.has(match[1] ?? "")) return false;
+  }
+  // Each member slot (after `{` or a comma) must start with a key - or a key
+  // prefix - from the allowed set. This keeps `{not json` from latching.
+  const segments = compact.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  for (const [index, segment] of segments.entries()) {
+    const body = index === 0 ? segment.slice(1) : segment;
+    if (body === "" || body === "}") continue;
+    if (!body.startsWith('"')) return false;
+    const quoted = /^"((?:[^"\\]|\\.)*)("?)/.exec(body);
+    const name = quoted?.[1] ?? "";
+    const closed = quoted?.[2] === '"';
+    if (closed ? !PATCH_MEMBERS.has(name) : ![...PATCH_MEMBERS].some((m) => m.startsWith(name))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** One raw element as a typed UI element, or null when its shape is unusable. */

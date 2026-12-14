@@ -9,6 +9,7 @@
  */
 import type { AssistantClient } from "@assistant-ui/react";
 import {
+  builtInValidationFunctions,
   evaluateVisibility,
   getByPath,
   runValidationCheck,
@@ -140,6 +141,13 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
       if (candidate === null || typeof candidate !== "object") continue;
       const checkDef = candidate as Record<string, unknown>;
       if (typeof checkDef.type !== "string") continue;
+      // Upstream returns valid:true for a check name it does not know - a typo
+      // ("requred") would silently bypass validation. This fence registers no
+      // custom validators, so anything outside the built-ins is a spec error.
+      if (!Object.hasOwn(builtInValidationFunctions, checkDef.type)) {
+        errors.push(`${key}: unknown validation check "${checkDef.type}"`);
+        continue;
+      }
       // `enabled` is a VisibilityCondition (the SAME type as `visible`), so a
       // state expression like { $state: "/strict", eq: true } is resolved by
       // the visibility evaluator - never by truthiness or resolveDynamicValue.
