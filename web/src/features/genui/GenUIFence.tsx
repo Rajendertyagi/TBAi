@@ -408,8 +408,15 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         const text = typeof params?.text === "string" ? params.text : "";
         if (text === "") return;
         const label = typeof params?.label === "string" ? params.label : "Copied to clipboard";
+        // Branch on the API FIRST: `await undefined` would report success
+        // when there is no clipboard at all.
+        const clipboard = navigator.clipboard;
+        if (clipboard === undefined) {
+          toast.error("The clipboard is not available");
+          return;
+        }
         try {
-          await navigator.clipboard?.writeText(text);
+          await clipboard.writeText(text);
           toast.success(label);
         } catch {
           toast.error("Could not copy to the clipboard");
@@ -438,11 +445,19 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         else toast(message);
       },
       downloadFile: async (params: Record<string, unknown> | undefined) => {
-        const filename =
-          typeof params?.filename === "string" && params.filename.trim() !== ""
-            ? params.filename.trim()
-            : "download.txt";
-        const content = typeof params?.content === "string" ? params.content : "";
+        const rawName = typeof params?.filename === "string" ? params.filename.trim() : "";
+        // A download name is not a path: separators and control characters
+        // would be interpreted by the OS.
+        const safe = [...rawName]
+          .map((char) => ((char.codePointAt(0) ?? 0) < 0x20 ? "_" : char))
+          .join("")
+          .replace(/[\\/:*?"<>|]/g, "_");
+        const filename = rawName === "" ? "download.txt" : safe;
+        if (typeof params?.content !== "string") {
+          toast.error("That download has no text content");
+          return;
+        }
+        const content = params.content;
         const mime =
           params?.mimeType === "text/csv" || params?.mimeType === "application/json"
             ? params.mimeType
