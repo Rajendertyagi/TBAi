@@ -169,20 +169,23 @@ stripped with a disclosed reason.
 
 Media policy:
 
-- **Keep the image allowlist (do NOT relax `urlPolicy.ts` to arbitrary
-  hosts).** The existing ADR stands: remote images are passive tracking
-  beacons, so `MARKDOWN_IMAGE_HOSTS` stays default-deny and `Image`/`Avatar`
-  render `https://` only from allowlisted hosts. `Link` stays routed through
+- **Allow ordinary `https://` media (maintainer decision, 2026-12-14,
+  superseding the earlier allowlist correction).** `Image` and `Avatar` accept
+  standard `https://` URLs so generated cards with normal web images render;
+  `MARKDOWN_IMAGE_HOSTS` is no longer the gate for them. The beacon risk the
+  earlier audit raised is accepted and mitigated: render with
+  `referrerPolicy="no-referrer"` and `loading="lazy"`, and `data:`/`blob:`/
+  relative sources stay blocked. `Link` stays routed through
   `openExternalUrl`, so a click can never hijack the Tauri webview.
 
 Fixes that must ship WITH those changes (each has its own failure mode):
 
 - **Tauri CSP** (`src-tauri/tauri.conf.json:34`): `img-src` is currently
-  `'self' data: blob:` with no `https:`. When an image host is approved, add the
-  EXACT approved hosts to `img-src` (e.g. `https://cdn.example.com`) - never a
-  bare `https:` scheme, which would permit every HTTPS host at the CSP layer and
-  no longer match the application allowlist. Keep `MARKDOWN_IMAGE_HOSTS` and
-  the CSP host list identical, and change both together.
+  `'self' data: blob:` with no `https:`. Add `https:` to `img-src` alongside the
+  media policy above (maintainer decision, 2026-12-14) - without it the relaxed
+  policy would pass in browser/Playwright dev and silently break in the
+  packaged Tauri app. `data:` and `blob:` keep their current entries;
+  `connect-src`/`script-src` are untouched.
 - **Custom-component prop discovery** (`src/shared/genui/catalog.ts:183`):
   `genUiComponentPropNames` iterates `shadcnComponentDefinitions` instead of
   `catalogComponentDefinitions`, so Charts, `Metric`, `CodeSnippet` and
