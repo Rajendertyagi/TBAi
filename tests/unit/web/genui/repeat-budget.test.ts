@@ -38,6 +38,86 @@ describe("applyRepeatBudget", () => {
   });
 });
 
+describe("aggregate rendered-node budget", () => {
+  const MAX = 500;
+  /** Stack root repeating `rows`, each row repeating its own `sub` array. */
+  function nestedSpec(rows: Array<{ sub: number[] }>): Spec {
+    return {
+      root: "main",
+      elements: {
+        main: { type: "Stack", props: {}, children: ["row"], repeat: { statePath: "/rows" } },
+        row: {
+          type: "Stack",
+          props: {},
+          children: ["leaf"],
+          repeat: { statePath: { $item: "sub" } },
+        },
+        leaf: { type: "Text", props: { text: "x" } },
+      },
+      state: { rows },
+    };
+  }
+  const manyRows = (count: number) =>
+    Array.from({ length: count }, () => ({ sub: Array.from({ length: 10 }, (_, i) => i) }));
+
+  it("caps nested expansions under one aggregate budget", () => {
+    const result = applyRepeatBudget(nestedSpec(manyRows(500)), 50, MAX);
+    const rows = (result.spec.state as { rows: unknown[] }).rows;
+    // Per array first: 50 rows. Then the aggregate: each row expands to 11
+    // instances (row + 10 leaves), so only 45 rows fit in 500.
+    expect(rows.length).toBe(Math.floor(MAX / 11));
+    expect(result.notes.some((note) => note.path === "/rows")).toBe(true);
+  });
+
+  it("shares one budget across sibling repeats", () => {
+    const specTwo: Spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", props: {}, children: ["a", "b"] },
+        a: { type: "Stack", props: {}, children: ["aLeaf"], repeat: { statePath: "/a" } },
+        aLeaf: { type: "Text", props: { text: "a" } },
+        b: { type: "Stack", props: {}, children: ["bLeaf"], repeat: { statePath: "/b" } },
+        bLeaf: { type: "Text", props: { text: "b" } },
+      },
+      state: { a: Array.from({ length: 100 }, () => 0), b: Array.from({ length: 100 }, () => 0) },
+    };
+    // Each item costs one leaf instance. 150 fits first repeat (100) plus 50
+    // of the second - the budget is shared, not per array.
+    const result = applyRepeatBudget(specTwo, 1000, 150);
+    const state = result.spec.state as { a: unknown[]; b: unknown[] };
+    expect(state.a.length).toBe(100);
+    expect(state.b.length).toBe(50);
+    expect(result.notes.map((note) => note.path)).toEqual(["/b"]);
+  });
+
+  it("counts an item-scoped path inside its parent (no write of its own)", () => {
+    const result = applyRepeatBudget(nestedSpec(manyRows(30)), 50, MAX);
+    const rows = (result.spec.state as { rows: unknown[] }).rows;
+    // 30 rows x 11 instances = 330 < 500: nothing is cut.
+    expect(rows.length).toBe(30);
+    expect(result.notes).toEqual([]);
+    // The $item array is never rewritten (it lives per row), so no note can
+    // name it - the parent budget is what bounds it.
+    expect(result.notes.some((note) => note.path.includes("sub"))).toBe(false);
+  });
+
+  it("shrinks the kept count when the array grows after mount", () => {
+    const smaller = applyRepeatBudget(nestedSpec(manyRows(100)), 50, MAX);
+    const larger = applyRepeatBudget(nestedSpec(manyRows(500)), 50, MAX);
+    const keepOf = (result: ReturnType<typeof applyRepeatBudget>) =>
+      (result.spec.state as { rows: unknown[] }).rows.length;
+    expect(keepOf(larger)).toBeLessThanOrEqual(keepOf(smaller));
+  });
+
+  it("keeps untouched branches by identity", () => {
+    const meta = { id: "m1" };
+    const source = { rows: manyRows(500), meta };
+    const specSource: Spec = { ...nestedSpec(source.rows), state: source };
+    const result = applyRepeatBudget(specSource, 50, MAX);
+    expect((result.spec.state as { meta: unknown }).meta).toBe(meta);
+  });
+});
+
 it("keeps arrays as arrays on an indexed path and shares untouched branches", () => {
   const groups = [{ items: Array.from({ length: 500 }, (_, i) => i), meta: { id: "g1" } }];
   const source = { groups };

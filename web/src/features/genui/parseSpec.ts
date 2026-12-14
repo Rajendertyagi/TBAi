@@ -401,10 +401,20 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
       // A failing RFC 6902 test op (or any library throw on model JSON) is a
       // parse failure, never a render crash - the boundary is Phase 3.
       //
-      // NEVER promote recovered compiler state here: the compiler may hold a
-      // root replaced to a missing id or mutations applied before the throw,
-      // and the root/cap/known-type checks have not run on it. The previous
-      // VALIDATED lastGood is the honest answer.
+      // The compiler may hold a root replaced to a missing id or mutations
+      // applied before the throw, so its result is never promoted unchecked.
+      // It becomes last-good only when it passes the SAME structural checks a
+      // normal result does (root present, element cap, known types); otherwise
+      // the previous validated lastGood stands.
+      const recovered = compiler === null ? null : toSpec(compiler.getResult());
+      if (recovered !== null) {
+        const withinCap = Object.keys(recovered.elements).length <= caps.maxElements;
+        const rootExists = recovered.elements[recovered.root] !== undefined;
+        const typesKnown =
+          knownTypes === undefined ||
+          Object.values(recovered.elements).every((element) => knownTypes.has(element.type));
+        if (withinCap && rootExists && typesKnown) lastGood = recovered;
+      }
       return invalid([
         {
           code: "invalid-patch",

@@ -10,7 +10,7 @@
  * says so and the Raw view keeps the full source.
  */
 
-import type { Spec } from "@json-render/core";
+import type { Spec, UIElement } from "@json-render/core";
 import { immutableSetByPath } from "@json-render/core/store-utils";
 
 export interface RepeatNote {
@@ -73,7 +73,98 @@ function writePointer(
  * @param cap Maximum items one `repeat` may mount.
  * @returns The budgeted spec (structurally shared copy) and one note per capped array.
  */
-export function applyRepeatBudget(spec: Spec, cap: number): RepeatBudget {
+/** Every child key of one element: positional children plus named slots. */
+function childrenOf(element: UIElement | undefined): string[] {
+  if (element === undefined) return [];
+  return [...(element.children ?? []), ...Object.values(element.slots ?? {}).flat()];
+}
+
+/**
+ * Resolves a repeat's array for one item scope: a plain state pointer, or an
+ * item-relative `{ $item: "field" }`, which is the VALUE at that field of the
+ * enclosing item (the array itself, not a pointer).
+ */
+function arrayAt(
+  state: Record<string, unknown>,
+  path: unknown,
+  itemScope: Record<string, unknown> | null,
+): unknown[] | null {
+  if (typeof path === "string") {
+    const value = readPointer(state, path);
+    return Array.isArray(value) ? value : null;
+  }
+  if (path === null || typeof path !== "object") return null;
+  const field = (path as { $item?: unknown }).$item;
+  if (typeof field !== "string" || itemScope === null) return null;
+  const value = itemScope[field];
+  return Array.isArray(value) ? value : null;
+}
+
+const MAX_WALK_DEPTH = 64;
+
+/**
+ * Element instances one element contributes, with its own repeat expanded.
+ * `repeat` mounts every item, so a nested repeat multiplies.
+ */
+function instancesUnder(
+  spec: Spec,
+  state: Record<string, unknown>,
+  key: string,
+  itemScope: Record<string, unknown> | null,
+  depth: number,
+): number {
+  if (depth > MAX_WALK_DEPTH) return 0;
+  const element = spec.elements[key];
+  if (element === undefined) return 0;
+  return 1 + instancesUnderChildren(spec, state, element, itemScope, depth);
+}
+
+/** Element instances rendered UNDER one element (its repeat expanded). */
+function instancesUnderChildren(
+  spec: Spec,
+  state: Record<string, unknown>,
+  element: UIElement,
+  itemScope: Record<string, unknown> | null,
+  depth: number,
+): number {
+  if (depth > MAX_WALK_DEPTH) return 0;
+  const children = childrenOf(element);
+  const items = element.repeat ? arrayAt(state, element.repeat.statePath, itemScope) : null;
+  if (items !== null && items.length > 0) {
+    let total = 0;
+    for (const item of items) {
+      const scope =
+        item !== null && typeof item === "object" ? (item as Record<string, unknown>) : null;
+      for (const child of children) total += instancesUnder(spec, state, child, scope, depth + 1);
+    }
+    return total;
+  }
+  let total = 0;
+  for (const child of children) total += instancesUnder(spec, state, child, itemScope, depth + 1);
+  return total;
+}
+
+/**
+ * Caps every repeated state array to `cap` items AND the whole spec to an
+ * aggregate rendered-node budget.
+ *
+ * The aggregate pass walks repeats outermost-first in document order. For
+ * each one it counts the element instances its expansion mounts (nested
+ * repeats multiply; `$item` paths resolve inside each parent item), charges
+ * them against `maxRenderedNodes`, and truncates the backing array to what
+ * still fits. A nested `$item` repeat needs no write of its own: its cost was
+ * already charged inside its parent, so truncating the parent bounds it too.
+ *
+ * @param spec The parsed spec.
+ * @param cap Maximum items one `repeat` may mount.
+ * @param maxRenderedNodes Aggregate element-instance budget for all repeats.
+ * @returns The budgeted spec (structurally shared copy) and one note per capped array.
+ */
+export function applyRepeatBudget(
+  spec: Spec,
+  cap: number,
+  maxRenderedNodes = Number.POSITIVE_INFINITY,
+): RepeatBudget {
   let state: Record<string, unknown> = { ...((spec.state ?? {}) as Record<string, unknown>) };
   const notes: RepeatNote[] = [];
   for (const element of Object.values(spec.elements)) {
@@ -84,6 +175,38 @@ export function applyRepeatBudget(spec: Spec, cap: number): RepeatBudget {
     state = writePointer(state, path, value.slice(0, cap));
     notes.push({ path, message: `showing first ${cap} of ${value.length} items` });
   }
+
+  // Aggregate budget, outermost repeat first, siblings in document order.
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const visit = (key: string): void => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    order.push(key);
+    for (const child of childrenOf(spec.elements[key])) visit(child);
+  };
+  if (spec.root !== undefined) visit(spec.root);
+
+  let remaining = maxRenderedNodes;
+  for (const key of order) {
+    const element = spec.elements[key];
+    const path = element?.repeat?.statePath;
+    if (element === undefined || path === undefined || typeof path !== "string") continue;
+    const items = arrayAt(state, path, null);
+    if (items === null || items.length === 0) continue;
+    // Cost of this whole repeat subtree when fully expanded.
+    const expanded = instancesUnder(spec, state, key, null, 0);
+    const cost = Math.max(1, expanded - 1);
+    const perItem = cost / items.length;
+    if (perItem <= 0) continue;
+    const fits = Number.isFinite(remaining) ? Math.floor(remaining / perItem) : items.length;
+    const keep = Math.min(items.length, Math.max(0, fits));
+    remaining -= keep * perItem;
+    if (keep >= items.length) continue;
+    state = writePointer(state, path, items.slice(0, keep));
+    notes.push({ path, message: `showing first ${keep} of ${items.length} items` });
+  }
+
   if (notes.length === 0) return { spec, notes };
   return { spec: { ...spec, state }, notes };
 }

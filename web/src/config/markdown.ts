@@ -42,6 +42,17 @@ export const GENUI_MAX_ELEMENTS = 300;
 export const GENUI_MAX_REPEAT_ITEMS = 50;
 
 /**
+ * Aggregate element-instance budget for repeated content in one spec.
+ *
+ * Each `repeat` mounts every item and repeats nest, so the per-array cap alone
+ * is not a bound: 50 items x 50 items is 2,500 mounts. This is the global
+ * ceiling across all repeats in a block. 500 rendered instances is already
+ * beyond a readable chat block, so cutting there loses nothing a reader would
+ * scroll through, and the Raw view keeps the full source.
+ */
+export const GENUI_MAX_RENDERED_NODES = 500;
+
+/**
  * How many per-block GenUI state stores are kept.
  *
  * A virtualized remount restores form state from this bounded in-memory LRU;

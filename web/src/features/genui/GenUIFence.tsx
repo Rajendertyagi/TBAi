@@ -24,11 +24,12 @@ import {
   type ReactNode,
 } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { autoFixSpec, validateSpec } from "@json-render/core";
+import { autoFixSpec, getByPath, validateSpec } from "@json-render/core";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
 import {
   GENUI_MAX_ELEMENTS,
+  GENUI_MAX_RENDERED_NODES,
   GENUI_MAX_REPEAT_ITEMS,
   GENUI_MAX_SOURCE_CHARS,
   GENUI_STATE_LRU_SIZE,
@@ -172,7 +173,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     parsed.status === "ready" ? parsed.spec : parsed.status === "invalid" ? parsed.lastGood : null;
   // Bounded BEFORE the first render: `repeat` mounts every item of its array.
   const budgeted = useMemo(
-    () => (spec === null ? null : applyRepeatBudget(spec, GENUI_MAX_REPEAT_ITEMS)),
+    () =>
+      spec === null
+        ? null
+        : applyRepeatBudget(spec, GENUI_MAX_REPEAT_ITEMS, GENUI_MAX_RENDERED_NODES),
     [spec],
   );
   const renderSpec = budgeted?.spec ?? spec;
@@ -385,20 +389,27 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   );
 
   // `pushState` can grow a repeated array after mount: re-apply the budget to
-  // the live store (the plan accepts losing rows; Raw keeps the source).
+  // the live store (the plan accepts losing rows; Raw keeps the source). The
+  // aggregate budget runs too, so nested/sibling growth cannot exceed it.
   useEffect(() => {
     if (storeEntry === null || spec === null) return;
     const enforce = (): void => {
-      for (const element of Object.values(spec.elements)) {
-        const path = element.repeat?.statePath;
-        if (path === undefined || typeof path !== "string") continue;
-        const value = storeEntry.store.get(path);
-        if (Array.isArray(value) && value.length > GENUI_MAX_REPEAT_ITEMS) {
-          storeEntry.store.set(path, value.slice(0, GENUI_MAX_REPEAT_ITEMS));
-          // The view is capped: say so, with the real total.
-          setLiveRepeatNote(`showing first ${GENUI_MAX_REPEAT_ITEMS} of ${value.length} items`);
-        }
+      const live = {
+        ...spec,
+        state: storeEntry.store.getSnapshot() as Record<string, unknown>,
+      };
+      const { spec: budgeted, notes } = applyRepeatBudget(
+        live,
+        GENUI_MAX_REPEAT_ITEMS,
+        GENUI_MAX_RENDERED_NODES,
+      );
+      const budgetedState = budgeted.state as Record<string, unknown> | undefined;
+      if (budgetedState === undefined) return;
+      for (const note of notes) {
+        const next = getByPath(budgetedState, note.path);
+        if (Array.isArray(next)) storeEntry.store.set(note.path, next);
       }
+      if (notes.length > 0) setLiveRepeatNote(notes.map((note) => note.message).join(" · "));
     };
     enforce();
     return storeEntry.store.subscribe(enforce);
