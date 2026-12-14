@@ -173,9 +173,10 @@ Media policy:
   superseding the earlier allowlist correction).** `Image` and `Avatar` accept
   standard `https://` URLs so generated cards with normal web images render;
   `MARKDOWN_IMAGE_HOSTS` is no longer the gate for them. The beacon risk the
-  earlier audit raised is accepted and mitigated: render with
-  `referrerPolicy="no-referrer"` and `loading="lazy"`, and `data:`/`blob:`/
-  relative sources stay blocked. `Link` stays routed through
+  earlier audit raised is accepted: `@json-render/shadcn`'s Image forwards no
+  arbitrary img attributes, so a `referrerPolicy` cannot be applied at that
+  layer (recorded, not silently assumed); `data:`/`blob:`/`http:`/relative
+  sources and URLs with credentials stay blocked. `Link` stays routed through
   `openExternalUrl`, so a click can never hijack the Tauri webview.
 
 Fixes that must ship WITH those changes (each has its own failure mode):
