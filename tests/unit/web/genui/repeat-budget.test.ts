@@ -241,6 +241,26 @@ describe("aggregate rendered-node budget", () => {
     expect((roomy.spec.state as { rows: unknown[] }).rows).toHaveLength(1);
   });
 
+  it("counts a shared child once per occurrence (same-row diamond)", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["row"] },
+      row: { type: "Stack", props: {}, children: ["leaf", "leaf"], repeat: { statePath: "/rows" } },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const diamond = {
+      root: "main",
+      elements,
+      state: { rows: [{}] },
+    } as unknown as Spec;
+    // The row renders the SAME leaf twice: its children cost 2, not 1.
+    expect((applyRepeatBudget(diamond, 50, 2).spec.state as { rows: unknown[] }).rows).toHaveLength(
+      1,
+    );
+    expect((applyRepeatBudget(diamond, 50, 1).spec.state as { rows: unknown[] }).rows).toHaveLength(
+      0,
+    );
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };

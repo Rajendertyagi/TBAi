@@ -266,17 +266,28 @@ export function applyRepeatBudget(
 
   // Only OUTERMOST repeats are processed: a nested repeat's cost is inside
   // its ancestor's row price, so truncating the ancestor bounds it too.
-  const seen = new Set<string>();
+  //
+  // The guard is an ANCESTOR STACK, not a global seen set: a shared element
+  // reachable from two branches is a DAG edge the renderer mounts twice (and
+  // the pricing above already counts per occurrence), so only a cycle - the
+  // same key under itself - is cut. A repeat's array is truncated once.
+  const processed = new Set<string>();
+  const stack = new Set<string>();
   const visit = (key: string): void => {
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (stack.has(key)) return;
+    stack.add(key);
     const element = spec.elements[key];
-    if (element === undefined) return;
-    if (element.repeat) {
-      processRepeat(key);
-      return;
+    if (element !== undefined) {
+      if (element.repeat) {
+        if (!processed.has(key)) {
+          processed.add(key);
+          processRepeat(key);
+        }
+      } else {
+        for (const child of childrenOf(element)) visit(child);
+      }
     }
-    for (const child of childrenOf(element)) visit(child);
+    stack.delete(key);
   };
   if (spec.root !== undefined) visit(spec.root);
 
