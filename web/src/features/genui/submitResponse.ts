@@ -9,10 +9,12 @@
  */
 import type { AssistantClient } from "@assistant-ui/react";
 import {
+  evaluateVisibility,
   runValidationCheck,
   type Spec,
   type StateModel,
   type ValidationCheck,
+  type VisibilityCondition,
 } from "@json-render/core";
 
 /** What the fence shows about the last submit. */
@@ -80,6 +82,9 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
         stateModel,
       );
   for (const [key, element] of Object.entries(spec.elements)) {
+    // Hidden conditional sections must not block submission: resolve
+    // `visible` with the SAME semantics the renderer uses.
+    if (!evaluateVisibility(element.visible, { stateModel })) continue;
     const checks = element.props.checks;
     if (!Array.isArray(checks) || checks.length === 0) continue;
     const expression = element.props.value ?? element.props.checked;
@@ -105,10 +110,11 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
       if (candidate === null || typeof candidate !== "object") continue;
       const check = candidate as Record<string, unknown>;
       if (typeof check.type !== "string") continue;
-      // `enabled` visibility (when present) is honoured cheaply: a disabled
-      // check is not run.
-      const enabled = check.enabled;
-      if (enabled !== undefined && enabled !== true) continue;
+      // `enabled` is a VisibilityCondition (the SAME type as `visible`), so a
+      // state expression like { $state: "/strict", eq: true } is resolved by
+      // the visibility evaluator - never by truthiness or resolveDynamicValue.
+      const enabled = check.enabled as VisibilityCondition | undefined;
+      if (enabled !== undefined && !evaluateVisibility(enabled, { stateModel })) continue;
       const validationCheck: ValidationCheck = {
         type: check.type,
         message: typeof check.message === "string" ? check.message : check.type,
