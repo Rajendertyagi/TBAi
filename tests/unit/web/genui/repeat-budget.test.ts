@@ -413,6 +413,51 @@ describe("aggregate rendered-node budget", () => {
     expect((result.spec.state as { rows: unknown[] }).rows).toHaveLength(30);
   });
 
+  it("counts a shared repeat's slot content once per reference", () => {
+    const elements = {
+      root: { type: "Stack", props: {}, children: ["p0", "p1"] },
+      p0: { type: "Stack", props: {}, children: ["outer"] },
+      p1: { type: "Stack", props: {}, children: ["outer"] },
+      // Zero rows: the slot is the only content, and it renders once per
+      // reference to the container.
+      outer: {
+        type: "Stack",
+        props: {},
+        children: [],
+        slots: { footer: ["slotRow"] },
+        repeat: { statePath: "/rows" },
+      },
+      slotRow: {
+        type: "Stack",
+        props: {},
+        children: ["inner"],
+        repeat: { statePath: "/slotRows" },
+      },
+      inner: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        repeat: { statePath: { $item: "sub" } },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const shared = {
+      root: "root",
+      elements,
+      state: {
+        rows: [],
+        slotRows: Array.from({ length: 50 }, () => ({
+          sub: Array.from({ length: 50 }, () => 0),
+        })),
+      },
+    } as unknown as Spec;
+    const result = applyRepeatBudget(shared, 50, 500);
+    const slotRows = (result.spec.state as { slotRows: unknown[] }).slotRows;
+    // Two mounts x 51 instances per row: floor(500 / (2 * 51)) = 4 rows.
+    // Counting the shared slot once would keep 9 (2 x 9 x 51 = 918 > 500).
+    expect(slotRows).toHaveLength(4);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };

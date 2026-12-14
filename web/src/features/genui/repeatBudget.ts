@@ -250,20 +250,32 @@ export function applyRepeatBudget(
   // is still written once. Bounded: a multiplier above the reference cap is
   // clamped (a spec that extreme is truncated to nothing anyway).
   const MAX_REFERENCES = 1000;
+  /** Bound on walk steps: the counts saturate, so deeper work proves nothing. */
+  const MAX_COUNT_STEPS = 100_000;
   const occurrences = new Map<string, number>();
-  const counted = new Set<string>();
+  // An ANCESTOR STACK cuts cycles only: a shared element reached from two
+  // branches is a DAG edge the renderer mounts twice, so it must count twice.
+  const ancestors = new Set<string>();
+  let steps = 0;
   const countReferences = (key: string, multiplier: number, depth: number): void => {
-    if (depth > MAX_WALK_DEPTH) return;
+    if (depth > MAX_WALK_DEPTH || steps >= MAX_COUNT_STEPS || ancestors.has(key)) return;
+    steps += 1;
     const capped = Math.min(multiplier, MAX_REFERENCES);
     occurrences.set(key, Math.min(MAX_REFERENCES, (occurrences.get(key) ?? 0) + capped));
     const element = spec.elements[key];
     if (element === undefined) return;
-    const visitKey = `${key}#${capped}`;
-    if (counted.has(visitKey)) return;
-    counted.add(visitKey);
+    ancestors.add(key);
     const items = element.repeat ? repeatItems(state, element.repeat.statePath, null) : null;
-    const next = items !== null ? capped * Math.max(1, items.items.length) : capped;
-    for (const child of childrenOf(element)) countReferences(child, next, depth + 1);
+    // Children render once per ROW; named slots render once per CONTAINER
+    // reference (RepeatScopeProvider wraps children only).
+    const rowMultiplier = items !== null ? capped * Math.max(1, items.items.length) : capped;
+    for (const child of element.children ?? []) {
+      countReferences(child, rowMultiplier, depth + 1);
+    }
+    for (const slot of Object.values(element.slots ?? {}).flat()) {
+      countReferences(slot, capped, depth + 1);
+    }
+    ancestors.delete(key);
   };
   if (spec.root !== undefined) countReferences(spec.root, 1, 0);
 
