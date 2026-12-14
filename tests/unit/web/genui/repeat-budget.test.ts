@@ -1,6 +1,6 @@
 /** Repeat budget: immutable capping and its documented limits. */
 import { describe, expect, it } from "bun:test";
-import type { Spec, UIElement } from "@json-render/core";
+import { evaluateStaticSpec, type Spec, type UIElement } from "@json-render/core";
 import { applyRepeatBudget } from "@web/features/genui/repeatBudget.ts";
 
 const rows = Array.from({ length: 500 }, (_, index) => ({ id: `r${index}` }));
@@ -283,6 +283,23 @@ describe("aggregate rendered-node budget", () => {
     const result = applyRepeatBudget(slotted, 50, 12);
     expect((result.spec.state as { rows: unknown[] }).rows).toHaveLength(10);
     expect(result.notes).toEqual([]);
+  });
+
+  it("keeps the rendered instance count within the budget (official oracle)", () => {
+    const budget = 500;
+    const budgeted = applyRepeatBudget(nestedSpec(manyRows(200)), 50, budget);
+    // evaluateStaticSpec is the library's own repeat expander: the independent
+    // count must not exceed the budget (without the budget this is ~2,200).
+    const evaluated = evaluateStaticSpec(budgeted.spec, { maxNodes: 100_000 });
+    if (evaluated.status !== "ok") throw new Error("oracle evaluation failed");
+    // The oracle counts a wrapper node per repeat item ON TOP of the element
+    // instances, so its count is bounded by budget (instances) + kept rows
+    // (<= budget): nodeCount <= 2 * budget.
+    expect(evaluated.nodeCount).toBeLessThanOrEqual(2 * budget);
+    // And the cap is real, not an accident of a tiny fixture.
+    const uncapped = evaluateStaticSpec(nestedSpec(manyRows(200)), { maxNodes: 100_000 });
+    if (uncapped.status !== "ok") throw new Error("oracle evaluation failed");
+    expect(uncapped.nodeCount).toBeGreaterThan(budget);
   });
 
   it("keeps untouched branches by identity", () => {
