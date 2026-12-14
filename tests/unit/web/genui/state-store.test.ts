@@ -176,15 +176,28 @@ it("protects a pending send outcome from eviction until it is attributed", () =>
 });
 
 it("protects by pending time, not by Map insertion order", () => {
-  const cache = createGenUIStateCache(8);
-  const old = cache.ensure("old"); // first in Map order, never touched again
-  cache.ensure("b");
-  cache.ensure("c");
-  // The NEWEST pending belongs to the OLDEST entry.
-  old.pendingOutcome = { userMessageId: null, messageCountAtSend: 0, at: Date.now() };
-  for (let index = 0; index < 8; index += 1) cache.ensure(`x${index}`);
-  // Insertion-order protection would keep only the last eight and evict it.
+  const cache = createGenUIStateCache(2);
+  const now = Date.now();
+  const pendingAt = (entry: { pendingOutcome: unknown }, at: number) => {
+    (entry as { pendingOutcome: unknown }).pendingOutcome = {
+      userMessageId: null,
+      messageCountAtSend: 0,
+      at,
+    };
+  };
+  // Map order is old, a, b - and the NEWEST pending belongs to `old`.
+  const old = cache.ensure("old");
+  const a = cache.ensure("a");
+  const b = cache.ensure("b");
+  pendingAt(b, now - 2000);
+  pendingAt(a, now - 1000);
+  pendingAt(old, now);
+  // Every pending is assigned BEFORE the sweep, so they really compete:
+  // insertion order protects a, b and evicts `old`; pending time protects
+  // a, old and evicts b.
+  cache.sweep();
   expect(cache.keys).toContain("old");
+  expect(cache.keys).not.toContain("b");
 });
 
 it("does not protect a pending outcome forever (ttl backstop)", () => {
