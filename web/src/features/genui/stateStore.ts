@@ -170,11 +170,17 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
   const PENDING_TTL_MS = 10 * 60_000;
   function protectedPending(now: number): Set<string> {
     const live = [...entries.entries()]
-      .filter(([, entry]) => {
+      .flatMap(([key, entry]) => {
         const pending = entry.pendingOutcome;
-        return pending !== null && now - pending.at < PENDING_TTL_MS;
+        return pending !== null && now - pending.at < PENDING_TTL_MS
+          ? [{ key, at: pending.at }]
+          : [];
       })
-      .map(([key]) => key);
+      // By PENDING time, not Map order: recording a new pending on an old
+      // entry does not promote it in the Map, so insertion order would drop
+      // the newest record from protection.
+      .sort((left, right) => left.at - right.at)
+      .map((pending) => pending.key);
     return new Set(live.slice(-PENDING_PROTECTION_CAP));
   }
 
