@@ -53,6 +53,15 @@ export const GENUI_MAX_REPEAT_ITEMS = 50;
 export const GENUI_MAX_RENDERED_NODES = 500;
 
 /**
+ * Longest code a `CodeSnippet` renders inline.
+ *
+ * The snippet is a short copyable fragment, not a file viewer: past this it is
+ * truncated with a visible note (the fence budget still applies to the code
+ * renderer, this bounds the generated payload).
+ */
+export const GENUI_MAX_SNIPPET_CHARS = 20_000;
+
+/**
  * How many per-block GenUI state stores are kept.
  *
  * A virtualized remount restores form state from this bounded in-memory LRU;

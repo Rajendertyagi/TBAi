@@ -151,6 +151,20 @@ const tbaiComponentDefinitions = {
       caption: "from last month",
     },
   },
+  CodeSnippet: {
+    props: z.object({
+      code: z.string(),
+      language: z.string().nullable(),
+      title: z.string().nullable(),
+    }),
+    description:
+      "A short copyable code or command snippet with an optional title and language label and a Copy button. Use it for one command or a few lines - not for long files (the content is bounded).",
+    example: {
+      code: "bun run verify",
+      language: "bash",
+      title: "Run the gates",
+    },
+  },
 };
 
 /** Every definition: upstream first, TBAi examples and components after. */

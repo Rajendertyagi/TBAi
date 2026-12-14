@@ -13,6 +13,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { genUiComponentDefinitions } from "@backend/shared/genui/catalog.ts";
+import { GENUI_MAX_SNIPPET_CHARS } from "@web/config/markdown.ts";
 
 const logged: Array<{ scope: string; event: string }> = [];
 const toasts: string[] = [];
@@ -83,8 +84,8 @@ describe("GenUI registry", () => {
     const catalogNames = Object.keys(genUiComponentDefinitions).sort();
     const registryNames = Object.keys(registry).sort();
     expect(registryNames).toEqual(catalogNames);
-    // 36 standard shadcn definitions + TBAi-owned components (Metric).
-    expect(registryNames).toHaveLength(37);
+    // 36 standard shadcn definitions + TBAi-owned components (Metric, CodeSnippet).
+    expect(registryNames).toHaveLength(38);
   });
 
   it("renders a fixture spec through the real provider and renderer", () => {
@@ -120,6 +121,40 @@ describe("GenUI registry", () => {
     expect(container.textContent).toContain("12,480");
     expect(container.textContent).toContain("+8.2%");
     expect(container.textContent).toContain("from last month");
+  });
+
+  it("renders the TBAi CodeSnippet: header, copy and the truncation note", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value: string) => void writes.push(value) },
+    });
+    try {
+      const container = renderSpec(
+        one("CodeSnippet", { code: "bun run verify", language: "bash", title: "Run the gates" }),
+      );
+      expect(container.querySelector("[data-genui-code-snippet]")).not.toBeNull();
+      expect(container.textContent).toContain("Run the gates");
+      expect(container.textContent).toContain("bun run verify");
+      const copy = [...container.querySelectorAll("button")].find(
+        (button) => button.textContent === "Copy",
+      );
+      await act(async () => {
+        copy?.click();
+        await Promise.resolve();
+      });
+      expect(writes).toEqual(["bun run verify"]);
+
+      const huge = "x".repeat(GENUI_MAX_SNIPPET_CHARS + 10);
+      const truncated = renderSpec(
+        one("CodeSnippet", { code: huge, language: "text", title: null }),
+      );
+      expect(truncated.textContent).toContain("Snippet truncated for display");
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("renders the readable fallback for an unknown component type", () => {

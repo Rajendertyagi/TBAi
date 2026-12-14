@@ -16,18 +16,10 @@ import { createStateStore } from "@json-render/core";
 // `flattenToPointers` is NOT on the package root in 0.24.0: it is exported from
 // the documented `@json-render/core/store-utils` subpath (Phase 0 finding).
 import { flattenToPointers } from "@json-render/core/store-utils";
-import { JSONUIProvider, Renderer, defineRegistry } from "@json-render/react";
-import { shadcnComponents } from "@json-render/shadcn";
-import { genUiCatalog } from "@backend/shared/genui/catalog.ts";
-
-const { registry } = defineRegistry(genUiCatalog, {
-  components: {
-    ...shadcnComponents,
-    // TBAi-owned component: the production registry lives in features/genui.
-    Metric: () => null,
-  },
-  actions: { submitResponse: async () => {} },
-});
+import { JSONUIProvider, Renderer } from "@json-render/react";
+// The PRODUCTION registry: this spike exercises the real provider/renderer
+// contract, and a hand-kept copy breaks every time the catalog grows.
+import { registry } from "@web/features/genui/registry.tsx";
 
 interface SpecLike {
   root: string;

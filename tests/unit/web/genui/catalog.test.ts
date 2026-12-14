@@ -51,8 +51,8 @@ describe("shared GenUI catalog", () => {
       .filter(([, definition]) => !("example" in definition) || definition.example === undefined)
       .map(([name]) => name);
     expect(missing).toEqual([]);
-    // 36 standard shadcn definitions + TBAi-owned components (Metric).
-    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(37);
+    // 36 standard shadcn definitions + TBAi-owned components (Metric, CodeSnippet).
+    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(38);
   });
 
   it("every example is field-level schema valid", () => {

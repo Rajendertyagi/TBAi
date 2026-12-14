@@ -16,6 +16,8 @@ import { genUiCatalog } from "@shared/genui/catalog";
 import { toast } from "sonner";
 import { logger } from "@/lib/logger";
 import { openExternalUrl } from "@/lib/platform";
+import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { GENUI_MAX_SNIPPET_CHARS } from "@/config/markdown";
 import { isAllowedGenUiUrl, genUiLinkOpenTarget } from "./urlPolicy";
 
 /** Prop names the fallback will show as a label, in preference order. */
@@ -201,6 +203,37 @@ export const { registry } = defineRegistry(genUiCatalog, {
         ) : null}
       </dl>
     ),
+    CodeSnippet: ({ props }) => {
+      const { isCopied, copyToClipboard } = useCopyToClipboard();
+      const truncated = props.code.length > GENUI_MAX_SNIPPET_CHARS;
+      const shown = truncated ? props.code.slice(0, GENUI_MAX_SNIPPET_CHARS) : props.code;
+      return (
+        <div
+          data-genui-code-snippet
+          className="border-border/50 bg-muted/30 my-1 min-w-0 overflow-hidden rounded-lg border"
+        >
+          <div className="text-muted-foreground border-border/50 flex items-center justify-between gap-2 border-b px-3 py-1 text-2xs">
+            <span className="truncate">{props.title ?? props.language ?? "code"}</span>
+            <button
+              type="button"
+              className="hover:text-foreground shrink-0"
+              aria-label="Copy snippet"
+              onClick={() => copyToClipboard(shown)}
+            >
+              {isCopied ? "Copied" : "Copy"}
+            </button>
+          </div>
+          <pre className="aui-md-pre overflow-x-auto p-3 text-xs">
+            <code>{shown}</code>
+          </pre>
+          {truncated ? (
+            <p className="text-muted-foreground border-border/50 border-t px-3 py-1 text-2xs">
+              Snippet truncated for display ({props.code.length} characters generated).
+            </p>
+          ) : null}
+        </div>
+      );
+    },
   },
   actions: {
     // The real handler is bound to its chat host by the fence; this default
