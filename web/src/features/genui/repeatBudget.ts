@@ -98,7 +98,9 @@ function repeatItems(
     return Array.isArray(value) ? { items: value, base: path } : null;
   }
   if (path === null || typeof path !== "object" || basePath === null) return null;
-  const pointer = resolveRepeatStatePath(path as never, basePath);
+  const field = (path as { $item?: unknown }).$item;
+  if (typeof field !== "string") return null;
+  const pointer = resolveRepeatStatePath({ $item: field }, basePath);
   if (pointer === undefined) return null;
   const value = getByPath(state, pointer);
   return Array.isArray(value) ? { items: value, base: pointer } : null;
@@ -128,7 +130,13 @@ function instancesUnder(
   depth: number,
   budget: PriceBudget,
 ): number {
-  if (depth > MAX_WALK_DEPTH || budget.overflow) return 0;
+  if (budget.overflow) return 0;
+  if (depth > MAX_WALK_DEPTH) {
+    // Depth exhaustion is not free: it means "more than we can prove fits",
+    // so the caller must treat the repeat as over budget (it truncates).
+    budget.overflow = true;
+    return 0;
+  }
   const element = spec.elements[key];
   if (element === undefined) return 0;
   budget.left -= 1;
@@ -148,7 +156,13 @@ function instancesUnderChildren(
   depth: number,
   budget: PriceBudget,
 ): number {
-  if (depth > MAX_WALK_DEPTH || budget.overflow) return 0;
+  if (budget.overflow) return 0;
+  if (depth > MAX_WALK_DEPTH) {
+    // Depth exhaustion is not free: it means "more than we can prove fits",
+    // so the caller must treat the repeat as over budget (it truncates).
+    budget.overflow = true;
+    return 0;
+  }
   const children = childrenOf(element);
   const repeated = element.repeat ? repeatItems(state, element.repeat.statePath, basePath) : null;
   let total = 0;
@@ -208,21 +222,23 @@ export function applyRepeatBudget(
   // not descend into a repeat it already priced - so nothing is double-counted.
   let remaining = maxRenderedNodes;
   /**
-   * Exact cost of one row, or `remaining + 1` when it provably exceeds what is
-   * left (the pricing stops instead of expanding the whole subtree).
+   * Exact cost of one row, or `overflow` when it provably exceeds what is left
+   * (the pricing stops instead of expanding the whole subtree). Overflow is a
+   * separate signal because with an unbounded budget `remaining + 1` would not
+   * exceed `remaining`.
    */
   const priceOneRow = (
     children: readonly string[],
-    row: { item: unknown; basePath: string },
+    row: { basePath: string },
     remaining: number,
-  ): number => {
+  ): { price: number; overflow: boolean } => {
     const budget: PriceBudget = { left: remaining, overflow: false };
     let total = 0;
     for (const child of children) {
       total += instancesUnder(spec, state, child, row.basePath, 0, budget);
-      if (budget.overflow) return remaining + 1;
+      if (budget.overflow) return { price: total, overflow: true };
     }
-    return total;
+    return { price: total, overflow: false };
   };
 
   const processRepeat = (key: string): void => {
@@ -235,11 +251,11 @@ export function applyRepeatBudget(
     const children = childrenOf(element);
     let kept = 0;
     for (let index = 0; index < items.length; index += 1) {
-      const row = { item: items[index], basePath: `${path}/${index}` };
+      const row = { basePath: `${path}/${index}` };
       // Prefix-only: a row that does not fit ends the list - later rows are
       // never reordered ahead of it.
-      const price = priceOneRow(children, row, remaining);
-      if (price > remaining) break;
+      const { price, overflow } = priceOneRow(children, row, remaining);
+      if (overflow || price > remaining) break;
       remaining -= price;
       kept += 1;
     }

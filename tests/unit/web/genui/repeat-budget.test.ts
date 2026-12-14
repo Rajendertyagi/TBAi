@@ -194,6 +194,53 @@ describe("aggregate rendered-node budget", () => {
     expect((roomy.spec.state as { rows: unknown[] }).rows).toHaveLength(1);
   });
 
+  it("treats depth exhaustion as over budget, not free", () => {
+    const elements: Record<string, unknown> = {};
+    const levels = 70;
+    for (let level = 0; level < levels; level += 1) {
+      elements[`l${level}`] = {
+        type: "Stack",
+        props: {},
+        children: level + 1 < levels ? [`l${level + 1}`] : [],
+        repeat: { statePath: "/shared" },
+      };
+    }
+    const deep = { root: "l0", elements, state: { shared: [0] } } as unknown as Spec;
+    // The node COUNT is tiny (one item per level) but the depth is 70: the old
+    // guard returned 0 past the depth cap, so the row looked free and survived.
+    const result = applyRepeatBudget(deep, 50, 1000);
+    expect((result.spec.state as { shared: unknown[] }).shared).toHaveLength(0);
+  });
+
+  it("resolves $item pointers at depth three", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["l1"], repeat: { statePath: "/rows" } },
+      l1: {
+        type: "Stack",
+        props: {},
+        children: ["l2"],
+        repeat: { statePath: { $item: "nested/rows" } },
+      },
+      l2: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        repeat: { statePath: { $item: "nested/rows" } },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const nested = {
+      root: "main",
+      elements,
+      state: { rows: [{ nested: { rows: [{ nested: { rows: [1, 2, 3] } }] } }] },
+    } as unknown as Spec;
+    // One outer row prices as 1 + 1 + (1 + 3) = 5: a budget of 4 cannot fit it.
+    const tight = applyRepeatBudget(nested, 50, 4);
+    expect((tight.spec.state as { rows: unknown[] }).rows).toHaveLength(0);
+    const roomy = applyRepeatBudget(nested, 50, 100);
+    expect((roomy.spec.state as { rows: unknown[] }).rows).toHaveLength(1);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };
