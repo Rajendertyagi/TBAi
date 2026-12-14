@@ -121,14 +121,18 @@ describe("GenUI state cache", () => {
     expect(entry.store.get("/nickname")).toBe("Grace");
   });
 
-  it("clears every block of one message and leaves other messages", () => {
+  it("clears one host's blocks for a message and leaves other hosts", () => {
     const cache = createGenUIStateCache(8);
     // Real key shape: host:conversation:message:identity, identity with colon.
     cache.ensure("host_1:conv:msg_a:fence:0");
     cache.ensure("host_1:conv:msg_a:fence:12");
     cache.ensure("host_2:conv:msg_a:fence:0");
     cache.ensure("host_1:conv:msg_b:fence:0");
-    cache.clearMessage("msg_a");
-    expect([...cache.keys].sort()).toEqual(["host_1:conv:msg_b:fence:0"]);
+    cache.clearMessage("host_1", "msg_a");
+    // The SAME message in host_2 is another pane's live state: kept.
+    expect([...cache.keys].sort()).toEqual([
+      "host_1:conv:msg_b:fence:0",
+      "host_2:conv:msg_a:fence:0",
+    ]);
   });
 });

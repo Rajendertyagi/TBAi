@@ -75,8 +75,8 @@ export interface GenUIStateCache {
   seed(key: string, specState: Record<string, unknown> | undefined): void;
   /** Drop one block (message removed, or Reset State). */
   clear(key: string): void;
-  /** Drop every block belonging to one message (the message was removed). */
-  clearMessage(messageId: string): void;
+  /** Drop every block belonging to one message IN THIS HOST (the message was removed). */
+  clearMessage(hostId: string, messageId: string): void;
   clearAll(): void;
   readonly size: number;
   readonly keys: readonly string[];
@@ -206,13 +206,14 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
     clear(key) {
       entries.delete(key);
     },
-    clearMessage(messageId) {
+    clearMessage(hostId, messageId) {
       for (const key of [...entries.keys()]) {
-        // Keys are host:conversation:message:identity - and the IDENTITY itself
-        // contains colons (fence:N), so match the message SEGMENT by index,
-        // never by prefix or segment count.
+        // Keys are host:conversation:message:identity. Match the HOST and the
+        // message SEGMENT by index: the identity itself contains colons, and a
+        // message id is not unique across hosts (two panes may show the same
+        // message - clearing one must not wipe the other's live edits).
         const segments = key.split(":");
-        if (segments[2] === messageId) entries.delete(key);
+        if (segments[0] === hostId && segments[2] === messageId) entries.delete(key);
       }
     },
     clearAll() {

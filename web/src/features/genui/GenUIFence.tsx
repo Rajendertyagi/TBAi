@@ -222,13 +222,13 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           const stillThere = aui.thread
             .getState()
             .messages.some((message) => message.id === messageId);
-          if (!stillThere) stateCache.clearMessage(messageId);
+          if (!stillThere) stateCache.clearMessage(hostId, messageId);
         } catch {
           // The runtime was disposed (page teardown): nothing to clear for.
         }
       });
     };
-  }, [aui, messageId]);
+  }, [aui, messageId, hostId]);
 
   // Render is pure: it only READS the cache. A miss creates a per-mount local
   // store that the commit effect adopts into the LRU - so StrictMode or an
