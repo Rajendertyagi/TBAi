@@ -178,6 +178,9 @@ function reachableElements(root: string, elements: ElementMap): Set<string> {
 /** A display-only element may be salvaged; forms and expressions may not. */
 function isSalvageable(element: UIElement): boolean {
   if (FORM_TYPES.has(element.type)) return false;
+  // An element with actions or watchers is not a plain display node: restoring
+  // it could re-arm an event (including a submit) the model bound earlier.
+  if (element.on !== undefined || element.watch !== undefined) return false;
   return !Object.values(element.props).some(
     (value) =>
       (typeof value === "string" && value.includes("$")) ||

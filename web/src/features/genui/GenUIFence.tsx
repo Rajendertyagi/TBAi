@@ -110,6 +110,7 @@ function useFrameThrottled(value: string, flush = false): string {
 }
 
 import { pruneEmptyShells } from "./pruneShells";
+import { confineSubmitBindings } from "./confineSubmitBindings";
 import { applyRepeatBudget } from "./repeatBudget";
 import { shouldRunSettlePass } from "./settleDecision";
 import { hostIdFor, useGenUIHostId } from "./hostIdentity";
@@ -179,7 +180,13 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         : applyRepeatBudget(spec, GENUI_MAX_REPEAT_ITEMS, GENUI_MAX_RENDERED_NODES),
     [spec],
   );
-  const renderSpec = budgeted?.spec ?? spec;
+  // Confinement runs BEFORE rendering: `submitResponse` may only survive on a
+  // Button's press, so a watcher or change binding can never send a message.
+  const confined = useMemo(
+    () => (budgeted?.spec === undefined ? null : confineSubmitBindings(budgeted.spec)),
+    [budgeted],
+  );
+  const renderSpec = confined?.spec ?? budgeted?.spec ?? spec;
 
   // The fence identity is only unique within a message, and the LRU is
   // process-wide: namespace it with host, conversation and message. The host id
@@ -523,6 +530,16 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           className="text-muted-foreground mt-2 list-disc ps-4 text-2xs"
         >
           {settleWarnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      ) : null}
+      {confined !== null && confined.warnings.length > 0 ? (
+        <ul
+          data-genui-submit-warnings
+          className="text-muted-foreground mt-2 list-disc ps-4 text-2xs"
+        >
+          {confined.warnings.map((warning) => (
             <li key={warning}>{warning}</li>
           ))}
         </ul>

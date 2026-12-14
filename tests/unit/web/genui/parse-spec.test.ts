@@ -331,6 +331,29 @@ ${mainPatch}
   if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
 });
 
+it("never salvages an element carrying actions or watchers", () => {
+  const p = parser();
+  const seed = [
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":["act","plain"]}}',
+    '{"op":"add","path":"/elements/act","value":{"type":"Text","props":{},"on":{"press":{"action":"submitResponse"}}}}',
+    '{"op":"add","path":"/elements/plain","value":{"type":"Text","props":{}}}',
+  ].join("\n");
+  expect(p.push(seed).status).toBe("ready");
+  const state = p.push(
+    `${seed}\n${[
+      '{"op":"remove","path":"/elements/act"}',
+      '{"op":"remove","path":"/elements/plain"}',
+    ].join("\n")}`,
+  );
+  expect(state.status).toBe("ready");
+  if (state.status === "ready") {
+    // The plain display node is salvaged; the action-bearing one is not.
+    expect(state.spec.elements.plain).toBeDefined();
+    expect(state.spec.elements.act).toBeUndefined();
+  }
+});
+
 it("rejects a merged spec that exceeds the element cap", () => {
   const p = createSpecParser({ caps: { maxChars: 100_000, maxElements: 3 } });
   const seed = [
