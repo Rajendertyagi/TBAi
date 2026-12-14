@@ -8,8 +8,6 @@
  * the guard and the handler cannot disagree about what is openable.
  */
 
-import { MARKDOWN_IMAGE_HOSTS, normalizeImageHosts } from "@/config/markdown";
-
 export type GenUiUrlKind = "image" | "link";
 
 /**
@@ -40,19 +38,16 @@ export function genUiLinkOpenTarget(raw: string): string | null {
  * Whether a generated URL may be rendered.
  *
  * - links: exactly what {@link genUiLinkOpenTarget} accepts;
- * - images: `https:` from an allowlisted host only - remote by default denied,
- *   and relative/local paths blocked too (no origin is trusted for images).
+ * - images: any absolute `https:` URL (maintainer decision 2026-12-14 -
+ *   ordinary web images must render). Relative/local paths, `http:`, `data:`,
+ *   `blob:` and URLs carrying credentials stay blocked; the renderer adds
+ *   `referrerPolicy="no-referrer"` and lazy loading as beacon mitigations.
  *
  * @param raw The model-authored URL.
  * @param kind What it will be used for.
- * @param imageHosts Allowed image hosts (injectable for tests; defaults to config).
  * @returns True when it may be used.
  */
-export function isAllowedGenUiUrl(
-  raw: string,
-  kind: GenUiUrlKind,
-  imageHosts: readonly string[] = MARKDOWN_IMAGE_HOSTS,
-): boolean {
+export function isAllowedGenUiUrl(raw: string, kind: GenUiUrlKind): boolean {
   if (kind === "link") return genUiLinkOpenTarget(raw) !== null;
   if (raw.trim() === "") return false;
   let url: URL;
@@ -63,5 +58,5 @@ export function isAllowedGenUiUrl(
     return false;
   }
   if (url.username !== "" || url.password !== "") return false;
-  return url.protocol === "https:" && normalizeImageHosts(imageHosts).includes(url.host);
+  return url.protocol === "https:";
 }

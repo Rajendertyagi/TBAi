@@ -15,20 +15,17 @@ describe("GenUI URL policy", () => {
     expect(isAllowedGenUiUrl("#fragment", "link")).toBe(false);
   });
 
-  it("denies every remote image by default", () => {
-    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image")).toBe(false);
+  it("allows ordinary https images and denies the unsafe schemes", () => {
+    // Maintainer decision 2026-12-14: any absolute https image renders.
+    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image")).toBe(true);
+    expect(isAllowedGenUiUrl("https://other.example/deep/x.png", "image")).toBe(true);
+    // Still blocked: no chosen origin, no plaintext, no inline/blob payloads.
     expect(isAllowedGenUiUrl("/local.png", "image")).toBe(false);
     expect(isAllowedGenUiUrl("data:image/png;base64,AAAA", "image")).toBe(false);
     expect(isAllowedGenUiUrl("blob:https://example.com/id", "image")).toBe(false);
     expect(isAllowedGenUiUrl("http://cdn.example/x.png", "image")).toBe(false);
-  });
-
-  it("allows an https image only from an allowlisted host", () => {
-    const hosts = ["cdn.example"];
-    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image", hosts)).toBe(true);
-    expect(isAllowedGenUiUrl("https://other.example/x.png", "image", hosts)).toBe(false);
-    // A look-alike host is not the allowlisted one.
-    expect(isAllowedGenUiUrl("https://cdn.example.evil/x.png", "image", hosts)).toBe(false);
+    // Credentials in a model-authored URL are never legitimate.
+    expect(isAllowedGenUiUrl("https://user:pass@cdn.example/x.png", "image")).toBe(false);
   });
 });
 

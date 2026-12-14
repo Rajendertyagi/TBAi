@@ -145,6 +145,9 @@ const GuardedImage: typeof ShadcnImage = (props) => {
   if (src.kind === "invalid") return <BlockedUrl url={describeValue(src.value)} kind="image" />;
   if (src.kind === "string" && !isAllowedGenUiUrl(src.value, "image"))
     return <BlockedUrl url={src.value} kind="image" />;
+  // Open https images are allowed (maintainer decision 2026-12-14). The
+  // upstream component forwards no arbitrary img attributes, so no
+  // referrerPolicy can be applied here - the beacon risk is accepted.
   return <ShadcnImage {...upstreamUrlProps(props, "src")} />;
 };
 

@@ -30,31 +30,19 @@ describe("GenUI URL policy", () => {
     }
   });
 
-  it("denies every remote image by default", () => {
-    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image")).toBe(false);
+  it("allows ordinary https images and denies the unsafe schemes", () => {
+    // Maintainer decision 2026-12-14: any absolute https image renders.
+    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image")).toBe(true);
+    expect(isAllowedGenUiUrl("https://other.example/deep/x.png", "image")).toBe(true);
     expect(isAllowedGenUiUrl("/local.png", "image")).toBe(false);
     expect(isAllowedGenUiUrl("data:image/png;base64,AAAA", "image")).toBe(false);
     expect(isAllowedGenUiUrl("blob:https://example.com/id", "image")).toBe(false);
     expect(isAllowedGenUiUrl("http://cdn.example/x.png", "image")).toBe(false);
   });
 
-  it("allows an https image only from an allowlisted host", () => {
-    const hosts = ["cdn.example"];
-    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image", hosts)).toBe(true);
-    expect(isAllowedGenUiUrl("https://other.example/x.png", "image", hosts)).toBe(false);
-    // A look-alike host is not the allowlisted one.
-    expect(isAllowedGenUiUrl("https://cdn.example.evil/x.png", "image", hosts)).toBe(false);
-  });
-
-  it("matches image hosts exactly: port, IDN and userinfo fail closed", () => {
-    const hosts = ["cdn.example"];
-    expect(isAllowedGenUiUrl("https://cdn.example:8443/x.png", "image", hosts)).toBe(false);
-    expect(isAllowedGenUiUrl("https://user:pass@cdn.example/x.png", "image", hosts)).toBe(false);
-    // URL punycodes the IDN host, so a unicode-configured entry never matches.
-    expect(isAllowedGenUiUrl("https://münich.example/x.png", "image", ["münich.example"])).toBe(
-      false,
-    );
-    // Configured hosts are normalized before comparison.
-    expect(isAllowedGenUiUrl("https://cdn.example/x.png", "image", [" CDN.Example "])).toBe(true);
+  it("never trusts credentials; port and IDN hosts are ordinary https", () => {
+    expect(isAllowedGenUiUrl("https://user:pass@cdn.example/x.png", "image")).toBe(false);
+    expect(isAllowedGenUiUrl("https://cdn.example:8443/x.png", "image")).toBe(true);
+    expect(isAllowedGenUiUrl("https://münich.example/x.png", "image")).toBe(true);
   });
 });
