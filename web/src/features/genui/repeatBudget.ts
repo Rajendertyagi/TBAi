@@ -11,6 +11,7 @@
  */
 
 import type { Spec } from "@json-render/core";
+import { immutableSetByPath } from "@json-render/core/store-utils";
 
 export interface RepeatNote {
   /** State path that was capped (the note's stable identity). */
@@ -52,28 +53,11 @@ function writePointer(
   pointer: string,
   value: unknown,
 ): Record<string, unknown> {
-  const keys = pointerKeys(pointer);
-  if (keys.length === 0) return root;
-  // Array-aware and immutable: only the nodes on the path are copied, and an
-  // array stays an array (a `/groups/0/items` write used to replace `groups`
-  // with an object keyed "0").
-  const write = (node: unknown, index: number): unknown => {
-    const key = keys[index]!;
-    const atEnd = index === keys.length - 1;
-    if (Array.isArray(node)) {
-      const copy = [...node];
-      const position = Number(key);
-      copy[position] = atEnd ? value : write(copy[position], index + 1);
-      return copy;
-    }
-    const record: Record<string, unknown> =
-      node !== null && typeof node === "object" ? (node as Record<string, unknown>) : {};
-    return { ...record, [key]: atEnd ? value : write(record[key], index + 1) };
-  };
-  const result = write(root, 0);
-  return result !== null && typeof result === "object" && !Array.isArray(result)
-    ? (result as Record<string, unknown>)
-    : root;
+  // Core's writer is array-aware, immutable and structurally sharing
+  // (verified against the installed build: /groups/0/items keeps both arrays,
+  // the source is unchanged and untouched branches keep identity). The local
+  // implementation was a re-creation of exactly that.
+  return immutableSetByPath(root, pointer, value);
 }
 
 /**
