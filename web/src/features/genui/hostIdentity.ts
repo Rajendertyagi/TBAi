@@ -9,7 +9,7 @@
  * preferred source; `hostIdFor` remains only as a fallback.
  */
 
-import { createContext, createElement, useContext, useRef, type ReactNode } from "react";
+import { createContext, createElement, useContext, useId, type ReactNode } from "react";
 
 const hostIds = new WeakMap<object, string>();
 let nextHostId = 0;
@@ -40,13 +40,12 @@ export const GenUIHostContext = createContext<string | null>(null);
  * row/part - never per row.
  */
 export function GenUIHostProvider({ children }: { readonly children: ReactNode }) {
-  const idRef = useRef<string | null>(null);
-  if (idRef.current === null) {
-    nextHostId += 1;
-    idRef.current = `host_${nextHostId}`;
-  }
+  // `useId` is pure: stable for this mount, unique per tree, and never written
+  // during render (a discarded render cannot consume an id). React 19 ids use
+  // underscores only (_r_0_), so they are safe inside the LRU key.
+  const id = useId();
   // createElement keeps this module a .ts file (no JSX).
-  return createElement(GenUIHostContext.Provider, { value: idRef.current }, children);
+  return createElement(GenUIHostContext.Provider, { value: id }, children);
 }
 
 /** The host id from the nearest provider, or null. */
