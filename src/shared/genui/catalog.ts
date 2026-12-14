@@ -136,10 +136,13 @@ const tbaiComponentDefinitions = {
   Metric: {
     props: z.object({
       label: z.string(),
-      value: z.string(),
-      delta: z.string().nullable(),
-      trend: z.enum(["up", "down", "neutral"]).nullable(),
-      caption: z.string().nullable(),
+      // Models pass numbers as often as strings for a KPI: accept both and
+      // let the renderer stringify. Optional keys are `.nullish()` because
+      // they are routinely OMITTED, and a missing key must not warn.
+      value: z.union([z.string(), z.number()]),
+      delta: z.union([z.string(), z.number()]).nullish(),
+      trend: z.enum(["up", "down", "neutral"]).nullish(),
+      caption: z.string().nullish(),
     }),
     description:
       "A KPI tile: one label, one value, an optional delta with a trend direction, and an optional caption. Use it for dashboards and summaries instead of nesting Text and Badge.",
@@ -154,8 +157,8 @@ const tbaiComponentDefinitions = {
   CodeSnippet: {
     props: z.object({
       code: z.string(),
-      language: z.string().nullable(),
-      title: z.string().nullable(),
+      language: z.string().nullish(),
+      title: z.string().nullish(),
     }),
     description:
       "A short copyable code or command snippet with an optional title and language label and a Copy button. Use it for one command or a few lines - not for long files (the content is bounded).",

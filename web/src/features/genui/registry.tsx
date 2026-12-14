@@ -205,8 +205,10 @@ export const { registry } = defineRegistry(genUiCatalog, {
     ),
     CodeSnippet: ({ props }) => {
       const { isCopied, copyToClipboard } = useCopyToClipboard();
-      const truncated = props.code.length > GENUI_MAX_SNIPPET_CHARS;
-      const shown = truncated ? props.code.slice(0, GENUI_MAX_SNIPPET_CHARS) : props.code;
+      // A partial/malformed spec can omit `code` entirely: never throw here.
+      const code = typeof props.code === "string" ? props.code : String(props.code ?? "");
+      const truncated = code.length > GENUI_MAX_SNIPPET_CHARS;
+      const shown = truncated ? code.slice(0, GENUI_MAX_SNIPPET_CHARS) : code;
       return (
         <div
           data-genui-code-snippet
@@ -218,7 +220,8 @@ export const { registry } = defineRegistry(genUiCatalog, {
               type="button"
               className="hover:text-foreground shrink-0"
               aria-label="Copy snippet"
-              onClick={() => copyToClipboard(shown)}
+              // The FULL source is copied - the display may be truncated.
+              onClick={() => copyToClipboard(code)}
             >
               {isCopied ? "Copied" : "Copy"}
             </button>
@@ -228,7 +231,7 @@ export const { registry } = defineRegistry(genUiCatalog, {
           </pre>
           {truncated ? (
             <p className="text-muted-foreground border-border/50 border-t px-3 py-1 text-2xs">
-              Snippet truncated for display ({props.code.length} characters generated).
+              Snippet truncated for display ({code.length} characters generated).
             </p>
           ) : null}
         </div>

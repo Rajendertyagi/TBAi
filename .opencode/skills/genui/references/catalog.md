@@ -95,7 +95,7 @@ AVAILABLE COMPONENTS (38):
 - ToggleGroup: { items: Array<{ label: string, value: string }>, type?: "single" | "multiple", value?: string } - Group of toggle buttons. Type 'single' (default) or 'multiple'. Use { $bindState } on value. [events: change]
 - ButtonGroup: { buttons: Array<{ label: string, value: string }>, selected?: string } - Segmented button group. Use { $bindState } on selected for selected value. [events: change]
 - Pagination: { totalPages: number, page?: number } - Page navigation. Use { $bindState } on page for current page number. [events: change]
-- Metric: { label: string, value: string, delta?: string, trend?: "up" | "down" | "neutral", caption?: string } - A KPI tile: one label, one value, an optional delta with a trend direction, and an optional caption. Use it for dashboards and summaries instead of nesting Text and Badge.
+- Metric: { label: string, value: string | number, delta?: string | number, trend?: "up" | "down" | "neutral", caption?: string } - A KPI tile: one label, one value, an optional delta with a trend direction, and an optional caption. Use it for dashboards and summaries instead of nesting Text and Badge.
 - CodeSnippet: { code: string, language?: string, title?: string } - A short copyable code or command snippet with an optional title and language label and a Copy button. Use it for one command or a few lines - not for long files (the content is bounded).
 
 AVAILABLE ACTIONS:
