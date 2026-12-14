@@ -249,16 +249,13 @@ export function applyRepeatBudget(
     const element = spec.elements[key];
     const path = element?.repeat?.statePath;
     if (element === undefined || typeof path !== "string") return;
+    // The container renders once and its named slots render OUTSIDE the
+    // repeated children: they are independent content, so their own repeats
+    // are processed (and truncated) here - even when the rows are empty.
+    for (const slot of Object.values(element.slots ?? {}).flat()) visit(slot);
     const repeated = repeatItems(state, path, null);
     const items = repeated?.items ?? null;
     if (items === null || items.length === 0) return;
-    // The container renders once: its named slots are outside the rows, so
-    // they are charged once here, never per row.
-    for (const slot of Object.values(element.slots ?? {}).flat()) {
-      const budget: PriceBudget = { left: remaining, overflow: false };
-      const price = instancesUnder(spec, state, slot, null, 0, budget);
-      remaining = budget.overflow ? 0 : Math.max(0, remaining - price);
-    }
     const children = element.children ?? [];
     let kept = 0;
     for (let index = 0; index < items.length; index += 1) {

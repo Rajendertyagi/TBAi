@@ -302,6 +302,45 @@ describe("aggregate rendered-node budget", () => {
     expect(uncapped.nodeCount).toBeGreaterThan(budget);
   });
 
+  it("budgets nested repeats inside a slot even when the outer rows are empty", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: [],
+        slots: { footer: ["slotRow"] },
+        repeat: { statePath: "/rows" },
+      },
+      slotRow: {
+        type: "Stack",
+        props: {},
+        children: ["inner"],
+        repeat: { statePath: "/slotRows" },
+      },
+      inner: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        repeat: { statePath: { $item: "sub" } },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const slotted = {
+      root: "main",
+      elements,
+      state: {
+        rows: [],
+        slotRows: Array.from({ length: 50 }, () => ({
+          sub: Array.from({ length: 50 }, () => 0),
+        })),
+      },
+    } as unknown as Spec;
+    const result = applyRepeatBudget(slotted, 50, 500);
+    // One slot row prices as 1 + 50 leaves = 51: 500 / 51 = 9 rows.
+    expect((result.spec.state as { slotRows: unknown[] }).slotRows).toHaveLength(9);
+    expect(result.notes.some((note) => note.path === "/slotRows")).toBe(true);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };
