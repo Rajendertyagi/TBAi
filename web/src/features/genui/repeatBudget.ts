@@ -249,27 +249,30 @@ export function applyRepeatBudget(
     const element = spec.elements[key];
     const path = element?.repeat?.statePath;
     if (element === undefined || typeof path !== "string") return;
-    // The container renders once and its named slots render OUTSIDE the
-    // repeated children: they are independent content, so their own repeats
-    // are processed (and truncated) here - even when the rows are empty.
-    for (const slot of Object.values(element.slots ?? {}).flat()) visit(slot);
     const repeated = repeatItems(state, path, null);
     const items = repeated?.items ?? null;
-    if (items === null || items.length === 0) return;
-    const children = element.children ?? [];
-    let kept = 0;
-    for (let index = 0; index < items.length; index += 1) {
-      const row = { basePath: `${path}/${index}` };
-      // Prefix-only: a row that does not fit ends the list - later rows are
-      // never reordered ahead of it.
-      const { price, overflow } = priceOneRow(children, row, remaining);
-      if (overflow || price > remaining) break;
-      remaining -= price;
-      kept += 1;
+    if (items !== null && items.length > 0) {
+      const children = element.children ?? [];
+      let kept = 0;
+      for (let index = 0; index < items.length; index += 1) {
+        const row = { basePath: `${path}/${index}` };
+        // Prefix-only: a row that does not fit ends the list - later rows are
+        // never reordered ahead of it.
+        const { price, overflow } = priceOneRow(children, row, remaining);
+        if (overflow || price > remaining) break;
+        remaining -= price;
+        kept += 1;
+      }
+      if (kept < items.length) {
+        state = writePointer(state, path, items.slice(0, kept));
+        notes.push({ path, message: `showing first ${kept} of ${items.length} items` });
+      }
     }
-    if (kept >= items.length) return;
-    state = writePointer(state, path, items.slice(0, kept));
-    notes.push({ path, message: `showing first ${kept} of ${items.length} items` });
+    // The container renders once and its named slots render OUTSIDE the
+    // repeated children, AFTER them: independent content whose own repeats are
+    // processed here too, even when there were no rows. Static slot content is
+    // bounded by the element and source caps, not this aggregate pass.
+    for (const slot of Object.values(element.slots ?? {}).flat()) visit(slot);
   };
 
   // Only OUTERMOST repeats are processed: a nested repeat's cost is inside

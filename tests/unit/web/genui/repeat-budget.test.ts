@@ -341,6 +341,28 @@ describe("aggregate rendered-node budget", () => {
     expect(result.notes.some((note) => note.path === "/slotRows")).toBe(true);
   });
 
+  it("leaves slot repeat content alone when it fits", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: [],
+        slots: { footer: ["slotRow"] },
+        repeat: { statePath: "/rows" },
+      },
+      slotRow: { type: "Stack", props: {}, children: ["leaf"], repeat: { statePath: "/slotRows" } },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const slotted = {
+      root: "main",
+      elements,
+      state: { rows: [], slotRows: [1, 2, 3] },
+    } as unknown as Spec;
+    const result = applyRepeatBudget(slotted, 50, 500);
+    expect((result.spec.state as { slotRows: unknown[] }).slotRows).toHaveLength(3);
+    expect(result.notes).toEqual([]);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };
