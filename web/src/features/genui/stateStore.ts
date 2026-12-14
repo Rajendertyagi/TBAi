@@ -207,9 +207,12 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
       entries.delete(key);
     },
     clearMessage(messageId) {
-      const prefix = `${messageId}:`;
       for (const key of [...entries.keys()]) {
-        if (key.startsWith(prefix)) entries.delete(key);
+        // Keys are host:conversation:message:identity - and the IDENTITY itself
+        // contains colons (fence:N), so match the message SEGMENT by index,
+        // never by prefix or segment count.
+        const segments = key.split(":");
+        if (segments[2] === messageId) entries.delete(key);
       }
     },
     clearAll() {

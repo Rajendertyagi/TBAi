@@ -123,10 +123,12 @@ describe("GenUI state cache", () => {
 
   it("clears every block of one message and leaves other messages", () => {
     const cache = createGenUIStateCache(8);
-    cache.ensure("msg_a:fence:0");
-    cache.ensure("msg_a:fence:2");
-    cache.ensure("msg_b:fence:0");
+    // Real key shape: host:conversation:message:identity, identity with colon.
+    cache.ensure("host_1:conv:msg_a:fence:0");
+    cache.ensure("host_1:conv:msg_a:fence:12");
+    cache.ensure("host_2:conv:msg_a:fence:0");
+    cache.ensure("host_1:conv:msg_b:fence:0");
     cache.clearMessage("msg_a");
-    expect(cache.keys).toEqual(["msg_b:fence:0"]);
+    expect([...cache.keys].sort()).toEqual(["host_1:conv:msg_b:fence:0"]);
   });
 });
