@@ -319,12 +319,20 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   } | null>(null);
   const threadRunning = useAuiState((s) => s.thread.isRunning);
   const threadMessages = useAuiState((s) => s.thread.messages);
+  // A remount (virtualized scroll-back) reads back the pending record the LRU
+  // kept, so a failure that happened while unmounted is still attributable.
+  useLayoutEffect(() => {
+    if (awaitingOutcome.current !== null) return;
+    const persisted = storeEntry?.pendingOutcome ?? null;
+    if (persisted !== null) awaitingOutcome.current = persisted;
+  }, [storeEntry]);
   useEffect(() => {
     // Pure decision in `outcomeAttribution.ts` (unit-tested); this effect
     // only maps it to side effects.
     const outcome = attributeOutcome(awaitingOutcome.current, threadMessages, threadRunning);
     if (outcome === "pending") return;
     awaitingOutcome.current = null;
+    if (storeEntry) storeEntry.pendingOutcome = null;
     if (outcome === "failed") {
       if (storeEntry) storeEntry.submitted = false;
       setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
@@ -359,12 +367,17 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           onStatus: (status) => {
             if (status.kind === "sent") {
               const messagesNow = aui.thread.getState().messages;
-              awaitingOutcome.current = {
+              const record = {
                 // The just-appended user message is the last one right now.
                 userMessageId: messagesNow.at(-1)?.role === "user" ? messagesNow.at(-1)!.id : null,
                 messageCountAtSend: messagesNow.length,
               };
-              if (storeEntry) storeEntry.submitted = true;
+              awaitingOutcome.current = record;
+              if (storeEntry) {
+                storeEntry.submitted = true;
+                // Persisted with the block so a remount can still finish the story.
+                storeEntry.pendingOutcome = record;
+              }
             }
             setSubmitStatus(status);
           },

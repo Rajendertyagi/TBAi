@@ -16,6 +16,7 @@ import {
 } from "@assistant-ui/react";
 import { useAvailabilityStore } from "@web/features/availability/availabilityStore.ts";
 import { __resetGenUIStateForTests } from "@web/features/genui/GenUIFence.tsx";
+import { GenUIHostProvider } from "@web/features/genui/hostIdentity.ts";
 import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
 
 interface Appended {
@@ -545,4 +546,99 @@ it("reset disarms the send outcome", async () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
   });
   expect(entry.container.querySelector('[data-genui-submit-status="error"]')).toBeNull();
+}, 180000);
+
+/**
+ * One provider, a row that can unmount (virtualized scroll-away) and a
+ * thread whose last assistant message can turn into an error afterwards.
+ */
+function ToggleScene({
+  text,
+  showRow,
+  failed,
+}: {
+  text: string;
+  showRow: boolean;
+  failed: boolean;
+}) {
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages: [
+      {
+        id: "assistant_submit",
+        role: "assistant",
+        status: { type: "complete", reason: "stop" },
+        content: [{ type: "text", text }],
+      },
+      ...(failed
+        ? [
+            {
+              id: "assistant_failed",
+              role: "assistant" as const,
+              status: { type: "incomplete" as const, reason: "error" as const },
+              content: [{ type: "text" as const, text: "provider error" }],
+            },
+          ]
+        : []),
+    ],
+    isRunning: false,
+    convertMessage: (message) => message,
+    onNew: async (message) => {
+      const parts = (message.content ?? []) as Array<{ type: string; text?: string }>;
+      appended.push({
+        text: parts
+          .filter((part) => part.type === "text")
+          .map((part) => part.text ?? "")
+          .join(""),
+        partTypes: parts.map((part) => part.type),
+      });
+    },
+  });
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <GenUIHostProvider>
+        <ThreadPrimitive.Root>
+          {showRow ? <ThreadPrimitive.Messages components={{ Message }} /> : null}
+        </ThreadPrimitive.Root>
+      </GenUIHostProvider>
+    </AssistantRuntimeProvider>
+  );
+}
+
+it("a remounted row still attributes a failed send and retries once", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const draw = async (showRow: boolean, failed: boolean) => {
+    await act(async () => {
+      root.render(<ToggleScene text={SUBMIT_SPEC} showRow={showRow} failed={failed} />);
+    });
+  };
+  try {
+    await draw(true, false);
+    expect(await waitFor(() => container.querySelector("input") !== null)).toBe(true);
+    await typeName(container, "Grace");
+    await act(async () => {
+      sendButton(container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+
+    // The row scrolls away: the component (and its local ref) unmounts.
+    await draw(false, false);
+    // The turn then fails while it is unmounted.
+    await draw(false, true);
+    // Scroll back: the persisted record attributes the failure.
+    await draw(true, true);
+    expect(
+      await waitFor(() => container.textContent?.includes("The send failed") ?? false),
+    ).toBe(true);
+
+    // Exactly one retry.
+    await act(async () => {
+      sendButton(container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 2)).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
 }, 180000);

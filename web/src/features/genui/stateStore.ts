@@ -43,6 +43,12 @@ export interface GenUIStateEntry {
    * State drops the entry, so an explicit reset allows a fresh submit.
    */
   submitted: boolean;
+  /**
+   * The send whose transport outcome is still unknown, persisted beside
+   * `submitted` so a virtualized row that unmounts mid-turn can still
+   * attribute a failure (and allow exactly one retry) after it remounts.
+   */
+  pendingOutcome: { userMessageId: string | null; messageCountAtSend: number } | null;
 }
 
 export interface GenUIStateCache {
@@ -103,6 +109,7 @@ export function createGenUIStateEntry(initialState?: Record<string, unknown>): G
     seededPaths: new Set<string>(),
     editedPaths: new Set<string>(),
     submitted: false,
+    pendingOutcome: null,
   };
   const known = new Map<string, unknown>(
     Object.entries(flattenToPointers(store.getSnapshot() as Record<string, unknown>)),
