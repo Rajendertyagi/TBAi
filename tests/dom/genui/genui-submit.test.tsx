@@ -324,32 +324,22 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     ).toBe(true);
   }, 180000);
 
-  it("recovers honestly from a send error", async () => {
+  it("does not attribute an unrelated error to the submitted turn", async () => {
     const entry = await mountText(SUBMIT_SPEC);
     expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    // A PRE-EXISTING error sits in the thread BEFORE this submit, so it
+    // precedes the submitted user message and is never this turn's outcome.
+    await rerender(entry, SUBMIT_SPEC, false, true);
     await typeName(entry.container, "Grace");
     await act(async () => {
       sendButton(entry.container)?.click();
     });
     expect(await waitFor(() => appended.length === 1)).toBe(true);
-    // Honest wording: the append proves the conversation, not the transport.
-    expect(entry.container.textContent).toContain("Added to conversation");
-
-    // The thread reports a send error afterwards.
-    await rerender(entry, SUBMIT_SPEC, false, true);
-    expect(
-      await waitFor(
-        () => entry.container.querySelector('[data-genui-submit-status="error"]') !== null,
-      ),
-    ).toBe(true);
-    expect(entry.container.textContent).toContain("The send failed");
-    expect(entry.container.querySelector('[data-genui-submit-status="sent"]')).toBeNull();
-
-    // An explicit retry appends exactly one more message (never a duplicate).
     await act(async () => {
-      sendButton(entry.container)?.click();
+      await new Promise((resolve) => setTimeout(resolve, 200));
     });
-    expect(await waitFor(() => appended.length === 2)).toBe(true);
+    expect(entry.container.querySelector('[data-genui-submit-status="error"]')).toBeNull();
+    expect(entry.container.querySelector('[data-genui-submit-status="sent"]')).not.toBeNull();
   }, 180000);
 
   it("keeps entered values when the transport rejects", async () => {

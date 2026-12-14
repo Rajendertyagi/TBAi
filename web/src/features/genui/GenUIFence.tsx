@@ -296,29 +296,48 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   // The form-to-chat bridge: ONE app-owned action, bound to THIS host.
   const [submitStatus, setSubmitStatus] = useState<GenUISubmitStatus>({ kind: "idle" });
   /**
-   * Set when an append succeeded; the thread's own error state is then
-   * attributed to that append within this block's window (the flag clears on
-   * the first error or on a new submit). `append()` is void, so the thread
-   * error is the only transport signal available - the same source the
-   * composer's recovery reads.
+   * The turn an append started, attributed by message, not by a global flag.
+   *
+   * `append()` is void, so the thread's own error state is the only transport
+   * signal - the same source the composer's recovery reads. Recording the
+   * appended user message (and the count at send) is what keeps a later,
+   * unrelated error from flipping this form, and keeps a pre-existing error
+   * from being blamed on the new submit.
    */
-  const awaitingOutcome = useRef(false);
+  const awaitingOutcome = useRef<{
+    userMessageId: string | null;
+    messageCountAtSend: number;
+  } | null>(null);
   const threadRunning = useAuiState((s) => s.thread.isRunning);
-  const threadFailed = useAuiState((s) => {
-    const last = s.thread.messages.at(-1);
-    return (
-      last?.role === "assistant" &&
-      last.status?.type === "incomplete" &&
-      last.status.reason === "error"
-    );
-  });
+  const threadMessages = useAuiState((s) => s.thread.messages);
   useEffect(() => {
-    if (!awaitingOutcome.current || threadRunning || !threadFailed) return;
-    awaitingOutcome.current = false;
-    // The append did not survive the transport: allow an explicit retry.
-    if (storeEntry) storeEntry.submitted = false;
-    setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
-  }, [threadRunning, threadFailed, storeEntry]);
+    const record = awaitingOutcome.current;
+    if (record === null || threadRunning) return;
+    // Attribution needs the submitted user message IN the current thread: it
+    // is the only proof the failing reply belongs to this turn. Without it we
+    // fail closed (no flip), never blame an unrelated error.
+    if (record.userMessageId === null) return;
+    const userIndex = threadMessages.findIndex((message) => message.id === record.userMessageId);
+    if (userIndex < 0) return;
+    // The turn's own reply is the FIRST assistant message after the user
+    // message; anything later is unrelated.
+    const nextAssistantIndex = threadMessages.findIndex(
+      (message, index) => index > userIndex && message.role === "assistant",
+    );
+    if (nextAssistantIndex < 0) return;
+    const reply = threadMessages[nextAssistantIndex];
+    if (reply?.status?.type === "incomplete" && reply.status.reason === "error") {
+      awaitingOutcome.current = null;
+      // The append did not survive the transport: allow an explicit retry.
+      if (storeEntry) storeEntry.submitted = false;
+      setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
+      return;
+    }
+    if (reply?.status?.type === "complete") {
+      // Success: disarm, so a later unrelated error has nothing to flip.
+      awaitingOutcome.current = null;
+    }
+  }, [threadRunning, threadMessages, storeEntry]);
   /** Latest spec for the handler (ActionProvider keeps the first handler). */
   const submitSpec = useRef(spec);
   submitSpec.current = spec;
@@ -345,7 +364,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           },
           onStatus: (status) => {
             if (status.kind === "sent") {
-              awaitingOutcome.current = true;
+              const messagesNow = aui.thread.getState().messages;
+              awaitingOutcome.current = {
+                // The just-appended user message is the last one right now.
+                userMessageId: messagesNow.at(-1)?.id ?? null,
+                messageCountAtSend: messagesNow.length,
+              };
               if (storeEntry) storeEntry.submitted = true;
             }
             setSubmitStatus(status);
