@@ -109,6 +109,43 @@ describe("aggregate rendered-node budget", () => {
     expect(keepOf(larger)).toBeLessThanOrEqual(keepOf(smaller));
   });
 
+  it("prices each row exactly, not by an average", () => {
+    const rows = [{ sub: Array.from({ length: 50 }, () => 0) }, { sub: [0] }];
+    // Row 0 costs 51 instances (row + 50 leaves), row 1 costs 2.
+    // An average-based estimate (26.5) would keep row 0 under a budget of 30.
+    const tight = applyRepeatBudget(nestedSpec(rows), 50, 30);
+    expect((tight.spec.state as { rows: unknown[] }).rows).toHaveLength(0);
+    // 51 fits but the next row (2) no longer does: keeps one, never a
+    // partial second row.
+    const one = applyRepeatBudget(nestedSpec(rows), 50, 52);
+    expect((one.spec.state as { rows: unknown[] }).rows).toHaveLength(1);
+  });
+
+  it("does not charge a nested string-path repeat twice", () => {
+    const specNested: Spec = {
+      root: "main",
+      elements: {
+        main: { type: "Stack", props: {}, children: ["row"], repeat: { statePath: "/parents" } },
+        row: { type: "Stack", props: {}, children: ["shared"], repeat: { statePath: "/shared" } },
+        shared: { type: "Text", props: { text: "s" } },
+      },
+      state: {
+        parents: [{}, {}],
+        shared: Array.from({ length: 100 }, () => 0),
+      },
+    };
+    // Each parent row costs 101 (row + 100 shared leaves). Two rows fit in
+    // 250, and the nested repeat is already priced - it must not be
+    // truncated again by a second charge.
+    const result = applyRepeatBudget(specNested, 1000, 250);
+    const state = result.spec.state as { parents: unknown[]; shared: unknown[] };
+    expect(state.parents).toHaveLength(2);
+    expect(state.shared).toHaveLength(100);
+    // A tighter budget keeps one parent row, still exact.
+    const tight = applyRepeatBudget(specNested, 1000, 150);
+    expect((tight.spec.state as { parents: unknown[] }).parents).toHaveLength(1);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };

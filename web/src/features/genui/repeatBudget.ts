@@ -176,36 +176,64 @@ export function applyRepeatBudget(
     notes.push({ path, message: `showing first ${cap} of ${value.length} items` });
   }
 
-  // Aggregate budget, outermost repeat first, siblings in document order.
-  const order: string[] = [];
+  // Aggregate budget: one shared counter, outermost repeat first, siblings in
+  // document order. Each row is priced EXACTLY (its own subtree, nested
+  // repeats included); a kept row is never charged again, and the walk does
+  // not descend into a repeat it already priced - so nothing is double-counted.
+  let remaining = maxRenderedNodes;
+  const priceOneRow = (children: readonly string[], row: { item: unknown; basePath: string }) =>
+    children.reduce(
+      (sum, child) =>
+        sum +
+        instancesUnder(
+          spec,
+          state,
+          child,
+          row.item !== null && typeof row.item === "object"
+            ? (row.item as Record<string, unknown>)
+            : null,
+          0,
+        ),
+      0,
+    );
+
+  const processRepeat = (key: string): void => {
+    const element = spec.elements[key];
+    const path = element?.repeat?.statePath;
+    if (element === undefined || typeof path !== "string") return;
+    const items = arrayAt(state, path, null);
+    if (items === null || items.length === 0) return;
+    const children = childrenOf(element);
+    let kept = 0;
+    for (let index = 0; index < items.length; index += 1) {
+      const row = { item: items[index], basePath: `${path}/${index}` };
+      // Prefix-only: a row that does not fit ends the list - later rows are
+      // never reordered ahead of it.
+      const price = priceOneRow(children, row);
+      if (price > remaining) break;
+      remaining -= price;
+      kept += 1;
+    }
+    if (kept >= items.length) return;
+    state = writePointer(state, path, items.slice(0, kept));
+    notes.push({ path, message: `showing first ${kept} of ${items.length} items` });
+  };
+
+  // Only OUTERMOST repeats are processed: a nested repeat's cost is inside
+  // its ancestor's row price, so truncating the ancestor bounds it too.
   const seen = new Set<string>();
   const visit = (key: string): void => {
     if (seen.has(key)) return;
     seen.add(key);
-    order.push(key);
-    for (const child of childrenOf(spec.elements[key])) visit(child);
+    const element = spec.elements[key];
+    if (element === undefined) return;
+    if (element.repeat) {
+      processRepeat(key);
+      return;
+    }
+    for (const child of childrenOf(element)) visit(child);
   };
   if (spec.root !== undefined) visit(spec.root);
-
-  let remaining = maxRenderedNodes;
-  for (const key of order) {
-    const element = spec.elements[key];
-    const path = element?.repeat?.statePath;
-    if (element === undefined || path === undefined || typeof path !== "string") continue;
-    const items = arrayAt(state, path, null);
-    if (items === null || items.length === 0) continue;
-    // Cost of this whole repeat subtree when fully expanded.
-    const expanded = instancesUnder(spec, state, key, null, 0);
-    const cost = Math.max(1, expanded - 1);
-    const perItem = cost / items.length;
-    if (perItem <= 0) continue;
-    const fits = Number.isFinite(remaining) ? Math.floor(remaining / perItem) : items.length;
-    const keep = Math.min(items.length, Math.max(0, fits));
-    remaining -= keep * perItem;
-    if (keep >= items.length) continue;
-    state = writePointer(state, path, items.slice(0, keep));
-    notes.push({ path, message: `showing first ${keep} of ${items.length} items` });
-  }
 
   if (notes.length === 0) return { spec, notes };
   return { spec: { ...spec, state }, notes };
