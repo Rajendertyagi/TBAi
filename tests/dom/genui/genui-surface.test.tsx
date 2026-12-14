@@ -166,15 +166,17 @@ describe("GenUI fence through MarkdownText", () => {
     const text = [
       "```spec",
       '{"op":"add","path":"/root","value":"main"}',
-      '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Mixed"},"children":["metric"]}}',
-      '{"op":"add","path":"/elements/metric","value":{"type":"Metric","props":{"label":"CPU"},"children":[]}}',
+      '{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Mixed"},"children":["mystery"]}}',
+      '{"op":"add","path":"/elements/mystery","value":{"type":"MysteryWidget","props":{"label":"CPU"},"children":[]}}',
       "```",
     ].join("\n");
     const entry = await mount(<Scene text={text} />);
-    // The known Card renders, the unknown Metric gets the readable fallback,
-    // and the block is NOT dropped to Raw.
+    // The known Card renders, the unknown MysteryWidget gets the readable
+    // fallback, and the block is NOT dropped to Raw.
     expect(
-      await waitFor(() => entry.container.querySelector('[data-genui-fallback="Metric"]') !== null),
+      await waitFor(
+        () => entry.container.querySelector('[data-genui-fallback="MysteryWidget"]') !== null,
+      ),
     ).toBe(true);
     expect(entry.container.textContent).toContain("Mixed");
     expect(entry.container.textContent).toContain("CPU");
