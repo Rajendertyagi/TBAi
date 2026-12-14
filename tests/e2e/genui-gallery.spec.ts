@@ -181,6 +181,8 @@ test("a spec fence survives a page reload (append + load + render)", async ({ pa
 test("a custom palette restyles the GenUI surface", async ({ page, request }) => {
   test.setTimeout(180_000);
   const conversationId = await seedConversation(request, `genui palette ${Date.now()}`);
+  // Captured before any change so cleanup RESTORES it, never guesses.
+  let previousTheme: string | null = null;
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openGallery(page, conversationId);
@@ -194,19 +196,25 @@ test("a custom palette restyles the GenUI surface", async ({ page, request }) =>
           token: root.getPropertyValue("--background").trim(),
         };
       });
+    previousTheme = await page.evaluate(() =>
+      document.documentElement.getAttribute("data-tbai-theme"),
+    );
     const light = await read();
     // The real mechanism: html[data-tbai-theme="<id>"] (THEME_ATTRIBUTE).
     await page.evaluate(() => document.documentElement.setAttribute("data-tbai-theme", "caffeine"));
     await page.waitForTimeout(200);
     const custom = await read();
     expect(custom.token).not.toBe(light.token);
-    expect(custom).not.toEqual(light);
+    expect(custom.color).not.toBe(light.color);
     console.log(
       `[genui-gallery][palette] default=${JSON.stringify(light)} caffeine=${JSON.stringify(custom)}`,
     );
   } finally {
     await page
-      .evaluate(() => document.documentElement.removeAttribute("data-tbai-theme"))
+      .evaluate((previous) => {
+        if (previous === null) document.documentElement.removeAttribute("data-tbai-theme");
+        else document.documentElement.setAttribute("data-tbai-theme", previous);
+      }, previousTheme)
       .catch(() => {});
     await request.delete(`/api/conversations/${conversationId}`).catch(() => {});
   }
