@@ -39,7 +39,7 @@ import { resolveThreadConversationId } from "@/lib/thread-conversation-id";
 import { logger } from "@/lib/logger";
 import { GenUIFallback, registry } from "./registry";
 import { GenUIReasoningContext } from "./context";
-import { createSpecParser, type SpecParser } from "./parseSpec";
+import { createSpecParser } from "./parseSpec";
 import type { GenUIParseState } from "./types";
 import { blockStateKey, createGenUIStateCache, createGenUIStateEntry } from "./stateStore";
 import { attributeOutcome } from "./outcomeAttribution";
@@ -81,7 +81,11 @@ export function __genUIStateKeysForTests(): readonly string[] {
 function useFrameThrottled(value: string, flush = false): string {
   const [shown, setShown] = useState(value);
   const latest = useRef(value);
-  latest.current = value;
+  // Synced after commit, never during render (React purity): the rAF callback
+  // and the click handler run after the layout effect anyway.
+  useLayoutEffect(() => {
+    latest.current = value;
+  }, [value]);
   const frame = useRef<number | null>(null);
   useEffect(() => {
     if (value === shown || frame.current !== null) return;
@@ -158,14 +162,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
    * The parser owns mutable compiler state, so it lives in a ref and runs in a
    * layout effect - never in render (a discarded render must not advance it).
    */
-  const parserRef = useRef<SpecParser | null>(null);
-  if (parserRef.current === null) {
-    parserRef.current = createSpecParser({ caps: CAPS, knownTypes: KNOWN_TYPES });
-  }
+  // Lazy initializer: created once for this mount, never during a re-render.
+  const [parser] = useState(() => createSpecParser({ caps: CAPS, knownTypes: KNOWN_TYPES }));
   const [parsed, setParsed] = useState<GenUIParseState>({ status: "empty" });
   useLayoutEffect(() => {
-    setParsed(parserRef.current!.push(throttledCode));
-  }, [throttledCode]);
+    setParsed(parser.push(throttledCode));
+  }, [parser, throttledCode]);
   const spec =
     parsed.status === "ready" ? parsed.spec : parsed.status === "invalid" ? parsed.lastGood : null;
   // Bounded BEFORE the first render: `repeat` mounts every item of its array.
@@ -326,7 +328,9 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   }, [threadRunning, threadMessages, storeEntry]);
   /** Latest spec for the handler (ActionProvider keeps the first handler). */
   const submitSpec = useRef(spec);
-  submitSpec.current = spec;
+  useLayoutEffect(() => {
+    submitSpec.current = spec;
+  }, [spec]);
   const handlers = useMemo(
     () => ({
       submitResponse: async (params: Record<string, unknown> | undefined) => {
