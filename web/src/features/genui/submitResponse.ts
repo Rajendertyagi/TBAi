@@ -10,6 +10,7 @@
 import type { AssistantClient } from "@assistant-ui/react";
 import {
   evaluateVisibility,
+  getByPath,
   runValidationCheck,
   type Spec,
   type StateModel,
@@ -68,19 +69,10 @@ function formatValue(value: unknown): string {
  */
 export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
   const errors: string[] = [];
-  /** JSON Pointer, decoding ~1 -> / and ~0 -> ~. */
-  const readPointer = (pointer: string): unknown =>
-    pointer
-      .split("/")
-      .filter((part) => part !== "")
-      .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"))
-      .reduce<unknown>(
-        (node, part) =>
-          node !== null && typeof node === "object"
-            ? (node as Record<string, unknown>)[part]
-            : undefined,
-        stateModel,
-      );
+  // JSON Pointer resolution is the core library's: same ~1/~0 decoding,
+  // missing-path undefined, array indices - verified against the installed
+  // getByPath before replacing the hand-rolled reader.
+  const readPointer = (pointer: string): unknown => getByPath(stateModel, pointer);
   for (const [key, element] of Object.entries(spec.elements)) {
     // Hidden conditional sections must not block submission: resolve
     // `visible` with the SAME semantics the renderer uses.

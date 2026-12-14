@@ -68,3 +68,13 @@ describe("validationErrors visibility", () => {
     expect(validationErrors(plain, { email: "a@b.c" })).toEqual([]);
   });
 });
+
+it("resolves an escaped JSON Pointer key", () => {
+  const escaped = spec({
+    main: { type: "Stack", props: {}, children: ["email"] },
+    email: email({ value: { $bindState: "/a~1b" } }),
+  });
+  // /a~1b is the pointer for the key "a/b".
+  expect(validationErrors(escaped, { "a/b": "" })).toContain("Email is required");
+  expect(validationErrors(escaped, { "a/b": "x" })).toEqual([]);
+});
