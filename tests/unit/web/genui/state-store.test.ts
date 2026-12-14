@@ -160,3 +160,29 @@ it("promotes on adopt and hold: a mounted key survives cache pressure", () => {
   // No holds left: the oldest (B) goes, C stays.
   expect(cache.keys).toEqual(["C:mounted", "D:mounted"]);
 });
+
+it("protects a pending send outcome from eviction until it is attributed", () => {
+  const cache = createGenUIStateCache(2);
+  const pending = cache.ensure("pending");
+  pending.pendingOutcome = { userMessageId: "u1", messageCountAtSend: 1, at: Date.now() };
+  cache.ensure("b");
+  cache.ensure("c"); // over capacity: unprotected b goes, pending stays
+  expect(cache.keys).toContain("pending");
+  expect(cache.keys).not.toContain("b");
+  // Attributed (or reset) clears the record: evictable again.
+  pending.pendingOutcome = null;
+  cache.ensure("d");
+  expect(cache.keys).not.toContain("pending");
+});
+
+it("does not protect a pending outcome forever (ttl backstop)", () => {
+  const cache = createGenUIStateCache(1);
+  const stale = cache.ensure("stale");
+  stale.pendingOutcome = {
+    userMessageId: null,
+    messageCountAtSend: 0,
+    at: Date.now() - 11 * 60_000,
+  };
+  cache.ensure("fresh");
+  expect(cache.keys).not.toContain("stale");
+});

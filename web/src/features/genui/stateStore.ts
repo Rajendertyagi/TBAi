@@ -48,7 +48,12 @@ export interface GenUIStateEntry {
    * `submitted` so a virtualized row that unmounts mid-turn can still
    * attribute a failure (and allow exactly one retry) after it remounts.
    */
-  pendingOutcome: { userMessageId: string | null; messageCountAtSend: number } | null;
+  pendingOutcome: {
+    userMessageId: string | null;
+    messageCountAtSend: number;
+    /** When it was recorded - the TTL in `sweep` reads it. */
+    at: number;
+  } | null;
 }
 
 export interface GenUIStateCache {
@@ -154,11 +159,31 @@ export function createGenUIStateCache(capacity: number): GenUIStateCache {
     return entry;
   }
 
+  /**
+   * Entries with an unresolved send outcome stay resident (their row may be
+   * unmounted), but not forever: at most `PENDING_PROTECTION_CAP` of the
+   * newest are protected, and only for `PENDING_TTL_MS`. The fence clears the
+   * record when the outcome is attributed or on reset; the cap and TTL are the
+   * backstop for a turn that never settles.
+   */
+  const PENDING_PROTECTION_CAP = 8;
+  const PENDING_TTL_MS = 10 * 60_000;
+  function protectedPending(now: number): Set<string> {
+    const live = [...entries.entries()]
+      .filter(([, entry]) => {
+        const pending = entry.pendingOutcome;
+        return pending !== null && now - pending.at < PENDING_TTL_MS;
+      })
+      .map(([key]) => key);
+    return new Set(live.slice(-PENDING_PROTECTION_CAP));
+  }
+
   function sweep(): void {
     while (entries.size > capacity) {
-      // Mount-scoped protection wins over the cap: evict the oldest block that
-      // is not held; if every block is held, keep them all.
-      const victim = [...entries.keys()].find((key) => !holds.has(key));
+      // Protection wins over the cap: evict the oldest block that is neither
+      // held nor pending-protected; if every block is protected, keep them all.
+      const protectPending = protectedPending(Date.now());
+      const victim = [...entries.keys()].find((key) => !holds.has(key) && !protectPending.has(key));
       if (victim === undefined) return;
       entries.delete(victim);
     }

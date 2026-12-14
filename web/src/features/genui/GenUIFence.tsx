@@ -316,6 +316,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const awaitingOutcome = useRef<{
     userMessageId: string | null;
     messageCountAtSend: number;
+    at: number;
   } | null>(null);
   const threadRunning = useAuiState((s) => s.thread.isRunning);
   const threadMessages = useAuiState((s) => s.thread.messages);
@@ -371,6 +372,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
                 // The just-appended user message is the last one right now.
                 userMessageId: messagesNow.at(-1)?.role === "user" ? messagesNow.at(-1)!.id : null,
                 messageCountAtSend: messagesNow.length,
+                at: Date.now(),
               };
               awaitingOutcome.current = record;
               if (storeEntry) {

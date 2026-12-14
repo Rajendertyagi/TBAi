@@ -12,6 +12,7 @@ import {
   evaluateVisibility,
   getByPath,
   runValidationCheck,
+  splitRepeatVisibility,
   type Spec,
   type StateModel,
   type ValidationCheck,
@@ -170,7 +171,10 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
     // Hidden conditional sections must not block submission: resolve
     // `visible` with the SAME semantics the renderer uses, including the
     // repeat item scope.
-    if (!evaluateVisibility(element.visible, visibilityContext(scope))) return;
+    // A repeat element's condition splits the way the renderer splits it:
+    // the container half is evaluated once, the item filter per row.
+    const { container, itemFilter } = splitRepeatVisibility(element.visible);
+    if (!evaluateVisibility(container, visibilityContext(scope))) return;
     const children = [...(element.children ?? []), ...Object.values(element.slots ?? {}).flat()];
     if (element.repeat) {
       const items = arrayOf(element.repeat.statePath, scope);
@@ -180,6 +184,11 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
         // parent scope and double-report.
         items.forEach((item, index) => {
           const row = { item, basePath: rowBase(element.repeat?.statePath, scope, index) };
+          // The renderer hides a row whose item filter is false: never
+          // validate a field the user cannot see.
+          if (itemFilter !== undefined && !evaluateVisibility(itemFilter, visibilityContext(row))) {
+            return;
+          }
           check(key, element, row);
           for (const child of children) walk(child, row);
         });

@@ -38,6 +38,39 @@ describe("validationErrors repeat scope", () => {
     );
   });
 
+  it("skips rows hidden by the repeat's item filter", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: ["row"],
+        repeat: { statePath: "/rows" },
+        visible: { $item: "status", eq: "todo" },
+      },
+      row: {
+        type: "Input",
+        props: {
+          value: { $bindItem: "name" },
+          checks: [{ type: "required", message: "Row name required" }],
+        },
+        children: [],
+      },
+    };
+    // The done row is filtered out by the renderer: its empty name must not block.
+    expect(
+      validationErrors(spec(elements), {
+        rows: [
+          { status: "todo", name: "ok" },
+          { status: "done", name: "" },
+        ],
+      }),
+    ).toEqual([]);
+    // A visible row with an empty name still blocks.
+    expect(validationErrors(spec(elements), { rows: [{ status: "todo", name: "" }] })).toContain(
+      "Row name required",
+    );
+  });
+
   it("validates nested repeat rows against their own item, once each", () => {
     const elements = {
       main: { type: "Stack", props: {}, children: ["group"], repeat: { statePath: "/groups" } },
