@@ -261,6 +261,30 @@ describe("aggregate rendered-node budget", () => {
     );
   });
 
+  it("prices a repeat container's slots once, outside its rows", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        slots: { footer: ["foot"] },
+        repeat: { statePath: "/rows" },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+      foot: { type: "Text", props: { text: "f" } },
+    };
+    const slotted = {
+      root: "main",
+      elements,
+      state: { rows: Array.from({ length: 10 }, () => ({})) },
+    } as unknown as Spec;
+    // 10 rows x 1 leaf + 1 slot = 11, inside a budget of 12. Counting the slot
+    // per row (2 each) would keep only 6 rows.
+    const result = applyRepeatBudget(slotted, 50, 12);
+    expect((result.spec.state as { rows: unknown[] }).rows).toHaveLength(10);
+    expect(result.notes).toEqual([]);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };

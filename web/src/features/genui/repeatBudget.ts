@@ -163,10 +163,15 @@ function instancesUnderChildren(
     budget.overflow = true;
     return 0;
   }
-  const children = childrenOf(element);
+  const children = element.children ?? [];
+  const slots = Object.values(element.slots ?? {}).flat();
   const repeated = element.repeat ? repeatItems(state, element.repeat.statePath, basePath) : null;
   let total = 0;
   if (repeated !== null && repeated.items.length > 0) {
+    // Only `children` render inside each repeat scope; the container's named
+    // slots render ONCE outside it (RepeatScopeProvider wraps children only).
+    for (const slot of slots)
+      total += instancesUnder(spec, state, slot, basePath, depth + 1, budget);
     repeated.items.forEach((_item, index) => {
       if (budget.overflow) return;
       const rowBase = `${repeated.base}/${index}`;
@@ -177,7 +182,7 @@ function instancesUnderChildren(
     });
     return total;
   }
-  for (const child of children) {
+  for (const child of [...children, ...slots]) {
     total += instancesUnder(spec, state, child, basePath, depth + 1, budget);
     if (budget.overflow) return total;
   }
@@ -248,7 +253,14 @@ export function applyRepeatBudget(
     const repeated = repeatItems(state, path, null);
     const items = repeated?.items ?? null;
     if (items === null || items.length === 0) return;
-    const children = childrenOf(element);
+    // The container renders once: its named slots are outside the rows, so
+    // they are charged once here, never per row.
+    for (const slot of Object.values(element.slots ?? {}).flat()) {
+      const budget: PriceBudget = { left: remaining, overflow: false };
+      const price = instancesUnder(spec, state, slot, null, 0, budget);
+      remaining = budget.overflow ? 0 : Math.max(0, remaining - price);
+    }
+    const children = element.children ?? [];
     let kept = 0;
     for (let index = 0; index < items.length; index += 1) {
       const row = { basePath: `${path}/${index}` };
