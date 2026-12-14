@@ -77,12 +77,18 @@ export function GenUiChip({ conversationId }: { conversationId: string | null })
       title="Adds the component catalog to this conversation's system prompt"
       className="text-muted-foreground hover:text-foreground border-border/60 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
     >
-      GenUI guidance (this chat) <span aria-hidden="true">×</span>
+      GenUI guidance (this chat) <span aria-hidden="true">Ãƒâ€”</span>
     </button>
   );
 }
 
-function AttachDropdown({ conversationId }: { conversationId: string | null }) {
+function AttachDropdown({
+  conversationId,
+  showGenUi,
+}: {
+  conversationId: string | null;
+  showGenUi: boolean;
+}) {
   const genUiEnabled = useGenUiToggleStore((state) =>
     genUiGuidanceFor(state.byConversation, conversationId),
   );
@@ -118,21 +124,26 @@ function AttachDropdown({ conversationId }: { conversationId: string | null }) {
           <span>{composerConfig.copy.addGithub}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {/* On-demand GenUI guidance: nothing is sent while this is off. */}
-        <DropdownMenuItem onSelect={() => toggleGenUi(conversationId)} aria-checked={genUiEnabled}>
-          <span>GenUI guidance (this chat): {genUiEnabled ? "On" : "Off"}</span>
-        </DropdownMenuItem>
+        {/* On-demand GenUI guidance: nothing is sent while this is off. */} ? (
+        {showGenUi ? (
+          <DropdownMenuItem
+            onSelect={() => toggleGenUi(conversationId)}
+            aria-checked={genUiEnabled}
+          >
+            <span>GenUI guidance (this chat): {genUiEnabled ? "On" : "Off"}</span>
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 /**
- * The app's single composer instance (one definition, one live mount —
+ * The app's single composer instance (one definition, one live mount Ã¢â‚¬â€
  * ChatWindow owns the tag and injects it into the welcome/docked placement).
  * The box is textarea + button row only, unconditionally identical
  * everywhere; the folder scope chip renders as a separate row below it
- * (deliberate divergence from Codeg's inside-the-box row — see decisions).
+ * (deliberate divergence from Codeg's inside-the-box row Ã¢â‚¬â€ see decisions).
  */
 function Composer({
   isWelcomeDraft = false,
@@ -146,7 +157,7 @@ function Composer({
   // Why BOTH the headless hook and `ComposerPrimitive.Input` (below): the
   // primitive owns the textarea (auto-resize, submit keys, focus), while this
   // hook exposes the same composer state as VALUES so the custom send path can
-  // intercept a send before the library performs it — the OpenCode draft first
+  // intercept a send before the library performs it Ã¢â‚¬â€ the OpenCode draft first
   // send must be materialized and handed off, never sent to Direct /api/chat.
   // The docs present the hook as an alternative to the primitive for owning the
   // DOM outright; using both is deliberate here, and only for that interception.
@@ -156,7 +167,7 @@ function Composer({
   // the keyboard. See `lib/focus.ts` for why the composer has to yield.
   const keyboardClaimed = useKeyboardClaimed();
   // Thread identity for draft persistence. Guarded: the composer also mounts
-  // under runtimes where the thread item may be momentarily unavailable —
+  // under runtimes where the thread item may be momentarily unavailable Ã¢â‚¬â€
   // without an identity we skip persistence rather than cross-contaminate.
   const threadKey = (() => {
     try {
@@ -184,13 +195,13 @@ function Composer({
   }, [conversationScopeId]);
   const isOffline = useAvailabilityStore((s) => s.status === "offline");
 
-  // ── Dead-run recovery (Phase 3) ────────────────────────────────────────────
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Dead-run recovery (Phase 3) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   // The third inline strip, sibling to `codeSendError` and `compactError`.
   //
   // Retry is offered ONLY when the server confirmed the run is `interrupted` AND
   // the prompt survived (`canRetry`). Those two conditions are the whole safety
   // story: a run that completed can never satisfy the first, and a run whose
-  // prompt is unknown can never satisfy the second — so Retry can neither
+  // prompt is unknown can never satisfy the second Ã¢â‚¬â€ so Retry can neither
   // duplicate a finished reply nor send an empty message. Everything else shows
   // the sentence and no button, which is the honest direction to fail.
   const recovery = useStreamRecoveryStore((s) => (threadKey ? s.byThread[threadKey] : undefined));
@@ -236,13 +247,13 @@ function Composer({
   }, [threadKey, composerText]);
   // Draft engine for the welcome surface. Bound threads never set
   // isWelcomeDraft, so showOpenCodeDraft is true only on the new-chat draft
-  // with the OpenCode engine — never inferred, always explicit.
+  // with the OpenCode engine Ã¢â‚¬â€ never inferred, always explicit.
   const draftEngine = useWelcomeEngineStore((s) => s.engine);
   const showOpenCodeDraft = isWelcomeDraft && draftEngine === "opencode";
 
-  // ── Slash commands + compact (OpenCode surface only) ─────────────────────
-  // All OpenCode-specific composer state — command feed, runtime context,
-  // compact session — is owned by the OpenCode feature via this hook. The
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Slash commands + compact (OpenCode surface only) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // All OpenCode-specific composer state Ã¢â‚¬â€ command feed, runtime context,
+  // compact session Ã¢â‚¬â€ is owned by the OpenCode feature via this hook. The
   // shared Composer has zero static opencode imports.
   const slashCommandsEnabled = isCodeSurface || showOpenCodeDraft;
   const openCode = useOpenCodeComposerState({
@@ -255,15 +266,15 @@ function Composer({
 
   // The library hook owns trigger detection, filtering and keyboard routing;
   // only the item list and the execute action are ours. Called unconditionally
-  // (hooks may not be conditional) — an empty list simply never opens.
+  // (hooks may not be conditional) Ã¢â‚¬â€ an empty list simply never opens.
   //
   // Direct contributes its OWN commands here. It previously contributed none, because
-  // the palette was gated on `slashCommandsEnabled` — an OpenCode-only condition —
+  // the palette was gated on `slashCommandsEnabled` Ã¢â‚¬â€ an OpenCode-only condition Ã¢â‚¬â€
   // which left `/compact` reachable only by typing all seven characters. The gate was
   // right for the OpenCode feed and wrong for the built-in: the feed's commands cannot
   // run on Direct, but `/compact` is Direct's own and always could.
   //
-  // The rows are built by a pure function rather than inline here, so the token→name
+  // The rows are built by a pure function rather than inline here, so the tokenÃ¢â€ â€™name
   // conversion the palette depends on is executable by a test. It was previously a
   // source-string assertion, which passed while the entry still inserted `//compact `.
   // biome-ignore lint/correctness/useExhaustiveDependencies: false positive. The body passes `composerConfig.copy.compactCommandDescription` straight into `buildDirectCompactEntries`, but Biome does not match this nested member expression against the same expression in the dependency list.
@@ -294,9 +305,9 @@ function Composer({
   // interception below (`onSubmit` on the Root form) diverts a `/compact` box
   // to the hook's `runCompact` BEFORE the library's own submit handler runs.
   const { runCompact, compactError } = openCode;
-  // ── Direct `/compact` execution ─────────────────────────────────────────
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Direct `/compact` execution Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   // The conversation as the thread currently holds it. Read during render
-  // because `useAuiState` is a subscription, not an imperative getter — the value
+  // because `useAuiState` is a subscription, not an imperative getter Ã¢â‚¬â€ the value
   // is always the latest one a render has seen, and every send re-renders before
   // the next submit can happen.
   const directThreadMessages = useAuiState(
@@ -312,7 +323,7 @@ function Composer({
   );
   // The command leaves its result IN THE TRANSCRIPT, not in composer state. That is
   // the whole point: a compaction is an event in the conversation, so it is a
-  // message part the history adapter persists and the codec reloads — not React
+  // message part the history adapter persists and the codec reloads Ã¢â‚¬â€ not React
   // state that vanishes on refresh.
   //
   // `compacting` / `compactError` are deliberately NOT touched here. They are shared
@@ -338,7 +349,7 @@ function Composer({
       // prompt. No chat run, no provider call, no assistant reply.
       //
       // This is the OPTIMISTIC half only. The server already wrote the durable row
-      // (`anchorMessageId`) — `thread().append()` is not a persistence path in this
+      // (`anchorMessageId`) Ã¢â‚¬â€ `thread().append()` is not a persistence path in this
       // runtime, because `adapters.history` is unset and only transported messages
       // are written. The append exists so the divider is on screen immediately; the
       // row the server wrote is what a reload replays, so exactly one divider
@@ -353,7 +364,7 @@ function Composer({
       setText("");
       clearComposerDraft(threadKey);
     } catch {
-      // Transport failure only — the request never produced a status, so there is
+      // Transport failure only Ã¢â‚¬â€ the request never produced a status, so there is
       // no outcome to represent. The text is KEPT so a retry is possible.
       logger.warn("direct", "compact.command_failed", { threadId: threadKey ?? undefined });
     } finally {
@@ -363,7 +374,7 @@ function Composer({
     }
   };
 
-  // The context panel's "Compress now" — routed through the SAME command handler the
+  // The context panel's "Compress now" Ã¢â‚¬â€ routed through the SAME command handler the
   // typed `/compact` uses, not a second transport and not a direct call into
   // `runDirectCompact`.
   //
@@ -395,9 +406,9 @@ function Composer({
 
   // OpenCode draft first send (Phase 4): the Direct runtime must NEVER see
   // this send (it would mint an opencode row then fail the prompt with
-  // ENGINE_MISMATCH 422). Instead: snapshot once → materialize via the
-  // single owner → stash the text as the conversation's pending first prompt
-  // → bind the agent tab (the focus controller navigates to /code/:id). The Code
+  // ENGINE_MISMATCH 422). Instead: snapshot once Ã¢â€ â€™ materialize via the
+  // single owner Ã¢â€ â€™ stash the text as the conversation's pending first prompt
+  // Ã¢â€ â€™ bind the agent tab (the focus controller navigates to /code/:id). The Code
   // surface consumes the stash into its session-bound runtime exactly once.
   // Failure keeps the text in the box (never cleared here) with a truthful
   // error; offline is already gated by the inert button below.
@@ -433,8 +444,8 @@ function Composer({
     }
   };
 
-  // ── The single send funnel ─────────────────────────────────────────────
-  // EVERY submit — Enter, the Send button, touch, programmatic — arrives here,
+  // Ã¢â€â‚¬Ã¢â€â‚¬ The single send funnel Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // EVERY submit Ã¢â‚¬â€ Enter, the Send button, touch, programmatic Ã¢â‚¬â€ arrives here,
   // and this is the only place that decides what submitting means.
   //
   // It has to be the only place, because the library cannot be asked to defer.
@@ -505,7 +516,7 @@ function Composer({
           )}
         >
           {/* Textarea: the primitive owns auto-resize (controlled by the
-            runtime, including programmatic clears on send) — no hand-rolled
+            runtime, including programmatic clears on send) Ã¢â‚¬â€ no hand-rolled
             height hook, so paste-then-send always shrinks back. */}
           <div className="px-3 pb-1 pt-3">
             <ComposerPrimitive.Input
@@ -524,12 +535,12 @@ function Composer({
               // (matches ChatGPT / Slack / WhatsApp). Desktop is unchanged: the
               // flag only downgrades the default "enter" mode.
               unstable_insertNewlineOnTouchEnter
-              // The platform's own spell checker — no bundled dictionary, no
+              // The platform's own spell checker Ã¢â‚¬â€ no bundled dictionary, no
               // library. User-controlled from Settings > Appearance, and on by
               // default (which is also the bare-textarea default, so omitting
               // the attribute would behave identically).
               spellCheck={spellCheckEnabled}
-              placeholder="Send a message…  (Enter to send)"
+              placeholder="Send a messageÃ¢â‚¬Â¦  (Enter to send)"
               rows={1}
               className={cn(
                 "w-full resize-none bg-transparent text-sm text-foreground",
@@ -544,9 +555,9 @@ function Composer({
             and keyboard routing (plugins get first refusal on keydown, so
             Enter picks an item instead of submitting while the popover is
             open); this only supplies the items and the execute action. Mounted
-            on the OpenCode surface only — see `slashCommandsEnabled`.
+            on the OpenCode surface only Ã¢â‚¬â€ see `slashCommandsEnabled`.
             The library keeps the popover open whenever the `/` trigger is
-            detected, even when NOTHING matches the query — so an empty result
+            detected, even when NOTHING matches the query Ã¢â‚¬â€ so an empty result
             would render as a small empty bordered box. The `:has` rule below
             hides the box when the item group is empty (Enter then submits the
             text normally); it depends only on the group being empty, never on
@@ -570,7 +581,7 @@ function Composer({
                         // Single-line rows (label + inline truncated description),
                         // not stacked two-line cards: 24 mixed command/skill rows
                         // scan as names first. Highlight MUST key on
-                        // `data-highlighted` — that is the attribute the library
+                        // `data-highlighted` Ã¢â‚¬â€ that is the attribute the library
                         // sets on keyboard navigation (`data-selected` is never
                         // set, so styling it leaves arrow-key movement invisible).
                         <ComposerPrimitive.Unstable_TriggerPopoverItem
@@ -623,8 +634,13 @@ function Composer({
           <div className="flex items-end justify-between gap-1.5 px-3 pb-3 pt-2">
             {/* Left: attach */}
             <div className="flex items-end gap-1.5">
-              <AttachDropdown conversationId={conversationScopeId} />
-              <GenUiChip conversationId={conversationScopeId} />
+              <AttachDropdown
+                conversationId={conversationScopeId}
+                showGenUi={!isCodeSurface && !showOpenCodeDraft}
+              />
+              {!isCodeSurface && !showOpenCodeDraft ? (
+                <GenUiChip conversationId={conversationScopeId} />
+              ) : null}
             </div>
 
             {/* Right: thinking, model, voice, send/stop (single slot) */}
@@ -633,7 +649,7 @@ function Composer({
                  the provider's saved level); also sets a one-shot override for the
                  immediate next message. */}
               {/* OpenCode (both the started Code chat and the new-chat draft) renders
-                 the same three independent chips — Agent, Model, Thinking — each
+                 the same three independent chips Ã¢â‚¬â€ Agent, Model, Thinking Ã¢â‚¬â€ each
                  persisting to its own store column (bound conversation, or the
                  welcome-engine store in draft). Never the Direct provider chips,
                  and the Thinking chip auto-hides when the model exposes no
@@ -655,7 +671,7 @@ function Composer({
                   {...(compactFromPanel === undefined ? {} : { onCompact: compactFromPanel })}
                 />
               )}
-              {/* Voice — always visible, disabled (no DictationAdapter) */}
+              {/* Voice Ã¢â‚¬â€ always visible, disabled (no DictationAdapter) */}
               <TooltipIconButton
                 tooltip="Voice not available"
                 side="top"
@@ -664,14 +680,14 @@ function Composer({
                 <Mic className="size-3.5" />
               </TooltipIconButton>
               {/* Single action slot (docs idiom): exactly one of Send / Cancel
-                is mounted — arrow when idle, square Stop while generating.
+                is mounted Ã¢â‚¬â€ arrow when idle, square Stop while generating.
                 Same footprint, so the row never shifts on swap. While the
                 backend is offline the Send primitive is replaced by an inert
                 button (same footprint) that carries the "you are offline" copy:
                 the draft is retained, nothing is sent or queued, and recovery
                 never auto-submits.
 
-                The BUTTON is not the gate — a disabled button only stops
+                The BUTTON is not the gate Ã¢â‚¬â€ a disabled button only stops
                 clicks. Enter (which submits the form) and any programmatic
                 `aui.composer.send()` are held shut by `isSendDisabled` on the
                 runtime; this swap exists for the copy and the affordance. */}
