@@ -292,3 +292,24 @@ describe("prop robustness", () => {
     if (state.status === "ready") expect(state.unused).toEqual(["orphan"]);
   });
 });
+
+it("reachability follows named slots", () => {
+  const p = createSpecParser({ caps: CAPS });
+  const state = p.push(
+    JSON.stringify({
+      root: "main",
+      elements: {
+        main: { type: "Card", props: {}, children: [], slots: { body: ["slotted"] } },
+        slotted: { type: "Text", props: {} },
+        orphan: { type: "Text", props: {} },
+      },
+    }),
+  );
+  expect(state.status).toBe("ready");
+  if (state.status === "ready") {
+    // Referenced only from a slot: reachable.
+    expect(state.unused).not.toContain("slotted");
+    // Referenced from nowhere: still reported.
+    expect(state.unused).toContain("orphan");
+  }
+});

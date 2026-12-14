@@ -161,7 +161,13 @@ function reachableElements(root: string, elements: ElementMap): Set<string> {
     const key = queue.pop();
     if (key === undefined || reached.has(key)) continue;
     reached.add(key);
-    for (const child of elements[key]?.children ?? []) queue.push(child);
+    const element = elements[key];
+    for (const child of element?.children ?? []) queue.push(child);
+    // Named slots are part of the tree too (`pruneShells` already handles
+    // both); following only `children` reported slotted elements as unused.
+    for (const slot of Object.values(element?.slots ?? {})) {
+      for (const child of slot) queue.push(child);
+    }
   }
   return reached;
 }
