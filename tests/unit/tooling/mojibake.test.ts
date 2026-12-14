@@ -27,11 +27,13 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 /**
- * A cp1252-encoded lead byte followed by a continuation byte, the `â€` euro
- * run, or a doubled `Â`. No `\b`: `Ã` is not an ASCII word character, so a word
- * boundary would never match it.
+ * A cp1252-encoded lead byte followed by a continuation byte, the euro-sign
+ * run, or a doubled A-circumflex. Written with unicode escapes so this file's
+ * own source contains no literal mojibake (it would otherwise flag itself).
+ * No `\b`: the lead char is not an ASCII word character, so a word boundary
+ * would never match it.
  */
-const MOJIBAKE = /Ã[\x80-\xBF]|â€|Ã‚/;
+const MOJIBAKE = /\u00C3[\x80-\xBF]|\u00E2\u20AC|\u00C3\u201A/;
 
 function trackedTextFiles(): string[] {
   const result = Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT });
