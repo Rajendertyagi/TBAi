@@ -10,7 +10,7 @@
  * says so and the Raw view keeps the full source.
  */
 
-import type { Spec, UIElement } from "@json-render/core";
+import { getByPath, resolveRepeatStatePath, type Spec, type UIElement } from "@json-render/core";
 import { immutableSetByPath } from "@json-render/core/store-utils";
 
 export interface RepeatNote {
@@ -80,24 +80,28 @@ function childrenOf(element: UIElement | undefined): string[] {
 }
 
 /**
- * Resolves a repeat's array for one item scope: a plain state pointer, or an
- * item-relative `{ $item: "field" }`, which is the VALUE at that field of the
- * enclosing item (the array itself, not a pointer).
+ * Resolves a repeat's array and the base path of its rows.
+ *
+ * A plain state pointer resolves from the top-level state. An item-relative
+ * `{ $item: "field" }` goes through the OFFICIAL resolution
+ * (`resolveRepeatStatePath` builds the absolute pointer from the enclosing
+ * row's base path, so nested pointers like `nested/rows` work), then
+ * `getByPath`.
  */
-function arrayAt(
+function repeatItems(
   state: Record<string, unknown>,
   path: unknown,
-  itemScope: Record<string, unknown> | null,
-): unknown[] | null {
+  basePath: string | null,
+): { items: unknown[]; base: string } | null {
   if (typeof path === "string") {
     const value = readPointer(state, path);
-    return Array.isArray(value) ? value : null;
+    return Array.isArray(value) ? { items: value, base: path } : null;
   }
-  if (path === null || typeof path !== "object") return null;
-  const field = (path as { $item?: unknown }).$item;
-  if (typeof field !== "string" || itemScope === null) return null;
-  const value = itemScope[field];
-  return Array.isArray(value) ? value : null;
+  if (path === null || typeof path !== "object" || basePath === null) return null;
+  const pointer = resolveRepeatStatePath(path as never, basePath);
+  if (pointer === undefined) return null;
+  const value = getByPath(state, pointer);
+  return Array.isArray(value) ? { items: value, base: pointer } : null;
 }
 
 const MAX_WALK_DEPTH = 64;
@@ -120,7 +124,7 @@ function instancesUnder(
   spec: Spec,
   state: Record<string, unknown>,
   key: string,
-  itemScope: Record<string, unknown> | null,
+  basePath: string | null,
   depth: number,
   budget: PriceBudget,
 ): number {
@@ -132,7 +136,7 @@ function instancesUnder(
     budget.overflow = true;
     return 0;
   }
-  return 1 + instancesUnderChildren(spec, state, element, itemScope, depth, budget);
+  return 1 + instancesUnderChildren(spec, state, element, basePath, depth, budget);
 }
 
 /** Element instances rendered UNDER one element (its repeat expanded). */
@@ -140,27 +144,27 @@ function instancesUnderChildren(
   spec: Spec,
   state: Record<string, unknown>,
   element: UIElement,
-  itemScope: Record<string, unknown> | null,
+  basePath: string | null,
   depth: number,
   budget: PriceBudget,
 ): number {
   if (depth > MAX_WALK_DEPTH || budget.overflow) return 0;
   const children = childrenOf(element);
-  const items = element.repeat ? arrayAt(state, element.repeat.statePath, itemScope) : null;
+  const repeated = element.repeat ? repeatItems(state, element.repeat.statePath, basePath) : null;
   let total = 0;
-  if (items !== null && items.length > 0) {
-    for (const item of items) {
-      const scope =
-        item !== null && typeof item === "object" ? (item as Record<string, unknown>) : null;
+  if (repeated !== null && repeated.items.length > 0) {
+    repeated.items.forEach((_item, index) => {
+      if (budget.overflow) return;
+      const rowBase = `${repeated.base}/${index}`;
       for (const child of children) {
-        total += instancesUnder(spec, state, child, scope, depth + 1, budget);
-        if (budget.overflow) return total;
+        total += instancesUnder(spec, state, child, rowBase, depth + 1, budget);
+        if (budget.overflow) return;
       }
-    }
+    });
     return total;
   }
   for (const child of children) {
-    total += instancesUnder(spec, state, child, itemScope, depth + 1, budget);
+    total += instancesUnder(spec, state, child, basePath, depth + 1, budget);
     if (budget.overflow) return total;
   }
   return total;
@@ -213,13 +217,9 @@ export function applyRepeatBudget(
     remaining: number,
   ): number => {
     const budget: PriceBudget = { left: remaining, overflow: false };
-    const itemScope =
-      row.item !== null && typeof row.item === "object"
-        ? (row.item as Record<string, unknown>)
-        : null;
     let total = 0;
     for (const child of children) {
-      total += instancesUnder(spec, state, child, itemScope, 0, budget);
+      total += instancesUnder(spec, state, child, row.basePath, 0, budget);
       if (budget.overflow) return remaining + 1;
     }
     return total;
@@ -229,7 +229,8 @@ export function applyRepeatBudget(
     const element = spec.elements[key];
     const path = element?.repeat?.statePath;
     if (element === undefined || typeof path !== "string") return;
-    const items = arrayAt(state, path, null);
+    const repeated = repeatItems(state, path, null);
+    const items = repeated?.items ?? null;
     if (items === null || items.length === 0) return;
     const children = childrenOf(element);
     let kept = 0;

@@ -170,6 +170,30 @@ describe("aggregate rendered-node budget", () => {
     expect((result.spec.state as { shared: unknown[] }).shared).toHaveLength(0);
   });
 
+  it("resolves a nested $item pointer", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["row"], repeat: { statePath: "/rows" } },
+      row: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        repeat: { statePath: { $item: "nested/rows" } },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const nested = {
+      root: "main",
+      elements,
+      state: { rows: [{ nested: { rows: [1, 2, 3] } }] },
+    } as unknown as Spec;
+    // One row prices as 1 + 3 leaves = 4: a budget of 2 cannot fit it.
+    // Reading `$item` as a plain property finds no array and prices the row 1.
+    const tight = applyRepeatBudget(nested, 50, 2);
+    expect((tight.spec.state as { rows: unknown[] }).rows).toHaveLength(0);
+    const roomy = applyRepeatBudget(nested, 50, 100);
+    expect((roomy.spec.state as { rows: unknown[] }).rows).toHaveLength(1);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };
