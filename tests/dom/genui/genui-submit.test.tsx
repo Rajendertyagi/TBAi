@@ -324,6 +324,34 @@ describe("GenUI submitResponse (Phase 4B)", () => {
     ).toBe(true);
   }, 180000);
 
+  it("flips the form to error and allows exactly one retry", async () => {
+    const entry = await mountText(SUBMIT_SPEC);
+    expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);
+    await typeName(entry.container, "Grace");
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 1)).toBe(true);
+    expect(entry.container.textContent).toContain("Added to conversation");
+
+    // The first assistant message after the submitted user message is an
+    // errored reply: that IS this turn's outcome.
+    await rerender(entry, SUBMIT_SPEC, false, true);
+    expect(
+      await waitFor(
+        () => entry.container.querySelector('[data-genui-submit-status="error"]') !== null,
+      ),
+    ).toBe(true);
+    expect(entry.container.textContent).toContain("The send failed");
+    expect(entry.container.querySelector('[data-genui-submit-status="sent"]')).toBeNull();
+
+    // Retry appends exactly one more message (never a duplicate).
+    await act(async () => {
+      sendButton(entry.container)?.click();
+    });
+    expect(await waitFor(() => appended.length === 2)).toBe(true);
+  }, 180000);
+
   it("does not attribute an unrelated error to the submitted turn", async () => {
     const entry = await mountText(SUBMIT_SPEC);
     expect(await waitFor(() => entry.container.querySelector("input") !== null)).toBe(true);

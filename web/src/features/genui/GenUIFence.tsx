@@ -42,6 +42,7 @@ import { GenUIReasoningContext } from "./context";
 import { createSpecParser, type SpecParser } from "./parseSpec";
 import type { GenUIParseState } from "./types";
 import { blockStateKey, createGenUIStateCache, createGenUIStateEntry } from "./stateStore";
+import { attributeOutcome } from "./outcomeAttribution";
 import {
   createSubmitResponseHandler,
   validationErrors,
@@ -311,31 +312,14 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const threadRunning = useAuiState((s) => s.thread.isRunning);
   const threadMessages = useAuiState((s) => s.thread.messages);
   useEffect(() => {
-    const record = awaitingOutcome.current;
-    if (record === null || threadRunning) return;
-    // Attribution needs the submitted user message IN the current thread: it
-    // is the only proof the failing reply belongs to this turn. Without it we
-    // fail closed (no flip), never blame an unrelated error.
-    if (record.userMessageId === null) return;
-    const userIndex = threadMessages.findIndex((message) => message.id === record.userMessageId);
-    if (userIndex < 0) return;
-    // The turn's own reply is the FIRST assistant message after the user
-    // message; anything later is unrelated.
-    const nextAssistantIndex = threadMessages.findIndex(
-      (message, index) => index > userIndex && message.role === "assistant",
-    );
-    if (nextAssistantIndex < 0) return;
-    const reply = threadMessages[nextAssistantIndex];
-    if (reply?.status?.type === "incomplete" && reply.status.reason === "error") {
-      awaitingOutcome.current = null;
-      // The append did not survive the transport: allow an explicit retry.
+    // Pure decision in `outcomeAttribution.ts` (unit-tested); this effect
+    // only maps it to side effects.
+    const outcome = attributeOutcome(awaitingOutcome.current, threadMessages, threadRunning);
+    if (outcome === "pending") return;
+    awaitingOutcome.current = null;
+    if (outcome === "failed") {
       if (storeEntry) storeEntry.submitted = false;
       setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
-      return;
-    }
-    if (reply?.status?.type === "complete") {
-      // Success: disarm, so a later unrelated error has nothing to flip.
-      awaitingOutcome.current = null;
     }
   }, [threadRunning, threadMessages, storeEntry]);
   /** Latest spec for the handler (ActionProvider keeps the first handler). */
