@@ -330,3 +330,21 @@ ${mainPatch}
   // lastGood is the previous VALIDATED UI, never the half-mutated compiler.
   if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
 });
+
+it("names an unknown patch operation instead of silently counting it", () => {
+  const p = parser();
+  expect(
+    p.push(
+      '{"op":"add","path":"/root","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}',
+    ).status,
+  ).toBe("ready");
+  const state = p.push('{"op":"merge","path":"/root","value":"other"}');
+  expect(state.status).toBe("invalid");
+  if (state.status === "invalid") {
+    expect(state.errors.some((error) => error.message.includes("Unknown patch operation"))).toBe(
+      true,
+    );
+    // The last good UI is kept.
+    expect(state.lastGood?.root).toBe("main");
+  }
+});

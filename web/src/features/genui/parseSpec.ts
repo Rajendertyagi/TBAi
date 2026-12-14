@@ -73,6 +73,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The RFC 6902 operations the library's applier understands. */
+const PATCH_OPS = new Set(["add", "remove", "replace", "move", "copy", "test"]);
+
 /** A complete patch line: a JSON object with `op` and `path`. */
 function isPatchLine(line: string): boolean {
   try {
@@ -358,6 +361,21 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
       if (mode === "jsonl") {
         compiler ??= createSpecStreamCompiler();
         const lines = trimmed.split(/\r?\n/).filter((line) => line.trim().length > 0);
+        // The library's patch switch has no default: an unknown op name is
+        // counted as applied while changing nothing. Name it instead - only
+        // COMPLETE lines are judged (an unparsable trailing line stays
+        // buffered by the compiler).
+        for (const line of lines) {
+          let op: unknown;
+          try {
+            op = (JSON.parse(line) as { op?: unknown }).op;
+          } catch {
+            continue;
+          }
+          if (typeof op === "string" && !PATCH_OPS.has(op)) {
+            return invalid([{ code: "invalid-patch", message: `Unknown patch operation "${op}"` }]);
+          }
+        }
         // A COMPLETE final line has no trailing newline yet; push one so the
         // compiler applies it. An incomplete line is left buffered.
         const lastLine = lines.at(-1) ?? "";
