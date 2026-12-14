@@ -71,6 +71,32 @@ describe("validationErrors repeat scope", () => {
     );
   });
 
+  it("applies an item filter on a child INSIDE a repeat row", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["row"], repeat: { statePath: "/rows" } },
+      row: { type: "Stack", props: {}, children: ["name"] },
+      name: {
+        type: "Input",
+        props: {
+          value: { $bindItem: "name" },
+          checks: [{ type: "required", message: "Name required" }],
+        },
+        visible: { $item: "status", eq: "todo" },
+        children: [],
+      },
+    };
+    // Only the todo row is visible: hidden done rows never block.
+    expect(
+      validationErrors(spec(elements), {
+        rows: [
+          { status: "todo", name: "" },
+          { status: "done", name: "" },
+        ],
+      }),
+    ).toHaveLength(1);
+    expect(validationErrors(spec(elements), { rows: [{ status: "done", name: "" }] })).toEqual([]);
+  });
+
   it("validates nested repeat rows against their own item, once each", () => {
     const elements = {
       main: { type: "Stack", props: {}, children: ["group"], repeat: { statePath: "/groups" } },

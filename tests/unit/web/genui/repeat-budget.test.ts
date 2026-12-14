@@ -146,6 +146,30 @@ describe("aggregate rendered-node budget", () => {
     expect((tight.spec.state as { parents: unknown[] }).parents).toHaveLength(1);
   });
 
+  it("stops pricing a deeply nested repeat instead of expanding it fully", () => {
+    const elements: Record<string, unknown> = {
+      main: { type: "Stack", props: {}, children: ["l1"], repeat: { statePath: "/shared" } },
+    };
+    for (let level = 1; level <= 6; level += 1) {
+      elements[`l${level}`] = {
+        type: "Stack",
+        props: {},
+        children: level < 6 ? [`l${level + 1}`] : [],
+        repeat: { statePath: "/shared" },
+      };
+    }
+    const nested: Spec = {
+      root: "main",
+      elements: elements as never,
+      state: { shared: Array.from({ length: 500 }, () => 0) },
+    };
+    // Each level re-reads the same array (the pathological case). Without an
+    // early abort this would expand 50^6 instances; it must finish at once.
+    const result = applyRepeatBudget(nested, 50, 100);
+    // One row already costs more than the whole budget: prefix-only keeps none.
+    expect((result.spec.state as { shared: unknown[] }).shared).toHaveLength(0);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };

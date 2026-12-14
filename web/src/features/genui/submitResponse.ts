@@ -84,6 +84,8 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
           stateModel,
           repeatItem: scope.item,
           repeatIndex: Number(scope.basePath.slice(scope.basePath.lastIndexOf("/") + 1)) || 0,
+          // The renderer supplies it too: $bindItem operands resolve from it.
+          repeatBasePath: scope.basePath,
         };
 
   /** The array a repeat iterates, for this row's scope. */
@@ -173,10 +175,10 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
     // repeat item scope.
     // A repeat element's condition splits the way the renderer splits it:
     // the container half is evaluated once, the item filter per row.
-    const { container, itemFilter } = splitRepeatVisibility(element.visible);
-    if (!evaluateVisibility(container, visibilityContext(scope))) return;
     const children = [...(element.children ?? []), ...Object.values(element.slots ?? {}).flat()];
     if (element.repeat) {
+      const { container, itemFilter } = splitRepeatVisibility(element.visible);
+      if (!evaluateVisibility(container, visibilityContext(scope))) return;
       const items = arrayOf(element.repeat.statePath, scope);
       if (items !== null) {
         // A repeating element is validated once per ROW it renders, never
@@ -195,6 +197,9 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
         return;
       }
     }
+    // Not a repeat: the WHOLE condition applies (both halves), with this
+    // element's scope - a $item condition inside a repeat row still hides it.
+    if (!evaluateVisibility(element.visible, visibilityContext(scope))) return;
     check(key, element, scope);
     for (const child of children) walk(child, scope);
   };

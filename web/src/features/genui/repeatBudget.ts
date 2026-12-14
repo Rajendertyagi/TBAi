@@ -103,20 +103,36 @@ function arrayAt(
 const MAX_WALK_DEPTH = 64;
 
 /**
- * Element instances one element contributes, with its own repeat expanded.
- * `repeat` mounts every item, so a nested repeat multiplies.
+ * Counts element instances, stopping as soon as the budget is exceeded.
+ *
+ * The pricing itself must not become the unbounded work the budget exists to
+ * prevent: nested string-path repeats re-read the same array, so a full
+ * expansion is exponential in depth. `left` decrements per counted instance
+ * and `overflow` proves "more than the remaining budget" without finishing.
  */
+interface PriceBudget {
+  left: number;
+  overflow: boolean;
+}
+
+/** Element instances one element contributes, with its own repeat expanded. */
 function instancesUnder(
   spec: Spec,
   state: Record<string, unknown>,
   key: string,
   itemScope: Record<string, unknown> | null,
   depth: number,
+  budget: PriceBudget,
 ): number {
-  if (depth > MAX_WALK_DEPTH) return 0;
+  if (depth > MAX_WALK_DEPTH || budget.overflow) return 0;
   const element = spec.elements[key];
   if (element === undefined) return 0;
-  return 1 + instancesUnderChildren(spec, state, element, itemScope, depth);
+  budget.left -= 1;
+  if (budget.left < 0) {
+    budget.overflow = true;
+    return 0;
+  }
+  return 1 + instancesUnderChildren(spec, state, element, itemScope, depth, budget);
 }
 
 /** Element instances rendered UNDER one element (its repeat expanded). */
@@ -126,21 +142,27 @@ function instancesUnderChildren(
   element: UIElement,
   itemScope: Record<string, unknown> | null,
   depth: number,
+  budget: PriceBudget,
 ): number {
-  if (depth > MAX_WALK_DEPTH) return 0;
+  if (depth > MAX_WALK_DEPTH || budget.overflow) return 0;
   const children = childrenOf(element);
   const items = element.repeat ? arrayAt(state, element.repeat.statePath, itemScope) : null;
+  let total = 0;
   if (items !== null && items.length > 0) {
-    let total = 0;
     for (const item of items) {
       const scope =
         item !== null && typeof item === "object" ? (item as Record<string, unknown>) : null;
-      for (const child of children) total += instancesUnder(spec, state, child, scope, depth + 1);
+      for (const child of children) {
+        total += instancesUnder(spec, state, child, scope, depth + 1, budget);
+        if (budget.overflow) return total;
+      }
     }
     return total;
   }
-  let total = 0;
-  for (const child of children) total += instancesUnder(spec, state, child, itemScope, depth + 1);
+  for (const child of children) {
+    total += instancesUnder(spec, state, child, itemScope, depth + 1, budget);
+    if (budget.overflow) return total;
+  }
   return total;
 }
 
@@ -181,21 +203,27 @@ export function applyRepeatBudget(
   // repeats included); a kept row is never charged again, and the walk does
   // not descend into a repeat it already priced - so nothing is double-counted.
   let remaining = maxRenderedNodes;
-  const priceOneRow = (children: readonly string[], row: { item: unknown; basePath: string }) =>
-    children.reduce(
-      (sum, child) =>
-        sum +
-        instancesUnder(
-          spec,
-          state,
-          child,
-          row.item !== null && typeof row.item === "object"
-            ? (row.item as Record<string, unknown>)
-            : null,
-          0,
-        ),
-      0,
-    );
+  /**
+   * Exact cost of one row, or `remaining + 1` when it provably exceeds what is
+   * left (the pricing stops instead of expanding the whole subtree).
+   */
+  const priceOneRow = (
+    children: readonly string[],
+    row: { item: unknown; basePath: string },
+    remaining: number,
+  ): number => {
+    const budget: PriceBudget = { left: remaining, overflow: false };
+    const itemScope =
+      row.item !== null && typeof row.item === "object"
+        ? (row.item as Record<string, unknown>)
+        : null;
+    let total = 0;
+    for (const child of children) {
+      total += instancesUnder(spec, state, child, itemScope, 0, budget);
+      if (budget.overflow) return remaining + 1;
+    }
+    return total;
+  };
 
   const processRepeat = (key: string): void => {
     const element = spec.elements[key];
@@ -209,7 +237,7 @@ export function applyRepeatBudget(
       const row = { item: items[index], basePath: `${path}/${index}` };
       // Prefix-only: a row that does not fit ends the list - later rows are
       // never reordered ahead of it.
-      const price = priceOneRow(children, row);
+      const price = priceOneRow(children, row, remaining);
       if (price > remaining) break;
       remaining -= price;
       kept += 1;
