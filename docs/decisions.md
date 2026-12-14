@@ -9401,3 +9401,33 @@ spec frameworks recorded in the 2026-09-10 docs-audit ADR's spirit
 to a catalog-validated spec fence with its own claim rule). No
 implementation in this entry — adoption executes per the plan's
 json-render Phase 1 checklist when scheduled.
+
+## ADR: GenUI chart library (2026-12-15)
+
+**Decision.** Use **Recharts** (`recharts`, latest 3.11.3, released 2026-11-29) for the
+GenUI Charts component (Bar/Line/Area/Pie). It is not installed yet; nothing was added
+by this record.
+
+**Evidence (npm registry, fetched 2026-12-15).**
+
+| Option | Version | Peers | Unpacked | Weekly downloads | Verdict |
+|---|---|---|---|---|---|
+| recharts | 3.11.3 | react ^16.8-^19, react-dom ^16-^19, react-is, @types/react | 8,742 KB (10 deps) | ~72.4M | **CHOSEN** |
+| chart.js | 4.6.3 | none (framework-agnostic; React needs `react-chartjs-2`) | 6,442 KB (1 dep) | ~19.5M | rejected |
+
+**Why Recharts.** It is a React-native SVG component library with an explicit React 19
+peer range (matching this repo's React 19, Vite and Tailwind 4 stack), so no wrapper
+package is needed. SVG output is themeable with TBAi tokens and assertable in the DOM
+test suite, while Chart.js renders canvas (opaque nodes, a second wrapper dependency,
+and no DOM-level assertions). Both are MIT, maintained in 2026, and tree-shakeable.
+
+**Alternatives considered.** `chart.js` + `react-chartjs-2` (canvas, second package,
+harder to theme/assert); `@nivo/*` and `@visx/*` (per-chart packages, larger surface);
+`victory` (heavier); `echarts` (very large, canvas). None is installed in the repo.
+
+**Consequences.** The chart dependency belongs in a NESTED lazy sub-chunk: the Charts
+registry entry imports Recharts on first chart fence only, never from the outer GenUI
+chunk. Expect the outer GenUI chunk to be unchanged and a separate chart chunk to
+appear on first use. Recharts' 10 transitive dependencies (d3-* family) inflate the
+nested chunk, not the startup or GenUI chunks; measure the built chunk before
+accepting. License: MIT.
