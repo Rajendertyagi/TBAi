@@ -458,6 +458,36 @@ describe("aggregate rendered-node budget", () => {
     expect(slotRows).toHaveLength(4);
   });
 
+  it("prices slots once per container even when the container repeats", () => {
+    const elements = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        slots: { footer: ["foot"] },
+        repeat: { statePath: "/rows" },
+      },
+      leaf: { type: "Text", props: {} },
+      foot: {
+        type: "Stack",
+        props: {},
+        children: ["footLeaf"],
+        repeat: { statePath: "/footRows" },
+      },
+      footLeaf: { type: "Text", props: {} },
+    };
+    const slotted = {
+      root: "main",
+      elements,
+      state: { rows: [{}, {}, {}], footRows: Array.from({ length: 50 }, () => ({})) },
+    } as unknown as Spec;
+    // The slot renders once per CONTAINER (3 rows do not triple it): after the
+    // 3 row leaves, 57 remain, which covers all 50 slot rows. Multiplying the
+    // slot by 3 rows would leave a share of 19 and truncate to 19.
+    const result = applyRepeatBudget(slotted, 50, 60);
+    expect((result.spec.state as { footRows: unknown[] }).footRows).toHaveLength(50);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };

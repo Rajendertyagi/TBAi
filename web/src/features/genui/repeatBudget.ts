@@ -266,9 +266,12 @@ export function applyRepeatBudget(
     if (element === undefined) return;
     ancestors.add(key);
     const items = element.repeat ? repeatItems(state, element.repeat.statePath, null) : null;
-    // Children render once per ROW; named slots render once per CONTAINER
-    // reference (RepeatScopeProvider wraps children only).
-    const rowMultiplier = items !== null ? capped * Math.max(1, items.items.length) : capped;
+    // Children render once per ROW (an empty repeat renders none); named slots
+    // render once per CONTAINER reference (RepeatScopeProvider wraps children
+    // only). Counts saturate at MAX_REFERENCES; the step bound below may stop
+    // a pathological DAG walk early, which can only UNDER-count (the safer
+    // direction: an element then falls back to one reference).
+    const rowMultiplier = items !== null ? capped * items.items.length : capped;
     for (const child of element.children ?? []) {
       countReferences(child, rowMultiplier, depth + 1);
     }
