@@ -245,22 +245,49 @@ export function applyRepeatBudget(
     return { price: total, overflow: false };
   };
 
+  // Rendered references per element: a shared repeat mounts once per
+  // reference, so its rows are charged per OCCURRENCE while the backing array
+  // is still written once. Bounded: a multiplier above the reference cap is
+  // clamped (a spec that extreme is truncated to nothing anyway).
+  const MAX_REFERENCES = 1000;
+  const occurrences = new Map<string, number>();
+  const counted = new Set<string>();
+  const countReferences = (key: string, multiplier: number, depth: number): void => {
+    if (depth > MAX_WALK_DEPTH) return;
+    const capped = Math.min(multiplier, MAX_REFERENCES);
+    occurrences.set(key, Math.min(MAX_REFERENCES, (occurrences.get(key) ?? 0) + capped));
+    const element = spec.elements[key];
+    if (element === undefined) return;
+    const visitKey = `${key}#${capped}`;
+    if (counted.has(visitKey)) return;
+    counted.add(visitKey);
+    const items = element.repeat ? repeatItems(state, element.repeat.statePath, null) : null;
+    const next = items !== null ? capped * Math.max(1, items.items.length) : capped;
+    for (const child of childrenOf(element)) countReferences(child, next, depth + 1);
+  };
+  if (spec.root !== undefined) countReferences(spec.root, 1, 0);
+
   const processRepeat = (key: string): void => {
     const element = spec.elements[key];
     const path = element?.repeat?.statePath;
     if (element === undefined || typeof path !== "string") return;
     const repeated = repeatItems(state, path, null);
     const items = repeated?.items ?? null;
+    // How many rendered places mount this repeat: each one pays for the rows.
+    const references = Math.max(1, occurrences.get(key) ?? 1);
     if (items !== null && items.length > 0) {
       const children = element.children ?? [];
+      const share = Number.isFinite(remaining)
+        ? Math.floor(remaining / references)
+        : Number.POSITIVE_INFINITY;
       let kept = 0;
       for (let index = 0; index < items.length; index += 1) {
         const row = { basePath: `${path}/${index}` };
         // Prefix-only: a row that does not fit ends the list - later rows are
         // never reordered ahead of it.
-        const { price, overflow } = priceOneRow(children, row, remaining);
-        if (overflow || price > remaining) break;
-        remaining -= price;
+        const { price, overflow } = priceOneRow(children, row, share);
+        if (overflow || references * price > remaining) break;
+        remaining -= references * price;
         kept += 1;
       }
       if (kept < items.length) {

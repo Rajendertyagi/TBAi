@@ -363,6 +363,56 @@ describe("aggregate rendered-node budget", () => {
     expect(result.notes).toEqual([]);
   });
 
+  it("charges a shared repeat once per rendered reference", () => {
+    const elements: Record<string, unknown> = {
+      main: {
+        type: "Stack",
+        props: {},
+        children: Array.from({ length: 11 }, (_, index) => `p${index}`),
+      },
+      shared: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        repeat: { statePath: "/rows" },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    for (let index = 0; index < 11; index += 1) {
+      elements[`p${index}`] = { type: "Stack", props: {}, children: ["shared"] };
+    }
+    const shared = {
+      root: "main",
+      elements,
+      state: { rows: Array.from({ length: 50 }, () => ({})) },
+    } as unknown as Spec;
+    // 11 references x 1 leaf per row: only floor(500 / 11) = 45 rows fit.
+    // Charging the array once would keep all 50.
+    const result = applyRepeatBudget(shared, 50, 500);
+    expect((result.spec.state as { rows: unknown[] }).rows).toHaveLength(45);
+  });
+
+  it("charges two references in one row twice", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["shared", "shared"] },
+      shared: {
+        type: "Stack",
+        props: {},
+        children: ["leaf"],
+        repeat: { statePath: "/rows" },
+      },
+      leaf: { type: "Text", props: { text: "x" } },
+    };
+    const shared = {
+      root: "main",
+      elements,
+      state: { rows: Array.from({ length: 50 }, () => ({})) },
+    } as unknown as Spec;
+    // Two mounts per row: floor(60 / 2) = 30 rows.
+    const result = applyRepeatBudget(shared, 50, 60);
+    expect((result.spec.state as { rows: unknown[] }).rows).toHaveLength(30);
+  });
+
   it("keeps untouched branches by identity", () => {
     const meta = { id: "m1" };
     const source = { rows: manyRows(500), meta };
