@@ -5,11 +5,13 @@ import { REPO_ROOT } from "../../helpers/repo-root";
 /**
  * The double-encoded UTF-8 guard.
  *
- * Mojibake (`Ã¢â‚¬â€` for an em dash, `Ã‚Â§` for §) has been reintroduced three
- * times by tooling that rewrote files through a non-UTF-8 codepage. Fixing the
- * text is not enough - this check makes the next recurrence fail the suite
- * instead of shipping. Tracked text files only: untracked scratch docs and
- * binaries are out of scope, and the lockfile is excluded by extension.
+ * Double-encoded UTF-8 (an em dash or a section sign read through cp1252)
+ * has been reintroduced three times by tooling that rewrote files through a
+ * non-UTF-8 codepage. Fixing the text is not enough - this check makes the
+ * next recurrence fail the suite instead of shipping. Tracked text files
+ * only: untracked scratch docs and binaries are out of scope, and the
+ * lockfile is excluded by extension. The patterns below use unicode escapes
+ * so this file never matches itself.
  */
 const TEXT_EXTENSIONS = new Set([
   ".ts",
