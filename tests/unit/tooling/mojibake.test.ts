@@ -35,7 +35,7 @@ const TEXT_EXTENSIONS = new Set([
  * No `\b`: the lead char is not an ASCII word character, so a word boundary
  * would never match it.
  */
-const MOJIBAKE = /\u00C3[\x80-\xBF]|\u00E2\u20AC|\u00C3\u201A/;
+const MOJIBAKE = /\u00C3[\x80-\xBF]|\u00E2\u20AC|\u00C3\u201A|\u00C2[\x80-\xBF]/;
 
 function trackedTextFiles(): string[] {
   const result = Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT });
@@ -56,3 +56,4 @@ describe("no double-encoded utf-8", () => {
     expect(offenders).toEqual([]);
   });
 });
+
