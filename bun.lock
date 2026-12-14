@@ -12,6 +12,7 @@
         "@assistant-ui/ai-sdk": "^0.0.16",
         "@assistant-ui/react": "^0.15.32",
         "@json-render/core": "0.24.0",
+        "@json-render/directives": "0.24.0",
         "@json-render/react": "0.24.0",
         "@json-render/shadcn": "0.24.0",
         "@modelcontextprotocol/client": "2.5.0",
@@ -229,6 +230,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@json-render/core": ["@json-render/core@0.24.0", "", { "dependencies": { "zod": "^4.3.6" } }, "sha512-RoKG8fNTXJ2ovwT1tvb3f6xyjDrzqZo9LTelZZoYnssuMA50oxTlWyBgjWJNy4TP+C/iFNNaI/Qcv/JPS7Te1w=="],
+
+    "@json-render/directives": ["@json-render/directives@0.24.0", "", { "dependencies": { "@json-render/core": "0.24.0" }, "peerDependencies": { "zod": "^4.0.0" } }, "sha512-iKcZwqzAoco2Nhc9rysQhd61ar1MnEF41fAHHp/OO4vUefyJ5hhsL+7O5KLjzoEyy7JJn9X3aRNTWGUon9l6gg=="],
 
     "@json-render/react": ["@json-render/react@0.24.0", "", { "dependencies": { "@json-render/core": "0.24.0" }, "peerDependencies": { "react": "^18.0.0 || ^19.0.0" } }, "sha512-xDz/yA3Uyw1d+dZXRWpXOT84+xBt7qF6DiNZtFVGk5sCXiPElfgaq1ixv260G1/kD3duGupctr4hs+tLpOA1RQ=="],
 

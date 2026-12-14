@@ -114,6 +114,7 @@ import { confineSubmitBindings } from "./confineSubmitBindings";
 import { applyRepeatBudget } from "./repeatBudget";
 import { shouldRunSettlePass } from "./settleDecision";
 import { SubmittedContext } from "./submittedContext";
+import { standardDirectives } from "@json-render/directives";
 import { hostIdFor, useGenUIHostId } from "./hostIdentity";
 
 interface BoundaryProps {
@@ -300,7 +301,9 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     settledSource.current = code;
     const fixed = autoFixSpec(spec, { lossy: false });
     const structural = validateSpec(fixed.spec);
-    const catalog = genUiCatalog.validate(fixed.spec);
+    // The directives must be declared here too, or a valid $math/$format
+    // prop fails settle validation with a false error.
+    const catalog = genUiCatalog.validate(fixed.spec, { directives: standardDirectives });
     setSettleWarnings([
       ...fixed.fixes,
       ...structural.issues.map((issue) => `${issue.severity}: ${issue.message}`),
@@ -600,6 +603,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
                 store={storeEntry.store}
                 registry={registry}
                 handlers={handlers}
+                directives={standardDirectives}
               >
                 <Renderer
                   spec={isIncomplete ? pruneEmptyShells(renderSpec ?? spec) : (renderSpec ?? spec)}

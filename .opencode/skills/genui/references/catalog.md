@@ -160,6 +160,19 @@ Use $bindState for form inputs (text fields, checkboxes, selects, sliders, etc.)
 4. Template: `{ "$template": "Hello, ${/name}!" }` - interpolates references in the string. Absolute paths like `${/path}` resolve against the state model. Bare names like `${field}` resolve against the current repeat item first, then fall back to the state model at `/<field>`.
    Example: `"label": { "$template": "Items: ${/cart/count} | Total: ${/cart/total}" }` renders "Items: 3 | Total: 42.00" when /cart/count is 3 and /cart/total is 42.00. Inside a repeat, `{ "$template": "${name} - ${email}" }` reads name and email from each item.
 
+CUSTOM DYNAMIC VALUES:
+
+- $format (Locale-aware value formatting (date, currency, number, percent). Supports style: "relative" for relative dates.): { $format: "date" | "currency" | "number" | "percent", value: unknown, locale?: string, currency?: string, notation?: string, style?: string, options?: Record<string, unknown>, now?: number }
+- $math (Arithmetic operations. Unary ops (round, floor, ceil, abs) only use "a". Division by zero returns 0.): { $math: "add" | "subtract" | "multiply" | "divide" | "mod" | "min" | "max" | "round" | "floor" | "ceil" | "abs", a?: unknown, b?: unknown }
+- $concat (Concatenate multiple dynamic values into a string.): { $concat: Array<unknown> }
+- $count (Get the length of an array or string.): { $count: unknown }
+- $truncate (Truncate text to a max length with a suffix.): { $truncate: unknown, length?: number, suffix?: string }
+- $pluralize (Select singular/plural/zero form based on count. Output: "3 items", "1 item", or "no items".): { $pluralize: unknown, zero?: string, one: string, other: string }
+- $join (Join array elements with a separator.): { $join: unknown, separator?: string }
+
+Directives compose: any value field can contain another directive or a $state expression, resolved inside-out.
+Directives can be condition sources and comparison operands: { "$value": { "$format": ... }, "eq": ... } or { "$state": "/total", "gt": { "$format": ... } }.
+
 VALIDATION:
 Form components that accept a `checks` prop support client-side validation.
 Each check is an object: { "type": "<name>", "message": "...", "args": { ... } }

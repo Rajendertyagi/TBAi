@@ -207,6 +207,23 @@ describe("GenUI registry", () => {
     expect(optionB?.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("isolates a malformed $format in one element", () => {
+    const container = renderSpec({
+      root: "main",
+      elements: {
+        main: { type: "Card", props: { title: "Kept card" }, children: ["bad", "good"] },
+        bad: {
+          type: "Text",
+          props: { text: { $format: 10, style: "currency", currency: "NOT_A_CURRENCY" } },
+        },
+        good: { type: "Text", props: { text: "still here" } },
+      },
+    });
+    // The bad element's RangeError stays inside its own boundary.
+    expect(container.textContent).toContain("Kept card");
+    expect(container.textContent).toContain("still here");
+  });
+
   it("renders the readable fallback for an unknown component type", () => {
     const container = renderSpec(one("NotARealComponent", { title: "Mystery" }));
     expect(container.querySelector('[data-genui-fallback="NotARealComponent"]')).not.toBeNull();

@@ -43,7 +43,7 @@ export const StreamdownGenUIRenderer: FC<CustomRendererProps> = ({ code, isIncom
   const partKey = useAuiState((s) => {
     if (s.part.type !== "text") return "part:0";
     if (s.part.id !== undefined) return s.part.id;
-    const index = s.message.parts.findIndex((part) => part === s.part);
+    const index = s.message.parts.indexOf(s.part);
     return `part:${index < 0 ? 0 : index}`;
   });
   const identity = resolveFenceIdentity(partKey, messageText, code);

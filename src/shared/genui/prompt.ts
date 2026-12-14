@@ -7,6 +7,7 @@
  * Direct toggle) - never appended to every turn.
  */
 
+import { standardDirectives } from "@json-render/directives";
 import { GENUI_FENCE_LANGUAGES, genUiCatalog, genUiComponentPropNames } from "./catalog";
 
 /** The rules TBAi adds on top of the catalog's own component descriptions. */
@@ -30,6 +31,9 @@ export const GENUI_CUSTOM_RULES: readonly string[] = [
 export const GENUI_INSTRUCTIONS: string = genUiCatalog.prompt({
   mode: "inline",
   customRules: [...GENUI_CUSTOM_RULES],
+  // The SAME directive array the runtime registers: the model is taught
+  // exactly what it can use ($math, $format, $count, ...).
+  directives: standardDirectives,
 });
 
 /**

@@ -65,6 +65,7 @@
     "@assistant-ui/ai-sdk": "^0.0.16",
     "@assistant-ui/react": "^0.15.32",
     "@json-render/core": "0.24.0",
+    "@json-render/directives": "0.24.0",
     "@json-render/react": "0.24.0",
     "@json-render/shadcn": "0.24.0",
     "@modelcontextprotocol/client": "2.5.0",
