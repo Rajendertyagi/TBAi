@@ -172,6 +172,35 @@ export const { registry } = defineRegistry(genUiCatalog, {
     Image: GuardedImage,
     Avatar: GuardedAvatar,
     Link: GuardedLink,
+    Metric: ({ props }) => (
+      <dl
+        data-genui-metric
+        className="bg-card-soft ring-card-outline m-1 flex min-w-0 flex-col gap-0.5 rounded-lg p-3 ring-1"
+      >
+        <dt className="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
+          {props.label}
+        </dt>
+        <dd className="m-0 flex flex-wrap items-baseline gap-2">
+          <span className="text-foreground text-xl font-semibold tabular-nums">{props.value}</span>
+          {props.delta ? (
+            <span
+              className={`text-xs font-medium ${
+                props.trend === "up"
+                  ? "text-success"
+                  : props.trend === "down"
+                    ? "text-destructive"
+                    : "text-muted-foreground"
+              }`}
+            >
+              {props.delta}
+            </span>
+          ) : null}
+        </dd>
+        {props.caption ? (
+          <dd className="text-muted-foreground m-0 text-2xs">{props.caption}</dd>
+        ) : null}
+      </dl>
+    ),
   },
   actions: {
     // The real handler is bound to its chat host by the fence; this default

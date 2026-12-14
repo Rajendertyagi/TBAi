@@ -126,8 +126,39 @@ const exampleOverrides = {
   },
 };
 
-/** Every definition: upstream first, TBAi examples where upstream has none. */
-const catalogComponentDefinitions = { ...shadcnComponentDefinitions, ...exampleOverrides };
+/**
+ * TBAi-owned components beyond the standard shadcn vocabulary.
+ *
+ * Each is part of the same catalog (its prompts, its validation and its
+ * registry), so the model sees them exactly like the standard set.
+ */
+const tbaiComponentDefinitions = {
+  Metric: {
+    props: z.object({
+      label: z.string(),
+      value: z.string(),
+      delta: z.string().nullable(),
+      trend: z.enum(["up", "down", "neutral"]).nullable(),
+      caption: z.string().nullable(),
+    }),
+    description:
+      "A KPI tile: one label, one value, an optional delta with a trend direction, and an optional caption. Use it for dashboards and summaries instead of nesting Text and Badge.",
+    example: {
+      label: "Monthly active users",
+      value: "12,480",
+      delta: "+8.2%",
+      trend: "up",
+      caption: "from last month",
+    },
+  },
+};
+
+/** Every definition: upstream first, TBAi examples and components after. */
+const catalogComponentDefinitions = {
+  ...shadcnComponentDefinitions,
+  ...exampleOverrides,
+  ...tbaiComponentDefinitions,
+};
 
 /** Every catalog definition, with TBAi examples where upstream has none. */
 export const genUiComponentDefinitions = catalogComponentDefinitions;
@@ -176,7 +207,9 @@ export function propNamesOf(definition: { readonly props?: unknown }): readonly 
  */
 export const genUiComponentPropNames: Readonly<Record<string, readonly string[]>> =
   Object.fromEntries(
-    Object.entries(shadcnComponentDefinitions).map(([name, definition]) => [
+    // The COMBINED definitions: TBAi-owned components (Metric, later charts)
+    // must reach unknown-prop diagnostics and the skill reference too.
+    Object.entries(catalogComponentDefinitions).map(([name, definition]) => [
       name,
       propNamesOf(definition),
     ]),

@@ -51,7 +51,8 @@ describe("shared GenUI catalog", () => {
       .filter(([, definition]) => !("example" in definition) || definition.example === undefined)
       .map(([name]) => name);
     expect(missing).toEqual([]);
-    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(36);
+    // 36 standard shadcn definitions + TBAi-owned components (Metric).
+    expect(Object.keys(genUiComponentDefinitions)).toHaveLength(37);
   });
 
   it("every example is field-level schema valid", () => {
@@ -106,11 +107,13 @@ describe("shared GenUI catalog", () => {
     expect(propNamesOf({ props: "not-a-schema" })).toEqual([]);
   });
 
-  it("yields prop names for all 36 real definitions", () => {
-    for (const name of Object.keys(shadcnComponentDefinitions)) {
+  it("yields prop names for every real definition, TBAi-owned included", () => {
+    for (const name of Object.keys(genUiComponentDefinitions)) {
       expect(genUiComponentPropNames[name]?.length ?? 0).toBeGreaterThan(0);
     }
     expect(genUiComponentPropNames.Card).toContain("title");
+    // The known defect this closes: a TBAi component missing from the map.
+    expect(genUiComponentPropNames.Metric).toContain("caption");
   });
 });
 

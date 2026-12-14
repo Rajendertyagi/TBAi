@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSONUIProvider, Renderer } from "@json-render/react";
-import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
+import { genUiComponentDefinitions } from "@backend/shared/genui/catalog.ts";
 
 const logged: Array<{ scope: string; event: string }> = [];
 const toasts: string[] = [];
@@ -80,10 +80,11 @@ afterEach(() => {
 
 describe("GenUI registry", () => {
   it("registers an implementation for every catalog component", () => {
-    const catalogNames = Object.keys(shadcnComponentDefinitions).sort();
+    const catalogNames = Object.keys(genUiComponentDefinitions).sort();
     const registryNames = Object.keys(registry).sort();
     expect(registryNames).toEqual(catalogNames);
-    expect(registryNames).toHaveLength(36);
+    // 36 standard shadcn definitions + TBAi-owned components (Metric).
+    expect(registryNames).toHaveLength(37);
   });
 
   it("renders a fixture spec through the real provider and renderer", () => {
@@ -102,6 +103,23 @@ describe("GenUI registry", () => {
     expect(container.textContent).toContain("Fixture card");
     expect(container.textContent).toContain("Hello from the registry");
     expect(container.textContent).toContain("ok");
+  });
+
+  it("renders the TBAi Metric tile with its label, value, delta and caption", () => {
+    const container = renderSpec(
+      one("Metric", {
+        label: "Monthly active users",
+        value: "12,480",
+        delta: "+8.2%",
+        trend: "up",
+        caption: "from last month",
+      }),
+    );
+    expect(container.querySelector("[data-genui-metric]")).not.toBeNull();
+    expect(container.textContent).toContain("Monthly active users");
+    expect(container.textContent).toContain("12,480");
+    expect(container.textContent).toContain("+8.2%");
+    expect(container.textContent).toContain("from last month");
   });
 
   it("renders the readable fallback for an unknown component type", () => {

@@ -21,7 +21,11 @@ import { shadcnComponents } from "@json-render/shadcn";
 import { genUiCatalog } from "@backend/shared/genui/catalog.ts";
 
 const { registry } = defineRegistry(genUiCatalog, {
-  components: shadcnComponents,
+  components: {
+    ...shadcnComponents,
+    // TBAi-owned component: the production registry lives in features/genui.
+    Metric: () => null,
+  },
   actions: { submitResponse: async () => {} },
 });
 
