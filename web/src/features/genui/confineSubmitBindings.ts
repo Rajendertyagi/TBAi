@@ -1,15 +1,27 @@
 /**
- * Keeps the app-owned `submitResponse` action on an explicit user press.
+ * Keeps every app-owned side-effect action on an explicit user press.
  *
- * The action appends an ordinary user message, so a spec that binds it to a
- * watcher or to an input's change event could send a message without the user
- * pressing anything. The handler cannot see how it was dispatched, so the
- * spec is confined BEFORE rendering: the action survives only on a Button's
- * `press` binding, and every other placement is removed and reported.
+ * `submitResponse` appends a user message, `openUrl` opens a page,
+ * `downloadFile` writes a file, `copyToClipboard`/`showToast` touch the
+ * environment - so a spec that binds any of them to a watcher or to an input's
+ * change event could act without the user pressing anything. The handler
+ * cannot see how it was dispatched, so the spec is confined BEFORE rendering:
+ * these actions survive only on a Button's `press` binding, and every other
+ * placement (including chained `onSuccess`/`onError` steps) is removed and
+ * reported.
  */
 import type { ActionBinding, Spec, UIElement } from "@json-render/core";
 
 export const SUBMIT_ACTION = "submitResponse";
+
+/** Every action with a side effect: press-only, never automatic. */
+export const SIDE_EFFECT_ACTIONS: ReadonlySet<string> = new Set([
+  SUBMIT_ACTION,
+  "copyToClipboard",
+  "openUrl",
+  "showToast",
+  "downloadFile",
+]);
 
 export interface ConfinedSubmit {
   /** The spec to render (unchanged when nothing had to be removed). */
@@ -29,7 +41,7 @@ function stepsCarrySubmit(steps: Steps): boolean {
     (step) =>
       step !== null &&
       typeof step === "object" &&
-      (step as { action?: unknown }).action === SUBMIT_ACTION,
+      SIDE_EFFECT_ACTIONS.has(String((step as { action?: unknown }).action)),
   );
 }
 
@@ -46,7 +58,7 @@ function stepsWithoutSubmit<T extends Steps>(steps: T): T {
       !(
         step !== null &&
         typeof step === "object" &&
-        (step as { action?: unknown }).action === SUBMIT_ACTION
+        SIDE_EFFECT_ACTIONS.has(String((step as { action?: unknown }).action))
       ),
   );
   if (kept.length === 0) return undefined as T;
@@ -59,7 +71,7 @@ function isSubmitBinding(binding: unknown): boolean {
   if (binding === null || typeof binding !== "object") return false;
   const entry = binding as ActionBinding;
   return (
-    entry.action === SUBMIT_ACTION ||
+    SIDE_EFFECT_ACTIONS.has(entry.action) ||
     stepsCarrySubmit(entry.onSuccess) ||
     stepsCarrySubmit(entry.onError)
   );
@@ -74,7 +86,7 @@ function withoutSubmit(binding: Binding): Binding | undefined {
     });
     return kept.length === 0 ? undefined : kept;
   }
-  if (binding.action === SUBMIT_ACTION) return undefined;
+  if (SIDE_EFFECT_ACTIONS.has(binding.action)) return undefined;
   if (!stepsCarrySubmit(binding.onSuccess) && !stepsCarrySubmit(binding.onError)) return binding;
   return {
     ...binding,

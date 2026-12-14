@@ -28,12 +28,16 @@ import { autoFixSpec, getByPath, validateSpec } from "@json-render/core";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
 import {
+  GENUI_MAX_DOWNLOAD_BYTES,
   GENUI_MAX_ELEMENTS,
   GENUI_MAX_RENDERED_NODES,
   GENUI_MAX_REPEAT_ITEMS,
   GENUI_MAX_SOURCE_CHARS,
   GENUI_STATE_LRU_SIZE,
 } from "@/config/markdown";
+import { openExternalUrl } from "@/lib/platform";
+import { toast } from "sonner";
+import { genUiLinkOpenTarget } from "./urlPolicy";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { useAvailabilityStore } from "@/features/availability/availabilityStore";
 import { resolveThreadConversationId } from "@/lib/thread-conversation-id";
@@ -397,6 +401,64 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             setSubmitStatus(status);
           },
         })(params);
+      },
+      // Local actions: confined to a Button press by `confineSubmitBindings`,
+      // so each handler only has to do its job safely.
+      copyToClipboard: async (params: Record<string, unknown> | undefined) => {
+        const text = typeof params?.text === "string" ? params.text : "";
+        if (text === "") return;
+        const label = typeof params?.label === "string" ? params.label : "Copied to clipboard";
+        try {
+          await navigator.clipboard?.writeText(text);
+          toast.success(label);
+        } catch {
+          toast.error("Could not copy to the clipboard");
+        }
+      },
+      openUrl: async (params: Record<string, unknown> | undefined) => {
+        const url = typeof params?.url === "string" ? params.url : "";
+        const target = genUiLinkOpenTarget(url);
+        if (target === null) {
+          toast.error("That link is not allowed");
+          return;
+        }
+        try {
+          await openExternalUrl(target);
+        } catch {
+          toast.error("Could not open the link");
+        }
+      },
+      showToast: async (params: Record<string, unknown> | undefined) => {
+        const message = typeof params?.message === "string" ? params.message : "";
+        if (message === "") return;
+        const variant = params?.variant;
+        if (variant === "success") toast.success(message);
+        else if (variant === "error") toast.error(message);
+        else if (variant === "warning") toast.warning(message);
+        else toast(message);
+      },
+      downloadFile: async (params: Record<string, unknown> | undefined) => {
+        const filename =
+          typeof params?.filename === "string" && params.filename.trim() !== ""
+            ? params.filename.trim()
+            : "download.txt";
+        const content = typeof params?.content === "string" ? params.content : "";
+        const mime =
+          params?.mimeType === "text/csv" || params?.mimeType === "application/json"
+            ? params.mimeType
+            : "text/plain";
+        if (new TextEncoder().encode(content).length > GENUI_MAX_DOWNLOAD_BYTES) {
+          toast.error("That file is too large to download");
+          return;
+        }
+        // An in-page blob download; WebView2 may suppress it (packaged-app
+        // check is a plan item) - there is no Tauri save helper in this repo.
+        const url = URL.createObjectURL(new Blob([content], { type: mime }));
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
       },
     }),
     [aui, storeEntry],

@@ -366,5 +366,17 @@ export const { registry } = defineRegistry(genUiCatalog, {
     submitResponse: async () => {
       throw new Error("submitResponse must be bound to a chat host");
     },
+    copyToClipboard: async () => {
+      throw new Error("copyToClipboard must be bound to a chat host");
+    },
+    openUrl: async () => {
+      throw new Error("openUrl must be bound to a chat host");
+    },
+    showToast: async () => {
+      throw new Error("showToast must be bound to a chat host");
+    },
+    downloadFile: async () => {
+      throw new Error("downloadFile must be bound to a chat host");
+    },
   },
 });

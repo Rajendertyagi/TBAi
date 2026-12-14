@@ -108,6 +108,10 @@ AVAILABLE ACTIONS:
 - push: Navigate to a screen. Pushes the current screen onto /navStack and sets /currentScreen. Params: { screen: string } [built-in]
 - pop: Navigate back to the previous screen. Pops the last entry from /navStack and restores /currentScreen. No params. [built-in]
 - submitResponse: Send the completed form or decisions back to the chat as ONE ordinary user message. Never executes tools or commands.
+- copyToClipboard: Copy a short text to the clipboard. Bind it to a Button press.
+- openUrl: Open an https or mailto URL in the user's browser/mail app after the app's URL policy allows it. Bind it to a Button press - never to a watcher.
+- showToast: Show a short toast message. Bind it to a Button press.
+- downloadFile: Download a small generated text file (CSV, JSON or plain text). The payload is size-limited. Bind it to a Button press.
 
 EVENTS (the `on` field):
 Elements can have an optional `on` field to bind events to actions. The `on` field is a top-level field on the element (sibling of type/props/children), NOT inside props.

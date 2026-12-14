@@ -230,6 +230,31 @@ export const genUiCatalog = defineCatalog(schema, {
       description:
         "Send the completed form or decisions back to the chat as ONE ordinary user message. Never executes tools or commands.",
     },
+    copyToClipboard: {
+      params: z.object({ text: z.string(), label: z.string().nullish() }),
+      description: "Copy a short text to the clipboard. Bind it to a Button press.",
+    },
+    openUrl: {
+      params: z.object({ url: z.string() }),
+      description:
+        "Open an https or mailto URL in the user's browser/mail app after the app's URL policy allows it. Bind it to a Button press - never to a watcher.",
+    },
+    showToast: {
+      params: z.object({
+        message: z.string(),
+        variant: z.enum(["info", "success", "warning", "error"]).nullish(),
+      }),
+      description: "Show a short toast message. Bind it to a Button press.",
+    },
+    downloadFile: {
+      params: z.object({
+        filename: z.string(),
+        content: z.string(),
+        mimeType: z.enum(["text/csv", "application/json", "text/plain"]).nullish(),
+      }),
+      description:
+        "Download a small generated text file (CSV, JSON or plain text). The payload is size-limited. Bind it to a Button press.",
+    },
   },
 });
 

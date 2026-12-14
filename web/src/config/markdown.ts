@@ -62,6 +62,15 @@ export const GENUI_MAX_RENDERED_NODES = 500;
 export const GENUI_MAX_SNIPPET_CHARS = 20_000;
 
 /**
+ * Largest file a generated `downloadFile` action may produce.
+ *
+ * The payload is model output carried in the message, so it is already bounded
+ * by the source cap; this is the tighter, product-level limit for a download
+ * (a quarter megabyte of text is a report, not a data dump).
+ */
+export const GENUI_MAX_DOWNLOAD_BYTES = 256 * 1024;
+
+/**
  * How many per-block GenUI state stores are kept.
  *
  * A virtualized remount restores form state from this bounded in-memory LRU;

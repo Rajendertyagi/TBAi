@@ -34,20 +34,49 @@ describe("confineSubmitBindings", () => {
     expect(result.warnings.join(" ")).toContain("change");
   });
 
-  it("keeps other actions and other events untouched", () => {
+  it("keeps non-side-effect actions and other events untouched", () => {
     const result = confineSubmitBindings(
       spec({
         main: {
           type: "Stack",
           props: {},
-          on: { press: { action: "openUrl" } },
+          on: { press: { action: "setState" } },
           watch: { "/x": { action: "setState" } },
         },
       }),
     );
-    expect(result.spec.elements.main?.on?.press).toEqual({ action: "openUrl" });
+    expect(result.spec.elements.main?.on?.press).toEqual({ action: "setState" });
     expect(result.spec.elements.main?.watch).toEqual({ "/x": { action: "setState" } });
     expect(result.warnings).toEqual([]);
+  });
+
+  it("confines every side-effect action, not only submitResponse", () => {
+    const result = confineSubmitBindings(
+      spec({
+        main: {
+          type: "Stack",
+          props: {},
+          watch: { "/x": { action: "copyToClipboard" } },
+        },
+        button: {
+          type: "Button",
+          props: {},
+          on: { press: { action: "openUrl" } },
+        },
+        chained: {
+          type: "Input",
+          props: {},
+          on: { change: { action: "setState", onSuccess: { action: "downloadFile" } } },
+        },
+      }),
+    );
+    // Press-only actions survive on a Button press...
+    expect(result.spec.elements.button?.on?.press).toEqual({ action: "openUrl" });
+    // ...and are stripped from watchers, other events and chained steps.
+    expect(result.spec.elements.main?.watch).toEqual({});
+    const chained = result.spec.elements.chained?.on?.change as { onSuccess?: unknown } | undefined;
+    expect(chained?.onSuccess).toBe(undefined);
+    expect(result.warnings).toHaveLength(2);
   });
 
   it("strips submitResponse from chained handler steps", () => {
