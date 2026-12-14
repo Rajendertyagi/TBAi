@@ -125,7 +125,7 @@ function AttachDropdown({
           <span>{composerConfig.copy.addGithub}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {/* On-demand GenUI guidance: nothing is sent while this is off. */} ? (
+        {/* On-demand GenUI guidance: nothing is sent while this is off. */}
         {showGenUi ? (
           <DropdownMenuItem
             onSelect={() => toggleGenUi(conversationId)}
