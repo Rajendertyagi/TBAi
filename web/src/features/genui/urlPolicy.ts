@@ -40,8 +40,9 @@ export function genUiLinkOpenTarget(raw: string): string | null {
  * - links: exactly what {@link genUiLinkOpenTarget} accepts;
  * - images: any absolute `https:` URL (maintainer decision 2026-12-14 -
  *   ordinary web images must render). Relative/local paths, `http:`, `data:`,
- *   `blob:` and URLs carrying credentials stay blocked; the renderer adds
- *   `referrerPolicy="no-referrer"` and lazy loading as beacon mitigations.
+ *   `blob:` and URLs carrying credentials stay blocked. The beacon risk is
+ *   ACCEPTED: the upstream Image forwards no img attributes, so no
+ *   `referrerPolicy` can be applied at that layer.
  *
  * @param raw The model-authored URL.
  * @param kind What it will be used for.
