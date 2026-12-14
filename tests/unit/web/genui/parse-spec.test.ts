@@ -331,6 +331,51 @@ ${mainPatch}
   if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
 });
 
+it("rejects a merged spec that exceeds the element cap", () => {
+  const p = createSpecParser({ caps: { maxChars: 100_000, maxElements: 3 } });
+  const seed = [
+    '{"op":"add","path":"/root","value":"a"}',
+    '{"op":"add","path":"/elements/a","value":{"type":"Card","props":{},"children":["b","c"]}}',
+    '{"op":"add","path":"/elements/b","value":{"type":"Text","props":{},"children":[]}}',
+    '{"op":"add","path":"/elements/c","value":{"type":"Text","props":{},"children":[]}}',
+  ].join("\n");
+  expect(p.push(seed).status).toBe("ready");
+  // The current tree stays at 3 (b and c removed, d and e added), but the merge
+  // restores the salvaged display elements - the post-merge cap must catch it.
+  const grown = `${seed}\n${[
+    '{"op":"remove","path":"/elements/b"}',
+    '{"op":"remove","path":"/elements/c"}',
+    '{"op":"add","path":"/elements/d","value":{"type":"Text","props":{},"children":[]}}',
+    '{"op":"add","path":"/elements/e","value":{"type":"Text","props":{},"children":[]}}',
+  ].join("\n")}`;
+  const state = p.push(grown);
+  expect(state.status).toBe("invalid");
+  if (state.status === "invalid") {
+    expect(state.errors.some((error) => error.code === "too-many-elements")).toBe(true);
+  }
+});
+
+it("normalizes a recovered spec before it becomes last-good", () => {
+  const p = parser();
+  const seed = [
+    '{"op":"add","path":"/root","value":"main"}',
+    '{"op":"add","path":"/elements/main","value":{"type":"Button","props":{},"children":[]}}',
+  ].join("\n");
+  expect(p.push(seed).status).toBe("ready");
+  // The alias arrives in the same push as the failing test op: only the
+  // recovered state carries it, so it proves normalization on recovery.
+  const broken = `${seed}\n${[
+    '{"op":"add","path":"/elements/main/props/text","value":"Go"}',
+    '{"op":"test","path":"/root","value":"not-main"}',
+  ].join("\n")}`;
+  const state = p.push(broken);
+  expect(state.status).toBe("invalid");
+  if (state.status === "invalid") {
+    const props = state.lastGood?.elements.main.props as Record<string, unknown> | undefined;
+    expect(props?.label).toBe("Go");
+  }
+});
+
 it("rejects a non-string or missing patch operation", () => {
   const seed =
     '{"op":"add","path":"/root","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}';

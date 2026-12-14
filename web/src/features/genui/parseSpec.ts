@@ -25,7 +25,7 @@ import {
   type UIElement,
 } from "@json-render/core";
 import { genUiComponentPropNames } from "@shared/genui/catalog";
-import type { GenUIDiagnostic, GenUIParseCaps, GenUIParseState, GenUIReadyState } from "./types";
+import type { GenUIDiagnostic, GenUIParseCaps, GenUIParseState } from "./types";
 
 /**
  * High-confidence prop aliases only (`wrong name -> catalog name`).
@@ -267,8 +267,18 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
     spec: Spec,
     dropped: number,
     extraWarnings: readonly GenUIDiagnostic[] = [],
-  ): GenUIReadyState {
+  ): GenUIParseState {
     const merged = mergeLastValid({ ...spec.elements }, lastGoodElements);
+    // The cap was checked on the pre-merge spec; restoring salvaged elements
+    // can push the final tree back over it, so it is checked again here.
+    if (Object.keys(merged).length > caps.maxElements) {
+      return invalid([
+        {
+          code: "too-many-elements",
+          message: `Spec has ${Object.keys(merged).length} elements after merge; the limit is ${caps.maxElements}`,
+        },
+      ]);
+    }
     const warnings = [...extraWarnings, ...normalizeProps(merged)];
     const finalSpec: Spec = { ...spec, elements: merged };
     lastGood = finalSpec;
@@ -436,7 +446,13 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
         const typesKnown =
           knownTypes === undefined ||
           Object.values(recovered.elements).every((element) => knownTypes.has(element.type));
-        if (withinCap && rootExists && typesKnown) lastGood = recovered;
+        if (withinCap && rootExists && typesKnown) {
+          // Keep the two last-good representations in step and apply the same
+          // alias normalization a normal ready spec gets.
+          normalizeProps(recovered.elements);
+          lastGood = recovered;
+          lastGoodElements = recovered.elements;
+        }
       }
       return invalid([
         {
