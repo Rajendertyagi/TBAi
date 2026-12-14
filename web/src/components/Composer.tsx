@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { ArrowUp, File, Image, Mic, Paperclip, Square } from "lucide-react";
 import { composerConfig } from "../config/composer";
 import { genUiGuidanceFor, useGenUiToggleStore } from "../features/chat/state/genUiToggle";
+import { genUiControlsVisible } from "./composerGenUiGate";
 import { logger } from "../lib/logger";
 import { useSettingsStore } from "@/features/providers/state/providersStore";
 import { useWelcomeEngineStore } from "../features/chat/state/welcomeEngine";
@@ -636,9 +637,9 @@ function Composer({
             <div className="flex items-end gap-1.5">
               <AttachDropdown
                 conversationId={conversationScopeId}
-                showGenUi={!isCodeSurface && !showOpenCodeDraft}
+                showGenUi={genUiControlsVisible(isCodeSurface, showOpenCodeDraft)}
               />
-              {!isCodeSurface && !showOpenCodeDraft ? (
+              {genUiControlsVisible(isCodeSurface, showOpenCodeDraft) ? (
                 <GenUiChip conversationId={conversationScopeId} />
               ) : null}
             </div>
