@@ -73,7 +73,41 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
   // missing-path undefined, array indices - verified against the installed
   // getByPath before replacing the hand-rolled reader.
   const readPointer = (pointer: string): unknown => getByPath(stateModel, pointer);
-  const check = (key: string, element: Spec["elements"][string]): void => {
+  /** One repeat row's scope: the item object and where it lives in state. */
+  type RowScope = { readonly item: unknown; readonly basePath: string };
+
+  const visibilityContext = (scope: RowScope | null) =>
+    scope === null
+      ? { stateModel }
+      : {
+          stateModel,
+          repeatItem: scope.item,
+          repeatIndex: Number(scope.basePath.slice(scope.basePath.lastIndexOf("/") + 1)) || 0,
+        };
+
+  /** The array a repeat iterates, for this row's scope. */
+  const arrayOf = (path: unknown, scope: RowScope | null): unknown[] | null => {
+    if (typeof path === "string") {
+      const value = readPointer(path);
+      return Array.isArray(value) ? value : null;
+    }
+    if (path === null || typeof path !== "object") return null;
+    const field = (path as { $item?: unknown }).$item;
+    if (typeof field !== "string" || scope === null) return null;
+    const item = scope.item;
+    if (item === null || typeof item !== "object") return null;
+    const value = getByPath(item as Record<string, unknown>, field);
+    return Array.isArray(value) ? value : null;
+  };
+
+  /** The state path of one row of a repeat. */
+  const rowBase = (path: unknown, scope: RowScope | null, index: number): string => {
+    if (typeof path === "string") return `${path}/${index}`;
+    const field = (path as { $item: string }).$item;
+    return `${scope?.basePath ?? ""}/${field}/${index}`;
+  };
+
+  const check = (key: string, element: Spec["elements"][string], scope: RowScope | null): void => {
     const checks = element.props.checks;
     if (!Array.isArray(checks) || checks.length === 0) return;
     const expression = element.props.value ?? element.props.checked;
@@ -81,34 +115,42 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
       return;
     }
     const raw = expression as Record<string, unknown>;
-    // Same binding kinds the renderer resolves: absolute state pointers.
-    // `$item` / `$bindItem` are RELATIVE to a repeat item scope this action
-    // does not have, and resolving them against the global model would read
-    // undefined and falsely block a filled row - so they are skipped (no
-    // block) rather than mis-resolved. The renderer's own field validation
-    // still shows their errors inline.
-    const path =
-      typeof raw.$bindState === "string"
-        ? raw.$bindState
-        : typeof raw.$state === "string"
-          ? raw.$state
-          : null;
-    if (path === null) return;
-    const value = readPointer(path);
+    // The same binding kinds the renderer resolves: absolute state pointers,
+    // plus item-relative `$bindItem` / `$item` resolved against THIS row's
+    // item (the scope VisibilityContext gives the renderer).
+    let value: unknown;
+    if (typeof raw.$bindState === "string") value = readPointer(raw.$bindState);
+    else if (typeof raw.$state === "string") value = readPointer(raw.$state);
+    else if (scope !== null && typeof raw.$bindItem === "string") {
+      value =
+        scope.item !== null && typeof scope.item === "object"
+          ? getByPath(scope.item as Record<string, unknown>, raw.$bindItem)
+          : undefined;
+    } else if (scope !== null && typeof raw.$item === "string") {
+      value =
+        scope.item !== null && typeof scope.item === "object"
+          ? getByPath(scope.item as Record<string, unknown>, raw.$item)
+          : undefined;
+    } else return;
+
     for (const candidate of checks) {
       if (candidate === null || typeof candidate !== "object") continue;
-      const check = candidate as Record<string, unknown>;
-      if (typeof check.type !== "string") continue;
+      const checkDef = candidate as Record<string, unknown>;
+      if (typeof checkDef.type !== "string") continue;
       // `enabled` is a VisibilityCondition (the SAME type as `visible`), so a
       // state expression like { $state: "/strict", eq: true } is resolved by
       // the visibility evaluator - never by truthiness or resolveDynamicValue.
-      const enabled = check.enabled as VisibilityCondition | undefined;
-      if (enabled !== undefined && !evaluateVisibility(enabled, { stateModel })) continue;
+      const enabled = checkDef.enabled as VisibilityCondition | undefined;
+      if (enabled !== undefined && !evaluateVisibility(enabled, visibilityContext(scope))) {
+        continue;
+      }
       const validationCheck: ValidationCheck = {
-        type: check.type,
-        message: typeof check.message === "string" ? check.message : check.type,
-        ...(check.args !== null && typeof check.args === "object" && !Array.isArray(check.args)
-          ? { args: check.args as Record<string, unknown> }
+        type: checkDef.type,
+        message: typeof checkDef.message === "string" ? checkDef.message : checkDef.type,
+        ...(checkDef.args !== null &&
+        typeof checkDef.args === "object" &&
+        !Array.isArray(checkDef.args)
+          ? { args: checkDef.args as Record<string, unknown> }
           : {}),
       };
       const result = runValidationCheck(validationCheck, { value, stateModel });
@@ -116,22 +158,38 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
     }
   };
 
+  // One visit per (element, row): a repeated element is validated for each
+  // item, never twice for the same one, and a cycle terminates.
   const visited = new Set<string>();
-  const walk = (key: string): void => {
-    if (visited.has(key)) return;
-    visited.add(key);
+  const walk = (key: string, scope: RowScope | null): void => {
+    const visitKey = `${key}#${scope?.basePath ?? ""}`;
+    if (visited.has(visitKey)) return;
+    visited.add(visitKey);
     const element = spec.elements[key];
     if (element === undefined) return;
     // Hidden conditional sections must not block submission: resolve
-    // `visible` with the SAME semantics the renderer uses. Inside a
-    // `repeat`, ancestor visibility is evaluated without repeat scope -
-    // an under-block, never a false block.
-    if (!evaluateVisibility(element.visible, { stateModel })) return;
-    check(key, element);
-    for (const child of element.children ?? []) walk(child);
-    for (const slot of Object.values(element.slots ?? {})) for (const child of slot) walk(child);
+    // `visible` with the SAME semantics the renderer uses, including the
+    // repeat item scope.
+    if (!evaluateVisibility(element.visible, visibilityContext(scope))) return;
+    const children = [...(element.children ?? []), ...Object.values(element.slots ?? {}).flat()];
+    if (element.repeat) {
+      const items = arrayOf(element.repeat.statePath, scope);
+      if (items !== null) {
+        // A repeating element is validated once per ROW it renders, never
+        // once for the container too - the container's checks would read the
+        // parent scope and double-report.
+        items.forEach((item, index) => {
+          const row = { item, basePath: rowBase(element.repeat?.statePath, scope, index) };
+          check(key, element, row);
+          for (const child of children) walk(child, row);
+        });
+        return;
+      }
+    }
+    check(key, element, scope);
+    for (const child of children) walk(child, scope);
   };
-  if (spec.root !== undefined) walk(spec.root);
+  if (spec.root !== undefined) walk(spec.root, null);
   return errors;
 }
 

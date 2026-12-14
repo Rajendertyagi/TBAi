@@ -19,6 +19,53 @@ function spec(elements: Record<string, unknown>): Spec {
   return { root: "main", elements } as never;
 }
 
+describe("validationErrors repeat scope", () => {
+  it("validates a repeated row against its own item", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["row"], repeat: { statePath: "/rows" } },
+      row: {
+        type: "Input",
+        props: {
+          value: { $bindItem: "name" },
+          checks: [{ type: "required", message: "Name is required" }],
+        },
+        children: [],
+      },
+    };
+    expect(validationErrors(spec(elements), { rows: [{ name: "Grace" }] })).toEqual([]);
+    expect(validationErrors(spec(elements), { rows: [{ name: "" }] })).toContain(
+      "Name is required",
+    );
+  });
+
+  it("validates nested repeat rows against their own item, once each", () => {
+    const elements = {
+      main: { type: "Stack", props: {}, children: ["group"], repeat: { statePath: "/groups" } },
+      group: {
+        type: "Stack",
+        props: {},
+        children: ["row"],
+        repeat: { statePath: { $item: "rows" } },
+      },
+      row: {
+        type: "Input",
+        props: {
+          value: { $bindItem: "name" },
+          checks: [{ type: "required", message: "Nested name required" }],
+        },
+        children: [],
+      },
+    };
+    const errors = validationErrors(spec(elements), {
+      groups: [{ rows: [{ name: "ok" }] }, { rows: [{ name: "" }] }],
+    });
+    expect(errors).toContain("Nested name required");
+    // Only the empty row reports - the filled item is validated against its
+    // own value, not the parent's.
+    expect(errors).toHaveLength(1);
+  });
+});
+
 describe("validationErrors visibility", () => {
   it("does not block on a hidden conditional section's required field", () => {
     const elements = {
