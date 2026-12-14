@@ -73,15 +73,12 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
   // missing-path undefined, array indices - verified against the installed
   // getByPath before replacing the hand-rolled reader.
   const readPointer = (pointer: string): unknown => getByPath(stateModel, pointer);
-  for (const [key, element] of Object.entries(spec.elements)) {
-    // Hidden conditional sections must not block submission: resolve
-    // `visible` with the SAME semantics the renderer uses.
-    if (!evaluateVisibility(element.visible, { stateModel })) continue;
+  const check = (key: string, element: Spec["elements"][string]): void => {
     const checks = element.props.checks;
-    if (!Array.isArray(checks) || checks.length === 0) continue;
+    if (!Array.isArray(checks) || checks.length === 0) return;
     const expression = element.props.value ?? element.props.checked;
     if (expression === null || typeof expression !== "object" || Array.isArray(expression)) {
-      continue;
+      return;
     }
     const raw = expression as Record<string, unknown>;
     // Same binding kinds the renderer resolves: absolute state pointers.
@@ -96,7 +93,7 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
         : typeof raw.$state === "string"
           ? raw.$state
           : null;
-    if (path === null) continue;
+    if (path === null) return;
     const value = readPointer(path);
     for (const candidate of checks) {
       if (candidate === null || typeof candidate !== "object") continue;
@@ -117,7 +114,24 @@ export function validationErrors(spec: Spec, stateModel: StateModel): string[] {
       const result = runValidationCheck(validationCheck, { value, stateModel });
       if (!result.valid) errors.push(result.message || `${key}: ${validationCheck.message}`);
     }
-  }
+  };
+
+  const visited = new Set<string>();
+  const walk = (key: string): void => {
+    if (visited.has(key)) return;
+    visited.add(key);
+    const element = spec.elements[key];
+    if (element === undefined) return;
+    // Hidden conditional sections must not block submission: resolve
+    // `visible` with the SAME semantics the renderer uses. Inside a
+    // `repeat`, ancestor visibility is evaluated without repeat scope -
+    // an under-block, never a false block.
+    if (!evaluateVisibility(element.visible, { stateModel })) return;
+    check(key, element);
+    for (const child of element.children ?? []) walk(child);
+    for (const slot of Object.values(element.slots ?? {})) for (const child of slot) walk(child);
+  };
+  if (spec.root !== undefined) walk(spec.root);
   return errors;
 }
 

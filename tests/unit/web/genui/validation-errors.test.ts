@@ -78,3 +78,41 @@ it("resolves an escaped JSON Pointer key", () => {
   expect(validationErrors(escaped, { "a/b": "" })).toContain("Email is required");
   expect(validationErrors(escaped, { "a/b": "x" })).toEqual([]);
 });
+
+describe("validationErrors reachability", () => {
+  it("(a)(b) a hidden parent blocks nothing; a visible one blocks", () => {
+    const tree = spec({
+      main: { type: "Card", props: {}, children: ["parent"] },
+      parent: {
+        type: "Card",
+        props: {},
+        children: ["email"],
+        visible: { $state: "/show", eq: true },
+      },
+      email: email(),
+    });
+    expect(validationErrors(tree, { show: false, email: "" })).toEqual([]);
+    expect(validationErrors(tree, { show: true, email: "" })).toContain("Email is required");
+  });
+
+  it("(c) visits an element in a named slot", () => {
+    const tree = spec({
+      main: { type: "Card", props: {}, children: [], slots: { body: ["email"] } },
+      email: email(),
+    });
+    expect(validationErrors(tree, { email: "" })).toContain("Email is required");
+  });
+
+  it("(d) does not validate an orphan", () => {
+    const tree = spec({ main: { type: "Card", props: {}, children: [] }, orphan: email() });
+    expect(validationErrors(tree, { email: "" })).toEqual([]);
+  });
+
+  it("(e) survives a cyclic children reference", () => {
+    const tree = spec({
+      main: { type: "Card", props: {}, children: ["a"] },
+      a: { type: "Card", props: {}, children: ["main"] },
+    });
+    expect(validationErrors(tree, {})).toEqual([]);
+  });
+});
