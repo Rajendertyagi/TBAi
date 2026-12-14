@@ -102,7 +102,7 @@ fence with the shadcn display catalog (Card, Stack, Grid, Table, Progress).
 Measured (console line from the passing run):
 
 - theme: the surface's computed colour CHANGES when `.dark` is applied -> `themeChanged=true`;
-  a custom palette was not attempted (would need a known generated `data-tbai-theme` id - recorded, not guessed).
+  a custom palette is verified by the 2026-12-14 gallery case below (`caffeine`, measured colours).
 - Grid tracks: **wide viewport = 2**, **narrow (420 px) = 1** - the container query collapses it.
 - Progress: **47 px / 47 px** of its container (full width).
 - Table: wrapper **scrollWidth 5678 / clientWidth 45**, computed `overflow-x: auto` - it scrolls.
@@ -113,3 +113,17 @@ Root cause found while getting there: the Table fixture used object columns/rows
 but `@json-render/shadcn` declares `columns: string[]` and `rows: string[][]`
 (read from the installed `catalog.d.ts`) - so the Table never rendered. The
 fixture was corrected; no product CSS needed changing.
+
+
+## Custom palette in the browser gallery (2026-12-14)
+
+`tests/e2e/genui-gallery.spec.ts` now applies a REAL generated palette through
+the app's own mechanism (`html[data-tbai-theme="caffeine"]`, the THEME_ATTRIBUTE
+from `theme-dom.ts`; id read from `web/src/styles/themes.css`) and restores it
+afterwards. Measured on the GenUI surface in Chromium:
+
+- default light: surface `color: oklch(0.1408 0.0044 285.8)`, root `--background: oklch(100% 0 0)`
+- caffeine: surface `color: oklch(0.2435 0 0)`, root `--background: oklch(98.21% 0 0)`
+
+Both the surface colour and the root token change, so the GenUI surface follows
+the selected palette. `bun run test:e2e genui-gallery.spec.ts`: 3 passed.
