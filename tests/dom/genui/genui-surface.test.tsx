@@ -183,6 +183,38 @@ describe("GenUI fence through MarkdownText", () => {
     expect(entry.container.querySelector("[data-genui-raw]")).toBeNull();
   }, 180000);
 
+  it("runs a confined copyToClipboard action from a Button press", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value: string) => void writes.push(value) },
+    });
+    try {
+      const text = [
+        "```spec",
+        '{"op":"add","path":"/root","value":"main"}',
+        '{"op":"add","path":"/elements/main","value":{"type":"Button","props":{"label":"Copy me"},"on":{"press":{"action":"copyToClipboard","params":{"text":"hello"}}},"children":[]}}',
+        "```",
+      ].join("\n");
+      const entry = await mount(<Scene text={text} />);
+      // The fence toolbar also renders buttons: find the SPEC's one by label.
+      const specButton = () =>
+        [...entry.container.querySelectorAll("button")].find(
+          (button) => button.textContent === "Copy me",
+        );
+      expect(await waitFor(() => specButton() !== undefined)).toBe(true);
+      await act(async () => {
+        specButton()?.click();
+      });
+      expect(await waitFor(() => writes.length === 1)).toBe(true);
+      expect(writes).toEqual(["hello"]);
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  }, 180000);
+
   it("renders a spec fence as plain code inside a reasoning panel", async () => {
     const entry = await mount(<Scene text={SPEC_TEXT} reasoning />);
     expect(
