@@ -50,6 +50,27 @@ describe("confineSubmitBindings", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("strips submitResponse from chained handler steps", () => {
+    const result = confineSubmitBindings(
+      spec({
+        main: {
+          type: "Stack",
+          props: {},
+          watch: {
+            "/x": { action: "setState", onSuccess: { action: "submitResponse" } },
+          },
+        },
+      }),
+    );
+    const watch = result.spec.elements.main?.watch?.["/x"] as {
+      action: string;
+      onSuccess?: unknown;
+    };
+    expect(watch.action).toBe("setState");
+    expect(watch.onSuccess).toBeUndefined();
+    expect(result.warnings).toHaveLength(1);
+  });
+
   it("removes only the submit entry from a mixed binding array", () => {
     const result = confineSubmitBindings(
       spec({

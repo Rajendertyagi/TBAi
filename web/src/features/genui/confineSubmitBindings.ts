@@ -20,23 +20,67 @@ export interface ConfinedSubmit {
 
 type Binding = ActionBinding | ActionBinding[];
 
+type Steps = ActionBinding["onSuccess"];
+
+/** Steps run after an action can call another action - including this one. */
+function stepsCarrySubmit(steps: Steps): boolean {
+  const list = steps === undefined ? [] : Array.isArray(steps) ? steps : [steps];
+  return list.some(
+    (step) =>
+      step !== null &&
+      typeof step === "object" &&
+      (step as { action?: unknown }).action === SUBMIT_ACTION,
+  );
+}
+
+/**
+ * The steps without their submitResponse entries (same shape when none).
+ * Generic because onSuccess and onError are distinct step types; the returned
+ * value keeps the input's shape, so the assertion to `T` is sound.
+ */
+function stepsWithoutSubmit<T extends Steps>(steps: T): T {
+  if (steps === undefined) return steps;
+  const list = Array.isArray(steps) ? steps : [steps];
+  const kept = list.filter(
+    (step) =>
+      !(
+        step !== null &&
+        typeof step === "object" &&
+        (step as { action?: unknown }).action === SUBMIT_ACTION
+      ),
+  );
+  if (kept.length === 0) return undefined as T;
+  return (Array.isArray(steps) ? kept : kept[0]) as T;
+}
+
 /** Whether a binding (or any entry of a binding array) calls submitResponse. */
 function isSubmitBinding(binding: unknown): boolean {
   if (Array.isArray(binding)) return binding.some(isSubmitBinding);
+  if (binding === null || typeof binding !== "object") return false;
+  const entry = binding as ActionBinding;
   return (
-    binding !== null &&
-    typeof binding === "object" &&
-    (binding as { action?: unknown }).action === SUBMIT_ACTION
+    entry.action === SUBMIT_ACTION ||
+    stepsCarrySubmit(entry.onSuccess) ||
+    stepsCarrySubmit(entry.onError)
   );
 }
 
 /** The binding without its submitResponse entries, or undefined when none remain. */
 function withoutSubmit(binding: Binding): Binding | undefined {
   if (Array.isArray(binding)) {
-    const kept = binding.filter((entry) => entry.action !== SUBMIT_ACTION);
+    const kept = binding.flatMap((entry) => {
+      const stripped = withoutSubmit(entry);
+      return stripped === undefined ? [] : Array.isArray(stripped) ? stripped : [stripped];
+    });
     return kept.length === 0 ? undefined : kept;
   }
-  return binding.action === SUBMIT_ACTION ? undefined : binding;
+  if (binding.action === SUBMIT_ACTION) return undefined;
+  if (!stepsCarrySubmit(binding.onSuccess) && !stepsCarrySubmit(binding.onError)) return binding;
+  return {
+    ...binding,
+    onSuccess: stepsWithoutSubmit(binding.onSuccess),
+    onError: stepsWithoutSubmit(binding.onError),
+  };
 }
 
 function confineRecord(
