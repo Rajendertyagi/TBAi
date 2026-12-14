@@ -6,7 +6,7 @@
  * The budget caps the array the renderer sees, BEFORE the first render (a
  * post-render cap would already have mounted them all).
  *
- * Trade-off (plan Â§10A item 11): legitimate large lists lose rows; the note
+ * Trade-off (plan §10A item 11): legitimate large lists lose rows; the note
  * says so and the Raw view keeps the full source.
  */
 
