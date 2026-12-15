@@ -4,7 +4,7 @@
  *  - showToast with an empty message -> the default empty-notification toast;
  *  - downloadFile with an unsupported non-null mimeType warns, but only when
  *    the download actually proceeds (an oversized payload errors first and
- *    never warns);
+ *    never warns), and never warns for a supported or absent mimeType;
  *  - ChoiceCard with zero options says "No options";
  *  - CodeSnippet with empty code says "Empty snippet" instead of an empty pre.
  */
@@ -284,6 +284,54 @@ describe("GenUI empty states (Phase 4)", () => {
       ).toBe(true);
       expect(download.blobs).toEqual([]);
       expect(download.clicks).toBe(0);
+      expect(document.body.textContent).not.toContain(MIME_WARNING);
+    } finally {
+      download.restore();
+    }
+  }, 180000);
+
+  // The two no-warning cases run before the unsupported-MIME case below:
+  // its warning toast lingers in document.body (sonner portals outside the
+  // mounted container, past unmount), which would contaminate an absence
+  // assertion. Same ordering constraint as the oversized case above.
+  it("downloadFile with a supported MIME type downloads without warning", async () => {
+    const download = stubDownload();
+    try {
+      const entry = await mountButton("Download", "downloadFile", {
+        filename: "data.csv",
+        content: "a,b\n1,2",
+        mimeType: "text/csv",
+      });
+      await clickButton(entry, "Download");
+      expect(await waitFor(() => download.blobs.length === 1)).toBe(true);
+      expect(download.blobs[0]?.type.startsWith("text/csv")).toBe(true);
+      expect(download.clicks).toBe(1);
+      // Negative guard: the warning must stay absent, not merely lose the
+      // race to the blob. Poll briefly after the download proceeded (the
+      // warning, if any, fires before the blob is created).
+      expect(
+        await waitFor(() => document.body.textContent?.includes(MIME_WARNING) ?? false, 1000),
+      ).toBe(false);
+      expect(document.body.textContent).not.toContain(MIME_WARNING);
+    } finally {
+      download.restore();
+    }
+  }, 180000);
+
+  it("downloadFile without a MIME type downloads as plain text without warning", async () => {
+    const download = stubDownload();
+    try {
+      const entry = await mountButton("Download", "downloadFile", {
+        filename: "notes.txt",
+        content: "hello",
+      });
+      await clickButton(entry, "Download");
+      expect(await waitFor(() => download.blobs.length === 1)).toBe(true);
+      expect(download.blobs[0]?.type.startsWith("text/plain")).toBe(true);
+      expect(download.clicks).toBe(1);
+      expect(
+        await waitFor(() => document.body.textContent?.includes(MIME_WARNING) ?? false, 1000),
+      ).toBe(false);
       expect(document.body.textContent).not.toContain(MIME_WARNING);
     } finally {
       download.restore();

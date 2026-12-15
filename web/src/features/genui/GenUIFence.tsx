@@ -93,9 +93,11 @@ interface ZodDefLike {
  * `def.innerType` (zod 4.6.7): the `downloadFile` MIME types the catalog
  * schema allows, derived so the handler cannot drift from the schema with a
  * second literal list. An unrecognized shape yields no values (every
- * non-null MIME then warns and falls back to plain text).
+ * non-null MIME then warns and falls back to plain text). Exported for the
+ * unit guard that pins it against the real catalog schema, so a future zod
+ * shape change cannot silently fall back to no values.
  */
-function enumValuesOf(schema: unknown): readonly string[] {
+export function enumValuesOf(schema: unknown): readonly string[] {
   let current: unknown = schema;
   for (let depth = 0; depth < 4; depth += 1) {
     if (current === null || typeof current !== "object") return [];
@@ -633,21 +635,16 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         }
         const content = params.content;
         const declaredMime = params?.mimeType;
-        const mime =
-          typeof declaredMime === "string" && DOWNLOAD_MIME_TYPES.includes(declaredMime)
-            ? declaredMime
-            : "text/plain";
+        const isSupportedMime =
+          typeof declaredMime === "string" && DOWNLOAD_MIME_TYPES.includes(declaredMime);
+        const mime = isSupportedMime ? declaredMime : "text/plain";
         if (new TextEncoder().encode(content).length > GENUI_MAX_DOWNLOAD_BYTES) {
           toast.error("That file is too large to download");
           return;
         }
         // Only a download that proceeds warns: an oversized payload already
         // failed above, and a missing/null MIME is the plain-text default.
-        if (
-          declaredMime !== null &&
-          declaredMime !== undefined &&
-          !(typeof declaredMime === "string" && DOWNLOAD_MIME_TYPES.includes(declaredMime))
-        ) {
+        if (declaredMime !== null && declaredMime !== undefined && !isSupportedMime) {
           toast.warning("That file type is not supported; it was downloaded as plain text");
         }
         // An in-page blob download; WebView2 may suppress it (packaged-app

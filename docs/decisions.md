@@ -9551,9 +9551,10 @@ future WebView2/Chromium change breaks blob downloads, revisit decision
 ## ADR: GenUI empty collections render empty upstream (2026-12-16)
 
 **Decision.** The upstream components Tabs, Carousel, DropdownMenu,
-ToggleGroup, Accordion, Select/Radio without options, an empty Table, and
-Metric without a value are NOT wrapped to add empty-state copy. Upstream
-renders them empty, and that is accepted.
+ToggleGroup, Accordion, Select/Radio without options, and an empty Table
+are NOT wrapped to add empty-state copy. Upstream renders them empty, and
+that is accepted. `Metric` without a value is likewise not wrapped, but it
+is TBAi-owned (`web/src/features/genui/registry.tsx`), not upstream.
 
 **Why.** Wrapping every upstream empty state would fork the vendored
 components for copy that only matters when a model emits a collection with
@@ -9562,5 +9563,6 @@ nothing in it. TBAi-owned surfaces instead surface their empties explicitly:
 says "Empty snippet", and the local actions toast on empty copy/toast text
 and on an unsupported `downloadFile` MIME type.
 
-**Consequences.** An empty upstream collection is a visible blank region,
-not an error; no wrapper or test asserts otherwise.
+**Consequences.** An empty upstream collection (or a valueless TBAi-owned
+`Metric`) is a visible blank region, not an error; no wrapper or test
+asserts otherwise.
