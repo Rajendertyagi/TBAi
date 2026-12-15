@@ -199,8 +199,10 @@ const tbaiComponentDefinitions = {
     },
   },
   // One shared data schema for the four chart types (finite values are
-  // re-checked at render, where the caps live).
-  Bar: {
+  // re-checked at render, where the caps live). Named BarChart/LineChart/
+  // AreaChart/PieChart to match what models emit from Recharts knowledge;
+  // the short names remain as registry-only aliases for stored specs.
+  BarChart: {
     props: CHART_PROPS,
     description:
       "A bar chart from labelled values (data: [{label, value}]). Use it to compare categories.",
@@ -213,7 +215,7 @@ const tbaiComponentDefinitions = {
       height: null,
     },
   },
-  Line: {
+  LineChart: {
     props: CHART_PROPS,
     description:
       "A line chart from labelled values (data: [{label, value}]). Use it for a trend over ordered points.",
@@ -226,7 +228,7 @@ const tbaiComponentDefinitions = {
       height: null,
     },
   },
-  Area: {
+  AreaChart: {
     props: CHART_PROPS,
     description:
       "An area chart from labelled values (data: [{label, value}]). Use it for a magnitude over time.",
@@ -239,7 +241,7 @@ const tbaiComponentDefinitions = {
       height: null,
     },
   },
-  Pie: {
+  PieChart: {
     props: CHART_PROPS,
     description:
       "A pie chart from labelled values (data: [{label, value}]). Use it for parts of one whole.",

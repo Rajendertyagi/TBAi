@@ -30,7 +30,7 @@ describe("shared GenUI catalog", () => {
   });
 
   it("accepts numeric-string chart values (renderer coerces them)", () => {
-    const definition = genUiComponentDefinitions.Bar;
+    const definition = genUiComponentDefinitions.BarChart;
     const parsed = definition?.props.safeParse({
       data: [
         { label: "Mon", value: "42" },

@@ -48,6 +48,23 @@ describe("accepted formats", () => {
       expect(Object.keys(state.spec.elements as object)).toHaveLength(2);
   });
 
+  it("rewrites pre-rename chart type names to the catalog names", () => {
+    const state = parser().push(
+      '{"root":"c","elements":{"c":{"type":"Bar","props":{"data":[{"label":"A","value":1}]},"children":[]}}}',
+    );
+    expect(state.status).toBe("ready");
+    if (state.status === "ready") {
+      const element = (state.spec.elements as Record<string, { type: string }>).c;
+      expect(element?.type).toBe("BarChart");
+    }
+    // A single-chart spec under the old name is not rejected as unknown.
+    const strict = createSpecParser({ caps: CAPS, knownTypes: new Set(["PieChart"]) });
+    const strictState = strict.push(
+      '{"root":"c","elements":{"c":{"type":"Pie","props":{"data":[{"label":"A","value":1}]},"children":[]}}}',
+    );
+    expect(strictState.status).toBe("ready");
+  });
+
   it("parses bare elements and infers the first key as root", () => {
     const state = parser().push('{"elements":{"first":{"type":"Text","props":{}}}}');
     expect(state.status).toBe("ready");

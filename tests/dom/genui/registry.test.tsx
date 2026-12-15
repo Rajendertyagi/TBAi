@@ -273,7 +273,7 @@ describe("GenUI registry", () => {
     { label: "A", value: 1 },
     { label: "B", value: 2 },
   ];
-  for (const kind of ["Bar", "Line", "Area", "Pie"] as const) {
+  for (const kind of ["BarChart", "LineChart", "AreaChart", "PieChart"] as const) {
     it(`resolves a ${kind} chart through the nested lazy boundary`, async () => {
       const container = renderSpec(one(kind, { data: chartData }));
       expect(await waitForSelector(container, `[data-genui-chart="${kind}"]`)).not.toBeNull();
@@ -285,13 +285,15 @@ describe("GenUI registry", () => {
       label: `p${index}`,
       value: index,
     }));
-    const container = renderSpec(one("Bar", { data: many }));
-    expect(await waitForSelector(container, '[data-genui-chart="Bar"]')).not.toBeNull();
+    const container = renderSpec(one("BarChart", { data: many }));
+    expect(await waitForSelector(container, '[data-genui-chart="BarChart"]')).not.toBeNull();
     expect(container.textContent).toContain("Some points were dropped");
   }, 30000);
 
   it("renders a readable message for invalid chart data", () => {
-    const container = renderSpec(one("Bar", { data: [{ label: "A", value: "not-a-number" }] }));
+    const container = renderSpec(
+      one("BarChart", { data: [{ label: "A", value: "not-a-number" }] }),
+    );
     expect(container.textContent).toContain("Chart data is empty or invalid");
   });
 

@@ -13,6 +13,7 @@ import { GENUI_FENCE_LANGUAGES, genUiCatalog, genUiComponentPropNames } from "./
 /** The rules TBAi adds on top of the catalog's own component descriptions. */
 export const GENUI_CUSTOM_RULES: readonly string[] = [
   "Use the available catalog components; do not invent component names.",
+  "For charts, use BarChart, LineChart, AreaChart, or PieChart with data: [{label, value}] — never invent Chart or Rechart.",
   "Use a UI block when it materially improves the answer; otherwise answer with prose only.",
   "Keep explanatory prose outside the spec fence.",
   `For a UI block, stream valid JSONL patches inside one ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence.`,

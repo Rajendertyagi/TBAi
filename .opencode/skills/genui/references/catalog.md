@@ -97,10 +97,10 @@ AVAILABLE COMPONENTS (43):
 - Pagination: { totalPages: number, page?: number } - Page navigation. Use { $bindState } on page for current page number. [events: change]
 - Metric: { label: string, value: string | number, delta?: string | number, trend?: "up" | "down" | "neutral", caption?: string } - A KPI tile: one label, one value, an optional delta with a trend direction, and an optional caption. Use it for dashboards and summaries instead of nesting Text and Badge.
 - ChoiceCard: { title: string, description?: string, options: Array<string | { label: string, value: string, description?: string }>, multiple?: boolean, allowNote?: boolean, value?: string | Array<string>, note?: string } - A decision card: a question with clickable options (radio-like unless `multiple`, then checkbox-like) and an optional free-form note. Bind `value`/`note` with $bindState when the answer should be collected.
-- Bar: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - A bar chart from labelled values (data: [{label, value}]). Use it to compare categories.
-- Line: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - A line chart from labelled values (data: [{label, value}]). Use it for a trend over ordered points.
-- Area: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - An area chart from labelled values (data: [{label, value}]). Use it for a magnitude over time.
-- Pie: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - A pie chart from labelled values (data: [{label, value}]). Use it for parts of one whole.
+- BarChart: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - A bar chart from labelled values (data: [{label, value}]). Use it to compare categories.
+- LineChart: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - A line chart from labelled values (data: [{label, value}]). Use it for a trend over ordered points.
+- AreaChart: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - An area chart from labelled values (data: [{label, value}]). Use it for a magnitude over time.
+- PieChart: { data: Array<{ label: string, value: number | string }>, series?: string, height?: number } - A pie chart from labelled values (data: [{label, value}]). Use it for parts of one whole.
 - CodeSnippet: { code: string, language?: string, title?: string } - A short copyable code or command snippet with an optional title and language label and a Copy button. Use it for one command or a few lines - not for long files (the content is bounded).
 
 AVAILABLE ACTIONS:
@@ -239,13 +239,14 @@ RULES:
 19. For data-rich UIs, use multi-column layout components if available. For forms and single-column content, use vertical layout components. ONLY use components from the AVAILABLE COMPONENTS list.
 20. Always include realistic, professional-looking sample data. For blogs include 3-4 posts with varied titles, authors, dates, categories. For products include names, prices, images. Never leave data empty.
 21. Use the available catalog components; do not invent component names.
-22. Use a UI block when it materially improves the answer; otherwise answer with prose only.
-23. Keep explanatory prose outside the spec fence.
-24. For a UI block, stream valid JSONL patches inside one ```spec fence.
-25. Prefer readable cards, tables, metrics and concise forms.
-26. Keep layouts responsive and avoid excessive nesting.
-27. Do not repeat the same information in both prose and the generated UI unless useful.
-28. Prefer structured props (gap, align, variant) over invented className utilities.
+22. For charts, use BarChart, LineChart, AreaChart, or PieChart with data: [{label, value}] — never invent Chart or Rechart.
+23. Use a UI block when it materially improves the answer; otherwise answer with prose only.
+24. Keep explanatory prose outside the spec fence.
+25. For a UI block, stream valid JSONL patches inside one ```spec fence.
+26. Prefer readable cards, tables, metrics and concise forms.
+27. Keep layouts responsive and avoid excessive nesting.
+28. Do not repeat the same information in both prose and the generated UI unless useful.
+29. Prefer structured props (gap, align, variant) over invented className utilities.
 
 ## Component prop names
 
@@ -287,8 +288,8 @@ RULES:
 - Pagination: totalPages, page
 - Metric: label, value, delta, trend, caption
 - ChoiceCard: title, description, options, multiple, allowNote, value, note
-- Bar: data, series, height
-- Line: data, series, height
-- Area: data, series, height
-- Pie: data, series, height
+- BarChart: data, series, height
+- LineChart: data, series, height
+- AreaChart: data, series, height
+- PieChart: data, series, height
 - CodeSnippet: code, language, title

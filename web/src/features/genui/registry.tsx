@@ -128,7 +128,7 @@ function loadChartKit(): Promise<ChartViewComponent> {
   return chartKitPromise;
 }
 
-type ChartKind = "Bar" | "Line" | "Area" | "Pie";
+type ChartKind = "BarChart" | "LineChart" | "AreaChart" | "PieChart";
 
 /** Keeps one broken chart from taking the block down; retry remounts it. */
 class ChartBoundary extends Component<
@@ -177,7 +177,10 @@ function ChartBlock({
   readonly kind: ChartKind;
   readonly props: ChartPropsShape;
 }) {
-  const bounded = useMemo(() => boundChartData(props.data, kind !== "Pie"), [props.data, kind]);
+  const bounded = useMemo(
+    () => boundChartData(props.data, kind !== "PieChart"),
+    [props.data, kind],
+  );
   const [ChartView, setChartView] = useState<ChartViewComponent | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -513,10 +516,13 @@ export const { registry } = defineRegistry(genUiCatalog, {
         </div>
       );
     },
-    Bar: ({ props }) => <ChartBlock kind="Bar" props={props} />,
-    Line: ({ props }) => <ChartBlock kind="Line" props={props} />,
-    Area: ({ props }) => <ChartBlock kind="Area" props={props} />,
-    Pie: ({ props }) => <ChartBlock kind="Pie" props={props} />,
+    BarChart: ({ props }) => <ChartBlock kind="BarChart" props={props} />,
+    LineChart: ({ props }) => <ChartBlock kind="LineChart" props={props} />,
+    AreaChart: ({ props }) => <ChartBlock kind="AreaChart" props={props} />,
+    PieChart: ({ props }) => <ChartBlock kind="PieChart" props={props} />,
+    // Pre-rename chart names (Bar/Line/Area/Pie) are aliased to the new
+    // names in parseSpec, so stored specs still render; they are not in
+    // the catalog, so models never see or emit them.
   },
   actions: {
     // The real handler is bound to its chat host by the fence; this default

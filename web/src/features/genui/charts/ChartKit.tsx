@@ -25,7 +25,7 @@ import {
 } from "recharts";
 import type { ChartDatum } from "./chartData";
 
-export type ChartKind = "Bar" | "Line" | "Area" | "Pie";
+export type ChartKind = "BarChart" | "LineChart" | "AreaChart" | "PieChart";
 
 export interface ChartViewProps {
   readonly kind: ChartKind;
@@ -86,7 +86,7 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
         aria-label={`${kind} chart: ${rows.map((p) => `${p.label} ${p.value}`).join(", ")}`}
       >
         <ResponsiveContainer width="100%" height={h}>
-          {kind === "Bar" ? (
+          {kind === "BarChart" ? (
             <BarChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
               <XAxis dataKey="label" {...axis} />
@@ -94,7 +94,7 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
               <Tooltip contentStyle={tooltipStyle} />
               <RBar dataKey="value" name={name} fill="var(--primary)" radius={[4, 4, 0, 0]} />
             </BarChart>
-          ) : kind === "Line" ? (
+          ) : kind === "LineChart" ? (
             <LineChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
               <XAxis dataKey="label" {...axis} />
@@ -108,7 +108,7 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
                 dot={false}
               />
             </LineChart>
-          ) : kind === "Area" ? (
+          ) : kind === "AreaChart" ? (
             <AreaChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
               <XAxis dataKey="label" {...axis} />

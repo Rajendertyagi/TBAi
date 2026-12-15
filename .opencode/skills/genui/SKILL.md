@@ -1,6 +1,6 @@
 ---
 name: genui
-description: Use when a reply should contain an interactive generated interface (a form, dashboard, filters, metric cards). Emits a spec fence of JSONL patches that the chat renders with json-render. Not needed for ordinary prose or plain code.
+description: Use when a reply should contain an interactive generated interface (a form, dashboard, filters, metric cards, charts). Emits a spec fence of JSONL patches that the chat renders with json-render. Not needed for ordinary prose or plain code.
 ---
 
 # GenUI
@@ -16,7 +16,20 @@ UI materially improves the answer:
 4. Use only catalogued components and exact prop names. The complete
    vocabulary, prop names and generation rules are bundled beside this skill at
    `references/catalog.md` - read it instead of guessing (it is generated from
-   the same catalog the renderer uses).
+   the same catalog the renderer uses). Cheat sheet for the components models
+   most often guess wrong:
+
+   - Charts: `BarChart`, `LineChart`, `AreaChart`, `PieChart` with
+     `{ data: [{ label, value }], series?, height? }` — never invent `Chart`
+     or `Rechart`.
+   - Custom components: `Metric` (`label, value, delta?, trend?, caption?`),
+     `ChoiceCard` (`title, description?, options, multiple?, allowNote?,
+     value?, note?`), `CodeSnippet` (`code, language?, title?`).
+   - App actions (on `Button.on.press` only): `submitResponse`,
+     `copyToClipboard`, `openUrl`, `showToast`, `downloadFile`.
+   - Directives for prop values: `$format`, `$math`, `$concat`, `$count`,
+     `$truncate`, `$pluralize`, `$join` (full reference in
+     `references/catalog.md`).
 5. Keep prose outside the fence; never put explanations inside the patch
    block.
 6. Finish the fence before the end of the response.

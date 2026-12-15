@@ -40,6 +40,21 @@ const PROP_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> =
   Button: { text: "label" },
 };
 
+/**
+ * Pre-rename chart component names -> catalog names.
+ *
+ * Stored specs written when the charts were `Bar`/`Line`/`Area`/`Pie` must
+ * keep rendering after the rename to `BarChart`/`LineChart`/`AreaChart`/
+ * `PieChart`. The old names are deliberately NOT in the catalog (models
+ * never see or emit them); the parser rewrites them on the way in.
+ */
+const TYPE_ALIASES: Readonly<Record<string, string>> = {
+  Bar: "BarChart",
+  Line: "LineChart",
+  Area: "AreaChart",
+  Pie: "PieChart",
+};
+
 /** Controls whose state must never be salvaged from an older patch. */
 const FORM_TYPES = new Set([
   "Input",
@@ -253,7 +268,7 @@ function normalizeProps(elements: ElementMap): GenUIDiagnostic[] {
         }
       }
     }
-    elements[key] = { ...element, props };
+    elements[key] = { ...element, type: TYPE_ALIASES[element.type] ?? element.type, props };
     const known = genUiComponentPropNames[element.type];
     if (!known) continue;
     for (const name of Object.keys(props)) {
@@ -338,6 +353,12 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
           message: `Spec has ${elementCount} elements; the limit is ${caps.maxElements}`,
         },
       ]);
+    }
+    // Pre-rename chart names become catalog names before any known-type
+    // accounting, so a stored single-chart spec is not rejected as unknown.
+    for (const element of Object.values(spec.elements)) {
+      const alias = TYPE_ALIASES[element.type];
+      if (alias !== undefined) element.type = alias;
     }
     const root = spec.root;
     if (typeof root !== "string" || root === "" || spec.elements[root] === undefined) {
