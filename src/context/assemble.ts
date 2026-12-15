@@ -147,8 +147,10 @@ export function composeLayerAInstructions(
  *
  * Server-owned by construction: the client cannot reach this value, because a
  * submitted `system` is rejected at the route boundary before assembly
- * (`chat.ts:252-258`). CONDITIONALLY PRESENT - a conversation with no system
- * prompt yields `source: "absent"`, which is a normal state, not a defect.
+ * (`chat.ts:252-258`). ALWAYS PRESENT on the assembled path: the caller passes
+ * the conversation's system prompt (possibly none) plus GenUI guidance, so
+ * `source` is `conversation_system_prompt` even when only guidance is there -
+ * it describes where the text came from, not that a prompt existed.
  */
 export function buildInstructionsLayer(systemPrompt: string | undefined): InstructionsLayer {
   const text = systemPrompt;

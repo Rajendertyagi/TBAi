@@ -60,9 +60,16 @@ function seriesKey(series: unknown): string | null {
  * @returns The normalized datum, or null when the row cannot be read.
  */
 function normalizeRow(record: Record<string, unknown>, hints: ChartRowHints): ChartDatum | null {
-  if (typeof record.label === "string" && record.label.trim() !== "") {
+  // A numeric label (a year, an index) is still a label: coerced, not dropped.
+  const canonicalLabel =
+    typeof record.label === "string"
+      ? record.label
+      : typeof record.label === "number" && Number.isFinite(record.label)
+        ? String(record.label)
+        : "";
+  if (canonicalLabel.trim() !== "") {
     const value = finiteNumber(record.value);
-    if (value !== null) return { label: record.label, value };
+    if (value !== null) return { label: canonicalLabel, value };
   }
   const xKey = typeof hints.xKey === "string" ? hints.xKey : null;
   const yKey = typeof hints.yKey === "string" ? hints.yKey : (seriesKey(hints.series) ?? null);
@@ -71,10 +78,14 @@ function normalizeRow(record: Record<string, unknown>, hints: ChartRowHints): Ch
     const value = yKey === null ? null : finiteNumber(record[yKey]);
     if (label.trim() !== "" && value !== null) return { label, value };
   }
-  // Heuristic: exactly one string field and one numeric field.
+  // Heuristic: exactly one field that is numeric (a numeric STRING counts as
+  // numeric, so `{day: "Mon", messages: "65"}` reads like its number twin)
+  // and exactly one field that is a non-numeric string.
   const entries = Object.entries(record);
-  const stringFields = entries.filter(([, value]) => typeof value === "string");
   const numericFields = entries.filter(([, value]) => finiteNumber(value) !== null);
+  const stringFields = entries.filter(
+    ([, value]) => typeof value === "string" && finiteNumber(value) === null,
+  );
   if (stringFields.length === 1 && numericFields.length === 1) {
     const label = stringFields[0]?.[1] as string;
     if (label.trim() === "") return null;

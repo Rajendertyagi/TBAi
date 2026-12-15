@@ -58,10 +58,10 @@ import { ComposerAlerts } from "./composer/ComposerAlerts";
 /**
  * Visible ON state for the "Full GenUI catalog" toggle.
  *
- * The ~1 KB Tier-1 cheat sheet is always sent; this toggle adds the full
- * ~25.5 KB catalog guidance on top of the everyday list, so the active state
- * must be visible in the composer bar - and one click turns it off without
- * reopening the paperclip menu.
+ * The ~1.9 KB Tier-1 cheat sheet is always sent; this toggle SWAPS it for the
+ * full ~29.6 KB catalog guidance, so the active state must be visible in the
+ * composer bar - and one click turns it off without reopening the paperclip
+ * menu.
  */
 /** Exported for the DOM suite: the visible ON state of the GenUI toggle. */
 export function GenUiChip({ conversationId }: { conversationId: string | null }) {

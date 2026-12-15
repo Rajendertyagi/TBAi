@@ -271,7 +271,8 @@ export async function assembleForRequest(
       // The row may hold NULL; every consumer of a system prompt wants
       // `string | undefined`, so "unset" is reconciled to that spelling here.
       systemPrompt: conversation?.systemPrompt ?? undefined,
-      // Opt-in GenUI guidance joins Layer A inside the assembly owner.
+      // GenUI guidance (Tier 1 always, full catalog when opted in) joins Layer A
+      // inside the assembly owner.
       genui: setup.genui,
       terminalTap,
       // Tool calls share the run's lifetime (survive client disconnect like the

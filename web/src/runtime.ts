@@ -512,9 +512,10 @@ function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
               providerId: sel.providerId,
               model: sel.model,
               ...(sel.reasoningLevel ? { reasoningLevel: sel.reasoningLevel } : {}),
-              // Opt-in only: the backend adds catalog guidance to Layer A for
-              // this turn, and nothing when the toggle is off. Read from the
-              // per-send snapshot so continuations cannot flip mid-turn.
+              // The backend always adds the compact GenUI cheat sheet to
+              // Layer A; this flag swaps in the FULL catalog prompt for the
+              // turn. Read from the per-send snapshot so continuations cannot
+              // flip mid-turn.
               ...(sel.genui ? { genui: true } : {}),
               id,
               messages,

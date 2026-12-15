@@ -137,7 +137,11 @@ const CHART_PROPS = z.object({
   // Numeric strings accepted like Metric: models emit them often, and the
   // renderer coerces ("42" -> 42) and refuses non-finite results.
   data: z.array(z.object({ label: z.string(), value: z.union([z.number(), z.string()]) })),
-  series: z.string().nullish(),
+  // A display name, or the Recharts-style array whose first `key` names the
+  // value field (the renderer reads both).
+  series: z
+    .union([z.string(), z.array(z.object({ key: z.string(), label: z.string().nullish() }))])
+    .nullish(),
   height: z.number().nullish(),
   // Recharts-style hints: the renderer reads them when a row lacks
   // label/value (declared so a model using them is not flagged unknown).

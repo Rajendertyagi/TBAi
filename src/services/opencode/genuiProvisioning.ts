@@ -22,13 +22,13 @@ import { buildGenUiSkillReference, GENUI_COMPACT_INSTRUCTIONS } from "../../shar
 import { logger } from "../../lib/logger";
 
 /** Root of TBAi's provisioned OpenCode guidance. */
-export const GENUI_PROVISION_DIR = path.join(DATA_DIR, "opencode-genui");
+const GENUI_PROVISION_DIR = path.join(DATA_DIR, "opencode-genui");
 /** The Tier-1 compact instructions file. */
 export const GENUI_COMPACT_FILE = path.join(GENUI_PROVISION_DIR, "genui-compact.md");
 /** The skills root (`genui` lives under it). */
 export const GENUI_SKILLS_DIR = path.join(GENUI_PROVISION_DIR, "skills");
 /** The full on-demand skill. */
-export const GENUI_SKILL_DIR = path.join(GENUI_SKILLS_DIR, "genui");
+const GENUI_SKILL_DIR = path.join(GENUI_SKILLS_DIR, "genui");
 
 /**
  * The on-demand skill text. Short on purpose: the prop reference beside it
@@ -110,13 +110,20 @@ export function mergeOpenCodeConfigContent(existing: string | undefined): Config
     ? record.instructions.filter((entry): entry is string => typeof entry === "string")
     : [];
   record.instructions = withEntry(instructions, GENUI_COMPACT_FILE);
-  const skills =
-    record.skills !== null && typeof record.skills === "object" && !Array.isArray(record.skills)
-      ? { ...(record.skills as Record<string, unknown>) }
+  // OpenCode accepts BOTH `skills: { paths: [...] }` and the legacy
+  // `skills: [...]` array. Either form's entries are preserved: an array is
+  // folded into `paths`, never dropped.
+  const rawSkills = record.skills;
+  const skills: Record<string, unknown> =
+    rawSkills !== null && typeof rawSkills === "object" && !Array.isArray(rawSkills)
+      ? { ...(rawSkills as Record<string, unknown>) }
       : {};
-  const paths = Array.isArray(skills.paths)
-    ? skills.paths.filter((entry): entry is string => typeof entry === "string")
-    : [];
+  const existingPaths = Array.isArray(rawSkills)
+    ? rawSkills
+    : Array.isArray(skills.paths)
+      ? skills.paths
+      : [];
+  const paths = existingPaths.filter((entry): entry is string => typeof entry === "string");
   skills.paths = withEntry(paths, GENUI_SKILLS_DIR);
   record.skills = skills;
   return { ok: true, value: JSON.stringify(record), reason: null };
@@ -129,7 +136,16 @@ export function mergeOpenCodeConfigContent(existing: string | undefined): Config
  * @returns The env entries to spread over the inherited environment.
  */
 export function genuiProvisioningEnv(): Record<string, string> {
-  provisionGenuiGuidance();
+  try {
+    provisionGenuiGuidance();
+  } catch (error) {
+    // Optional guidance must never take down the managed server: a read-only
+    // or full DATA_DIR degrades to no Tier-1 instructions, logged not thrown.
+    logger.warn("opencode", "genui.provision_failed", {
+      errorType: error instanceof Error ? error.name : typeof error,
+    });
+    return {};
+  }
   const merged = mergeOpenCodeConfigContent(process.env.OPENCODE_CONFIG_CONTENT);
   if (!merged.ok) {
     // The user's own value is kept verbatim: a broken value is theirs to fix,

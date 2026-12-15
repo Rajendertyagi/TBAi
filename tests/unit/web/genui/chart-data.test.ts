@@ -98,6 +98,18 @@ describe("boundChartData", () => {
     expect(boundChartData(many)?.data).toHaveLength(GENUI_MAX_CHART_POINTS);
   });
 
+  it("coerces a numeric label instead of dropping the row", () => {
+    expect(boundChartData([{ label: 2024, value: 10 }])?.data).toEqual([
+      { label: "2024", value: 10 },
+    ]);
+  });
+
+  it("reads a numeric-string value in the heuristic path", () => {
+    expect(boundChartData([{ day: "Mon", messages: "65" }])?.data).toEqual([
+      { label: "Mon", value: 65 },
+    ]);
+  });
+
   it("returns null when nothing is usable", () => {
     expect(boundChartData("nope")).toBeNull();
     expect(boundChartData([{ label: "x", value: Number.NaN }])).toBeNull();

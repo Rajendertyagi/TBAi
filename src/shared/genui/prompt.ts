@@ -3,8 +3,9 @@
  *
  * One source of truth: the guidance is `catalog.prompt()` over the shared
  * catalog, never a hand-maintained component list, so it cannot drift from
- * what the registry can render. Delivered on demand only (OpenCode skill /
- * Direct toggle) - never appended to every turn.
+ * what the registry can render. Two tiers: the compact cheat sheet rides on
+ * every GenUI-capable turn, the full prompt is on demand (OpenCode skill /
+ * Direct "Full GenUI catalog" toggle).
  */
 
 import { standardDirectives } from "@json-render/directives";
@@ -34,7 +35,7 @@ export const GENUI_CUSTOM_RULES: readonly string[] = [
  * The everyday components Tier 1 covers. Everything else is "read the full
  * skill" - the catalog reference remains the complete vocabulary.
  */
-const COMPACT_COMPONENT_NAMES: readonly string[] = [
+export const COMPACT_COMPONENT_NAMES: readonly string[] = [
   "Card",
   "Stack",
   "Grid",
@@ -98,7 +99,7 @@ export const GENUI_COMPACT_INSTRUCTIONS: string = [
   "Components (props):",
   ...compactComponentLines(COMPACT_COMPONENT_NAMES, 64),
   `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")}.`,
-  "Forms: $bindState on input values; directives such as $format/$math/$count inside string props.",
+  'Forms: $bindState on input values; directives are prop EXPRESSIONS, e.g. {"$format": "currency", "value": {"$state": "/total"}} ($format, $math, $count, ...).',
   "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...) read the full GenUI skill at references/catalog.md.",
 ].join("\n");
 

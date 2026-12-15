@@ -2,11 +2,18 @@
  * GenUI provisioning: the OPENCODE_CONFIG_CONTENT merge is non-destructive.
  */
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
   GENUI_COMPACT_FILE,
   GENUI_SKILLS_DIR,
   mergeOpenCodeConfigContent,
+  provisionGenuiGuidance,
 } from "../../../../src/services/opencode/genuiProvisioning";
+import {
+  buildGenUiSkillReference,
+  GENUI_COMPACT_INSTRUCTIONS,
+} from "../../../../src/shared/genui/prompt";
 
 describe("mergeOpenCodeConfigContent", () => {
   it("creates the managed entries when nothing exists", () => {
@@ -43,6 +50,28 @@ describe("mergeOpenCodeConfigContent", () => {
     expect(parsed.model).toBe("x/y");
     expect(parsed.instructions).toEqual([GENUI_COMPACT_FILE]);
     expect(parsed.skills).toEqual({ paths: [GENUI_SKILLS_DIR] });
+  });
+
+  it("preserves the legacy array form of skills", () => {
+    const merged = mergeOpenCodeConfigContent(JSON.stringify({ skills: ["C:/user/skills"] }));
+    expect(merged.ok).toBe(true);
+    if (!merged.ok) return;
+    expect((JSON.parse(merged.value) as { skills: { paths: string[] } }).skills.paths).toEqual([
+      "C:/user/skills",
+      GENUI_SKILLS_DIR,
+    ]);
+  });
+
+  it("writes the three provisioned files with generated content", () => {
+    provisionGenuiGuidance();
+    expect(readFileSync(GENUI_COMPACT_FILE, "utf8")).toBe(`${GENUI_COMPACT_INSTRUCTIONS}\n`);
+    const skillDir = path.join(GENUI_SKILLS_DIR, "genui");
+    const skill = readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+    expect(skill).toContain("name: genui");
+    expect(skill).toContain("references/catalog.md");
+    expect(readFileSync(path.join(skillDir, "references", "catalog.md"), "utf8")).toBe(
+      buildGenUiSkillReference(),
+    );
   });
 
   it("refuses invalid JSON and non-object values instead of clobbering", () => {
