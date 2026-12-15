@@ -100,7 +100,7 @@ export const GENUI_COMPACT_INSTRUCTIONS: string = [
   ...compactComponentLines(COMPACT_COMPONENT_NAMES, 64),
   `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")}.`,
   'Forms: $bindState on input values; directives are prop EXPRESSIONS, e.g. {"$format": "currency", "value": {"$state": "/total"}} ($format, $math, $count, ...).',
-  "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...) read the full GenUI skill at references/catalog.md.",
+  "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...), use the full GenUI reference (OpenCode skill or Direct Full catalog).",
 ].join("\n");
 
 /**

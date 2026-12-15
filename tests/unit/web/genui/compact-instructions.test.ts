@@ -52,6 +52,9 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
 
   it("names the fence language and points at the full reference", () => {
     expect(GENUI_COMPACT_INSTRUCTIONS).toContain("```spec");
-    expect(GENUI_COMPACT_INSTRUCTIONS).toContain("references/catalog.md");
+    // Mode-neutral on purpose: the same text serves OpenCode (skill) and
+    // Direct (toggle), so it must not name an OpenCode-only path.
+    expect(GENUI_COMPACT_INSTRUCTIONS).toContain("full GenUI reference");
+    expect(GENUI_COMPACT_INSTRUCTIONS).not.toContain("references/catalog.md");
   });
 });

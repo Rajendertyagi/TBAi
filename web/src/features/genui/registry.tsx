@@ -239,12 +239,23 @@ function ChartBlock({
       />
     );
   }
+  // The series caption: the string form, or the first entry's display label
+  // (falling back to its key) when the Recharts array form was used.
+  const seriesLabel = ((): string | null => {
+    if (typeof props.series === "string") return props.series;
+    if (!Array.isArray(props.series) || props.series.length === 0) return null;
+    const first: unknown = props.series[0];
+    if (first === null || typeof first !== "object") return null;
+    const entry = first as Record<string, unknown>;
+    const label = entry.label ?? entry.key;
+    return typeof label === "string" && label !== "" ? label : null;
+  })();
   return (
     <ChartBoundary>
       <ChartView
         kind={kind}
         data={bounded.data}
-        series={typeof props.series === "string" ? props.series : null}
+        series={seriesLabel}
         height={props.height ?? null}
         truncated={bounded.truncated}
       />
