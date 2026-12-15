@@ -11,11 +11,8 @@ import { createContext } from "react";
  */
 export interface SubmittedState {
   readonly submitted: boolean;
-  /** The text that was added to the conversation, or null. */
-  readonly summary: string | null;
 }
 
 export const SubmittedContext = createContext<SubmittedState>({
   submitted: false,
-  summary: null,
 });

@@ -816,7 +816,6 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             <SubmittedContext.Provider
               value={{
                 submitted: storeEntry.submitted,
-                summary: storeEntry.submittedSummary,
               }}
             >
               <JSONUIProvider
