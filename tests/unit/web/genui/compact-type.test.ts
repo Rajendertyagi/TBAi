@@ -110,6 +110,39 @@ describe("compactTypeOf suffix-inclusive truncation", () => {
   });
 });
 
+describe("compactTypeOf quote-aware union parenthesization", () => {
+  it("parenthesizes an optional enum before ? so ? binds to the whole", () => {
+    expect(compactTypeOf(z.enum(["a", "b"]).optional())).toBe('("a"|"b")?');
+  });
+
+  it("parenthesizes a multi-value literal before ?", () => {
+    expect(compactTypeOf(z.literal(["a", "b"]).optional())).toBe('("a"|"b")?');
+  });
+
+  it("does not parenthesize a single enum value containing a pipe", () => {
+    expect(compactTypeOf(z.enum(["a | b"]).optional())).toBe('"a | b"?');
+    expect(compactTypeOf(z.enum(["a|b"]).optional())).toBe('"a|b"?');
+    expect(compactTypeOf(z.enum(["only"]).optional())).toBe('"only"?');
+  });
+
+  it("still parenthesizes when a quoted pipe precedes a real separator", () => {
+    expect(compactTypeOf(z.enum(["a | b", "c"]).optional())).toBe('("a | b"|"c")?');
+  });
+
+  it("keeps the closing paren when a parenthesized enum truncates", () => {
+    const rendered = compactTypeOf(
+      z.enum(["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]).optional(),
+    );
+    expect(rendered.startsWith("(")).toBe(true);
+    expect(rendered.endsWith(")?")).toBe(true);
+    expect(rendered.length).toBeLessThanOrEqual(40);
+  });
+
+  it("parenthesizes an enum element before []", () => {
+    expect(compactTypeOf(z.array(z.enum(["a", "b"])))).toBe('("a"|"b")[]');
+  });
+});
+
 describe("compactTypeOf dispatch", () => {
   it("renders a record as object", () => {
     expect(compactTypeOf(z.record(z.string(), z.number()))).toBe("object");

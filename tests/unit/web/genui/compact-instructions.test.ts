@@ -11,6 +11,7 @@ import {
 } from "../../../../src/shared/genui/catalog";
 import {
   COMPACT_COMPONENT_NAMES,
+  COMPACT_DESCRIPTION_MAX_CHARS,
   GENUI_COMPACT_INSTRUCTIONS,
 } from "../../../../src/shared/genui/prompt";
 
@@ -46,6 +47,32 @@ function propsSegmentOfLine(line: string): string {
     else if (char === ")") {
       depth -= 1;
       if (depth === 0) return line.slice(open + 1, index);
+    }
+  }
+  return "";
+}
+
+/**
+ * The description rendered after a component line's props segment: the text
+ * after the matching `)` and `: `, or after the first `: ` on a props-less
+ * line. Empty when the line carries no description.
+ */
+function descriptionOfLine(line: string): string {
+  const open = line.indexOf("(");
+  if (open < 0) {
+    const colon = line.indexOf(": ");
+    return colon < 0 ? "" : line.slice(colon + 2);
+  }
+  let depth = 0;
+  for (let index = open; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        const rest = line.slice(index + 1);
+        return rest.startsWith(": ") ? rest.slice(2) : "";
+      }
     }
   }
   return "";
@@ -115,10 +142,6 @@ function hasTopLevelOptional(schema: unknown): boolean {
   return false;
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 describe("GENUI_COMPACT_INSTRUCTIONS", () => {
   it("stays within the Tier-1 budget (ceiling and floor)", () => {
     expect(GENUI_COMPACT_INSTRUCTIONS.length).toBeLessThanOrEqual(2850);
@@ -175,7 +198,7 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
     expect(collected).toHaveLength(COMPACT_COMPONENT_NAMES.length);
   });
 
-  it("shows every declared prop name of every compact component", () => {
+  it("shows every declared prop name of every compact component in declared order", () => {
     const definitions: Record<string, { readonly props?: unknown }> = genUiComponentDefinitions;
     const lines = componentLines();
     for (const name of COMPACT_COMPONENT_NAMES) {
@@ -184,8 +207,17 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
       const line = lines.find((candidate) => namesOfLine(candidate).includes(name));
       expect(line).toBeDefined();
       const segment = propsSegmentOfLine(line ?? "");
-      for (const propName of propNamesOf(definition ?? {})) {
-        expect(segment).toMatch(new RegExp(`(?:^|, )${escapeRegExp(propName)}: `));
+      // Positional walk: each declared name must appear at its own position,
+      // searched sequentially from the previous prop's end. A non-positional
+      // search would let a nested same-named field (ChoiceCard's options
+      // carry a nested `value`) satisfy a missing top-level prop.
+      let cursor = 0;
+      for (const [index, propName] of propNamesOf(definition ?? {}).entries()) {
+        const marker = index === 0 ? `${propName}: ` : `, ${propName}: `;
+        const found = segment.indexOf(marker, cursor);
+        expect(found).toBeGreaterThanOrEqual(0);
+        if (index === 0) expect(found).toBe(0);
+        cursor = found + marker.length;
       }
     }
   });
@@ -219,6 +251,26 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
     expect(merged?.startsWith("- BarChart, LineChart, AreaChart, PieChart (")).toBe(true);
     for (const name of CHART_NAMES) {
       expect(lines.some((line) => line.startsWith(`- ${name} (`))).toBe(false);
+    }
+  });
+
+  it("keeps every component description within the cap (chart line excepted)", () => {
+    // The merged chart line carries a fixed description that bypasses
+    // shortDescription; it is the documented exception to the cap. Every
+    // other line's rendered description must fit COMPACT_DESCRIPTION_MAX_CHARS.
+    const chartDescription = "Charts from labelled values (data: [{label, value}]).";
+    expect(chartDescription.length).toBeGreaterThan(COMPACT_DESCRIPTION_MAX_CHARS);
+    for (const line of componentLines()) {
+      const description = descriptionOfLine(line);
+      const names = namesOfLine(line);
+      const isChartLine =
+        names.length === CHART_NAMES.length &&
+        names.every((name) => (CHART_NAMES as readonly string[]).includes(name));
+      if (isChartLine) {
+        expect(description).toBe(chartDescription);
+        continue;
+      }
+      expect(description.length).toBeLessThanOrEqual(COMPACT_DESCRIPTION_MAX_CHARS);
     }
   });
 });

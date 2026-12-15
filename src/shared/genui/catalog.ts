@@ -373,14 +373,28 @@ function withSuffix(inner: string, suffix: string): string {
   return `${inner.slice(0, COMPACT_TYPE_MAX_CHARS - suffix.length)}${suffix}`;
 }
 
-/** Whether `rendered` contains a ` | ` union separator at nesting depth zero. */
+/**
+ * Whether `rendered` contains a top-level union separator at nesting depth
+ * zero, outside any quoted literal. Both spaced (` | `, from `z.union`) and
+ * compact (`|`, from enum/literal alternatives) separators count, so
+ * `"a"|"b"` parenthesizes before a suffix just like `string | number` does.
+ * A `|` inside a quoted value (e.g. the enum member `"a | b"`) is data, not
+ * a separator, and brackets inside quotes do not affect depth.
+ */
 function hasTopLevelUnion(rendered: string): boolean {
   let depth = 0;
+  let inQuote = false;
   for (let index = 0; index < rendered.length; index += 1) {
     const char = rendered[index];
-    if (char === "{" || char === "[" || char === "(") depth += 1;
+    if (inQuote) {
+      if (char === "\\") index += 1;
+      else if (char === '"') inQuote = false;
+      continue;
+    }
+    if (char === '"') inQuote = true;
+    else if (char === "{" || char === "[" || char === "(") depth += 1;
     else if (char === "}" || char === "]" || char === ")") depth = Math.max(0, depth - 1);
-    else if (depth === 0 && rendered.startsWith(" | ", index)) return true;
+    else if (depth === 0 && char === "|") return true;
   }
   return false;
 }

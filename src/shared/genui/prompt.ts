@@ -32,6 +32,15 @@ export const GENUI_CUSTOM_RULES: readonly string[] = [
 ];
 
 /**
+ * The four chart components share one props schema, so Tier 1 renders them
+ * as ONE merged line. The merge is a rendering detail only:
+ * {@link COMPACT_COMPONENT_NAMES} still contains all four names. This is the
+ * single definition of the chart names; {@link COMPACT_COMPONENT_NAMES}
+ * spreads it instead of repeating the literals.
+ */
+const CHART_COMPONENT_NAMES: readonly string[] = ["BarChart", "LineChart", "AreaChart", "PieChart"];
+
+/**
  * The everyday components Tier 1 covers. Everything else is "read the full
  * skill" - the catalog reference remains the complete vocabulary.
  */
@@ -46,19 +55,9 @@ export const COMPACT_COMPONENT_NAMES: readonly string[] = [
   "Metric",
   "ChoiceCard",
   "CodeSnippet",
-  "BarChart",
-  "LineChart",
-  "AreaChart",
-  "PieChart",
+  ...CHART_COMPONENT_NAMES,
   "Button",
 ];
-
-/**
- * The four chart components share one props schema, so Tier 1 renders them
- * as ONE merged line. The merge is a rendering detail only:
- * {@link COMPACT_COMPONENT_NAMES} still contains all four names.
- */
-const CHART_COMPONENT_NAMES: readonly string[] = ["BarChart", "LineChart", "AreaChart", "PieChart"];
 
 /** First sentence of a catalog description, cut to a budget. */
 function shortDescription(description: unknown, maxChars: number): string {
@@ -103,6 +102,9 @@ function compactComponentLines(names: readonly string[], descriptionChars: numbe
   return lines;
 }
 
+/** Longest rendered description for one component in the compact guidance. */
+export const COMPACT_DESCRIPTION_MAX_CHARS = 40;
+
 /**
  * Tier-1 guidance: a ~2.4 KB cheat sheet delivered on every GenUI-capable
  * turn, so natural prompts work without loading the full catalog. Tier 2 is
@@ -115,7 +117,7 @@ export const GENUI_COMPACT_INSTRUCTIONS: string = [
   `GenUI: when a UI block materially improves the answer, end with ONE ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence of JSONL patches (tag it ${GENUI_FENCE_LANGUAGES[0]}, not json); otherwise answer in prose only.`,
   'Fence: {"op":"add","path":"/root","value":"main"}, then /elements/<key> ({"type","props","children"}), then /state for defaults.',
   "Components (props):",
-  ...compactComponentLines(COMPACT_COMPONENT_NAMES, 40),
+  ...compactComponentLines(COMPACT_COMPONENT_NAMES, COMPACT_DESCRIPTION_MAX_CHARS),
   `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")} - e.g. "on": {"press": {"action": "showToast", "params": {"message": "hi"}}}.`,
   'Forms: $bindState on inputs; directives are prop expressions, e.g. {"$format": "currency", "value": {"$state": "/total"}}.',
   "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...), use the full GenUI reference (OpenCode skill or Direct Full catalog).",
