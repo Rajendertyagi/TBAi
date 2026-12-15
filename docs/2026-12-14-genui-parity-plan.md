@@ -244,6 +244,19 @@ Acceptance: type into a form, reload, the values are back; a FAILED submit keeps
 them; a successful submit clears them; the same behavior in both chat modes;
 oversized drafts are dropped with the note.
 
+**Outcome (2026-12-15, `05d2a54` + audit follow-up).** Implemented as above
+with one recorded deviation from this section's identity requirement: the
+proof showed conversation ids ARE shared across modes but message/part ids
+are NOT (Direct SQLite ids vs OpenCode `msg_` ids), so a literal
+Direct -> OpenCode -> Direct same-message round trip cannot occur. It also
+cannot arise in practice: a conversation is single-engine (Direct or
+OpenCode, fixed at materialization), so the same message never renders in
+both modes. The draft key therefore includes the message id (stable within
+a mode, which is what reload restore needs) and omits only the host; the
+DOM suite proves host-independence with a fresh host provider per mount.
+Full reasoning: ADR "GenUI draft identity" in `docs/decisions.md`. This
+deviation is recorded here for explicit maintainer acceptance.
+
 ## Ecosystem lessons (studied 2026-12-14)
 
 Provenance: these were read on 2026-12-14 from the sources named per lesson

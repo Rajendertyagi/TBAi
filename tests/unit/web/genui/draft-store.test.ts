@@ -6,6 +6,7 @@ import { describe, expect, it } from "bun:test";
 import {
   clearAllDrafts,
   clearDraft,
+  collectSensitiveBindings,
   collectSensitivePaths,
   draftStorageKey,
   filterSensitivePaths,
@@ -16,7 +17,6 @@ import {
   type DraftStorage,
 } from "@web/features/genui/draftStore.ts";
 import { GENUI_DRAFT_TTL_MS, GENUI_MAX_DRAFT_BYTES } from "@web/config/markdown.ts";
-import { isConfirmedSuccess } from "@web/features/genui/outcomeAttribution.ts";
 
 function memoryStorage(initial: Record<string, string> = {}): DraftStorage & {
   map: Map<string, string>;
@@ -169,31 +169,73 @@ describe("sensitive paths", () => {
 
   it("filters exact paths and their descendants", () => {
     const values = { "/secret": "x", "/secret/nested": "y", "/name": "Grace" };
-    expect(filterSensitivePaths(values, ["/secret"])).toEqual({ "/name": "Grace" });
-    expect(filterSensitivePaths(values, [])).toEqual(values);
-  });
-});
-
-describe("isConfirmedSuccess", () => {
-  const user = { id: "u1", role: "user" };
-  const reply = (status: { type: string; reason?: string }) => ({
-    id: "a1",
-    role: "assistant",
-    status,
+    expect(filterSensitivePaths(values, { paths: ["/secret"], itemFields: [] })).toEqual({
+      "/name": "Grace",
+    });
+    expect(filterSensitivePaths(values, { paths: [], itemFields: [] })).toEqual(values);
   });
 
-  it("is true only for a completed attributed reply", () => {
-    const record = { userMessageId: "u1", messageCountAtSend: 1 };
-    expect(isConfirmedSuccess(record, [user, reply({ type: "complete" })], false)).toBe(true);
+  it("drops ancestors of a sensitive path (arrays flatten to leaves)", () => {
+    // `/items` is one edited leaf carrying the password inside it.
+    const values = {
+      "/items": [{ password: "hunter2", label: "a" }],
+      "/name": "Grace",
+    };
+    expect(filterSensitivePaths(values, { paths: ["/items/0/password"], itemFields: [] })).toEqual({
+      "/name": "Grace",
+    });
+  });
+
+  it("normalizes non-slash binding paths before filtering", () => {
+    const spec = {
+      elements: {
+        pw: {
+          type: "Input",
+          props: { type: "password", value: { $bindState: "secret" } },
+          children: [],
+        },
+      },
+    };
+    expect(collectSensitivePaths(spec)).toEqual(["/secret"]);
     expect(
-      isConfirmedSuccess(record, [user, reply({ type: "incomplete", reason: "error" })], false),
-    ).toBe(false);
-    expect(
-      isConfirmedSuccess(record, [user, reply({ type: "incomplete", reason: "cancelled" })], false),
-    ).toBe(false);
-    expect(isConfirmedSuccess(record, [user, reply({ type: "running" })], false)).toBe(false);
-    expect(isConfirmedSuccess(record, [user], false)).toBe(false);
-    expect(isConfirmedSuccess(null, [user, reply({ type: "complete" })], false)).toBe(false);
-    expect(isConfirmedSuccess(record, [user, reply({ type: "complete" })], true)).toBe(false);
+      filterSensitivePaths({ "/secret": "x", "/name": "Grace" }, collectSensitiveBindings(spec)),
+    ).toEqual({ "/name": "Grace" });
+  });
+
+  it("drops array values and matching leaves for $bindItem passwords", () => {
+    const spec = {
+      elements: {
+        pw: {
+          type: "Input",
+          props: { type: "password", value: { $bindItem: "password" } },
+          children: [],
+        },
+      },
+    };
+    const bindings = collectSensitiveBindings(spec);
+    expect(bindings.itemFields).toEqual(["password"]);
+    const values = {
+      "/items": [{ password: "hunter2" }],
+      "/items/0/password": "hunter2",
+      "/name": "Grace",
+    };
+    expect(filterSensitivePaths(values, bindings)).toEqual({ "/name": "Grace" });
+  });
+
+  it("a quota failure drops the stale draft and reports too-large", () => {
+    const storage = memoryStorage({ k: serializeDraft({ "/a": "old" }, 0) });
+    const quotaStorage: DraftStorage = {
+      ...storage,
+      setItem: () => {
+        const error = new Error("full");
+        error.name = "QuotaExceededError";
+        throw error;
+      },
+    };
+    expect(saveDraft("k", { "/a": "new" }, 1, quotaStorage)).toEqual({
+      ok: false,
+      reason: "too-large",
+    });
+    expect(storage.map.has("k")).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 /** Send-outcome attribution: the cases the DOM harness cannot stage. */
 import { describe, expect, it } from "bun:test";
-import { attributeOutcome } from "@web/features/genui/outcomeAttribution.ts";
+import { attributeOutcome, isConfirmedSuccess } from "@web/features/genui/outcomeAttribution.ts";
 
 const user = (id: string) => ({ id, role: "user" });
 const reply = (id: string, type: string, reason?: string) => ({
@@ -70,5 +70,28 @@ describe("attributeOutcome", () => {
         false,
       ),
     ).toBe("cleared");
+  });
+});
+
+describe("isConfirmedSuccess", () => {
+  const record = { userMessageId: "u1", messageCountAtSend: 1 };
+
+  it("is true only for a completed attributed reply", () => {
+    expect(isConfirmedSuccess(record, [user("u1"), reply("a1", "complete")], false)).toBe(true);
+    expect(
+      isConfirmedSuccess(record, [user("u1"), reply("a1", "incomplete", "error")], false),
+    ).toBe(false);
+    // Cancelled/length end the turn but are NOT confirmed successes: a draft
+    // must survive them.
+    expect(
+      isConfirmedSuccess(record, [user("u1"), reply("a1", "incomplete", "cancelled")], false),
+    ).toBe(false);
+    expect(
+      isConfirmedSuccess(record, [user("u1"), reply("a1", "incomplete", "length")], false),
+    ).toBe(false);
+    expect(isConfirmedSuccess(record, [user("u1"), reply("a1", "running")], false)).toBe(false);
+    expect(isConfirmedSuccess(record, [user("u1")], false)).toBe(false);
+    expect(isConfirmedSuccess(null, [user("u1"), reply("a1", "complete")], false)).toBe(false);
+    expect(isConfirmedSuccess(record, [user("u1"), reply("a1", "complete")], true)).toBe(false);
   });
 });

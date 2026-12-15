@@ -118,38 +118,70 @@ export function parseDraft(raw: string | null, now: number): StoredDraft | null 
   return { values: values as Record<string, unknown>, savedAt: record.savedAt };
 }
 
+/** Normalizes a binding path to a leading-slash JSON pointer. */
+function normalizePointer(path: string): string {
+  return path.startsWith("/") ? path : `/${path}`;
+}
+
+/** The sensitive bindings a spec declares: absolute paths and item fields. */
+export interface SensitiveBindings {
+  /** Absolute state paths bound to password inputs (`$bindState`). */
+  readonly paths: readonly string[];
+  /**
+   * Field names bound via `$bindItem` (inside a `repeat`): the concrete path
+   * depends on the item index, so filtering works by leaf name and by
+   * dropping array values wholesale.
+   */
+  readonly itemFields: readonly string[];
+}
+
 /**
- * Removes sensitive paths (and their descendants) from draft values.
+ * Removes sensitive entries from draft values.
+ *
+ * An entry is dropped when it overlaps a sensitive path in EITHER direction:
+ * the entry is the sensitive path or below it, or the entry is an ANCESTOR
+ * of it (arrays flatten to leaves, so `/items` carries `/items/0/password`
+ * inside it). When the spec binds a password via `$bindItem`, array values
+ * and entries whose leaf name matches the bound field are dropped too.
  *
  * @param values Pointer values to filter.
- * @param sensitivePaths Password-bound state paths (JSON pointers).
+ * @param sensitive The sensitive bindings (see {@link collectSensitiveBindings}).
  * @returns A new record without the sensitive entries.
  */
 export function filterSensitivePaths(
   values: Readonly<Record<string, unknown>>,
-  sensitivePaths: readonly string[],
+  sensitive: SensitiveBindings,
 ): Record<string, unknown> {
-  if (sensitivePaths.length === 0) return { ...values };
+  const roots = sensitive.paths.map(normalizePointer);
+  if (roots.length === 0 && sensitive.itemFields.length === 0) return { ...values };
   const kept: Record<string, unknown> = {};
   for (const [path, value] of Object.entries(values)) {
-    const sensitive = sensitivePaths.some((root) => path === root || path.startsWith(`${root}/`));
-    if (!sensitive) kept[path] = value;
+    const overlaps = roots.some(
+      (root) => path === root || path.startsWith(`${root}/`) || root.startsWith(`${path}/`),
+    );
+    const leaf = path.split("/").pop() ?? "";
+    const itemSensitive =
+      sensitive.itemFields.length > 0 &&
+      (Array.isArray(value) || sensitive.itemFields.includes(leaf));
+    if (!overlaps && !itemSensitive) kept[path] = value;
   }
   return kept;
 }
 
 /**
- * Collects the state paths bound to password inputs in a spec.
+ * Collects the bindings bound to password inputs in a spec.
  *
  * Walks the spec generically (elements nest under `children` and other
  * containers): an element of type `Input` whose `type` prop is `"password"`
- * contributes its `value` prop's `$bindState` path, when it has one.
+ * contributes its `value` prop's `$bindState` path (normalized to a
+ * leading-slash pointer) and/or its `$bindItem` field name.
  *
  * @param spec The rendered spec (any shape; non-objects yield nothing).
- * @returns The sensitive JSON pointers.
+ * @returns The sensitive bindings.
  */
-export function collectSensitivePaths(spec: unknown): string[] {
+export function collectSensitiveBindings(spec: unknown): SensitiveBindings {
   const paths: string[] = [];
+  const itemFields: string[] = [];
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) {
       for (const item of node) visit(item);
@@ -164,8 +196,13 @@ export function collectSensitivePaths(spec: unknown): string[] {
         if (propRecord.type === "password") {
           const value = propRecord.value;
           if (value !== null && typeof value === "object") {
-            const bound = (value as Record<string, unknown>).$bindState;
-            if (typeof bound === "string" && bound !== "") paths.push(bound);
+            const binding = value as Record<string, unknown>;
+            const bound = binding.$bindState;
+            if (typeof bound === "string" && bound !== "") paths.push(normalizePointer(bound));
+            const item = binding.$bindItem;
+            if (typeof item === "string" && item !== "") {
+              itemFields.push(normalizePointer(item).split("/").pop() ?? item);
+            }
           }
         }
       }
@@ -173,7 +210,17 @@ export function collectSensitivePaths(spec: unknown): string[] {
     for (const child of Object.values(record)) visit(child);
   };
   visit(spec);
-  return paths;
+  return { paths, itemFields };
+}
+
+/**
+ * The sensitive absolute paths in a spec (see {@link collectSensitiveBindings}).
+ *
+ * @param spec The rendered spec.
+ * @returns The sensitive JSON pointers.
+ */
+export function collectSensitivePaths(spec: unknown): string[] {
+  return [...collectSensitiveBindings(spec).paths];
 }
 
 /**
@@ -224,18 +271,17 @@ export function saveDraft(
   }
   try {
     storage.setItem(key, text);
-  } catch {
-    return { ok: false, reason: "unavailable" };
+  } catch (error) {
+    // A failed save must not leave the PREVIOUS draft behind to be restored
+    // as if current. Quota failures report as too-large (the draft did not
+    // fit); anything else is storage being unavailable.
+    clearDraft(key, storage);
+    const name = error instanceof Error ? error.name : "";
+    return { ok: false, reason: name.includes("Quota") ? "too-large" : "unavailable" };
   }
   return { ok: true, reason: null };
 }
 
-/**
- * Removes a draft. Never throws.
- *
- * @param key The draft storage key.
- * @param storage Storage to write (defaults to `sessionStorage`).
- */
 /**
  * Removes every stored draft. Exists for test isolation (a fresh simulated
  * browser session); production code clears drafts by key.
@@ -256,6 +302,12 @@ export function clearAllDrafts(storage: DraftStorage | null = defaultStorage()):
   }
 }
 
+/**
+ * Removes a draft. Never throws.
+ *
+ * @param key The draft storage key.
+ * @param storage Storage to write (defaults to `sessionStorage`).
+ */
 export function clearDraft(key: string, storage: DraftStorage | null = defaultStorage()): void {
   if (storage === null) return;
   try {

@@ -52,7 +52,7 @@ import { attributeOutcome, isConfirmedSuccess } from "./outcomeAttribution";
 import {
   clearAllDrafts,
   clearDraft,
-  collectSensitivePaths,
+  collectSensitiveBindings,
   draftStorageKey,
   filterSensitivePaths,
   loadDraft,
@@ -309,7 +309,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     restoredDraftKey.current = draftKey;
     const draft = loadDraft(draftKey, Date.now());
     if (draft === null) return;
-    const safe = filterSensitivePaths(draft.values, collectSensitivePaths(spec));
+    const safe = filterSensitivePaths(draft.values, collectSensitiveBindings(spec));
+    // Identity can resolve AFTER the user started typing (late thread-list
+    // resolution): never overwrite paths already edited in this mount.
+    for (const path of storeEntry.editedPaths) delete safe[path];
     if (Object.keys(safe).length > 0) storeEntry.store.update(safe);
   }, [rendersProvider, draftKey, storeEntry, spec]);
 
@@ -318,19 +321,34 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   // (the note below) and logged once per distinct message, never per keystroke.
   const [draftNote, setDraftNote] = useState<string | null>(null);
   const draftNoteRef = useRef<string | null>(null);
+  // A note describes one block's draft; it must not outlive a key change.
+  const lastDraftKey = useRef(draftKey);
+  useEffect(() => {
+    if (lastDraftKey.current !== draftKey) {
+      lastDraftKey.current = draftKey;
+      draftNoteRef.current = null;
+      setDraftNote(null);
+    }
+  }, [draftKey]);
   useEffect(() => {
     if (!rendersProvider || draftKey === null || storeEntry === null) return;
     const persist = (): void => {
+      // A submitted block must never re-save its draft: after a confirmed
+      // success cleared it, a remount or any later store write would
+      // resurrect values into an already-answered form. (A failed send
+      // resets `submitted`, and the next edit saves again.)
+      if (storeEntry.submitted) return;
       const flat = flattenToPointers(storeEntry.store.getSnapshot() as Record<string, unknown>);
       const edited: Record<string, unknown> = {};
       for (const path of storeEntry.editedPaths) {
         if (path in flat) edited[path] = flat[path];
       }
-      const safe = filterSensitivePaths(edited, collectSensitivePaths(spec));
-      if (Object.keys(safe).length === 0) {
-        clearDraft(draftKey);
-        return;
-      }
+      const safe = filterSensitivePaths(edited, collectSensitiveBindings(spec));
+      // Empty means "nothing to save", NOT "delete": a second pane on the
+      // same conversation (same key by design) re-running this effect with
+      // no edits of its own must not erase the first pane's draft. Drafts
+      // are cleared only by the explicit events (success, reset, removal).
+      if (Object.keys(safe).length === 0) return;
       const result = saveDraft(draftKey, safe, Date.now());
       if (result.ok) {
         if (draftNoteRef.current !== null) {
@@ -629,6 +647,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   const resetState = (): void => {
     // An explicit reset discards the draft with the state it came from.
     if (draftKey !== null) clearDraft(draftKey);
+    draftNoteRef.current = null;
+    setDraftNote(null);
     if (stateKey !== null) {
       stateCache.clear(stateKey);
       // A FRESH entry, adopted immediately: the per-mount local entry in this

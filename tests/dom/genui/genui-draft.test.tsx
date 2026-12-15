@@ -42,10 +42,12 @@ function Message() {
 function Scene({
   text,
   reply,
+  conversationId = CONVERSATION_ID,
 }: {
   text: string;
   /** Second assistant turn used to attribute the submit outcome. */
   reply?: "complete" | "error";
+  conversationId?: string;
 }) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages: [
@@ -80,7 +82,7 @@ function Scene({
             status: "regular",
             id: "thread-draft",
             remoteId: "thread-draft",
-            custom: { conversationId: CONVERSATION_ID },
+            custom: { conversationId },
           },
         ],
         onRename: async () => {},
@@ -133,12 +135,16 @@ async function waitFor(predicate: () => boolean, budgetMs = 30000): Promise<bool
   return predicate();
 }
 
-async function mount(text: string, reply?: "complete" | "error"): Promise<Mounted> {
+async function mount(
+  text: string,
+  reply?: "complete" | "error",
+  conversationId?: string,
+): Promise<Mounted> {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<Scene text={text} reply={reply} />);
+    root.render(<Scene text={text} reply={reply} conversationId={conversationId} />);
   });
   const entry = { root, container };
   mounted.push(entry);
@@ -361,5 +367,101 @@ describe("GenUI draft persistence (Phase 3)", () => {
       ),
     ).toBe(true);
     expect(draftKeys()).toHaveLength(0);
+  });
+
+  it("Reset State clears the draft", async () => {
+    const entry = await mountForm();
+    await setFieldValue(entry.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Reset State")
+        ?.click();
+    });
+    expect(await waitFor(() => draftKeys().length === 0)).toBe(true);
+    expect(fieldValue(entry.container, "input[name='draft-name']")).toBe("");
+  });
+
+  it("does not restore a draft into a different conversation", async () => {
+    const first = await mount(FORM_SPEC, undefined, "conv-draft-a");
+    expect(
+      await waitFor(() => first.container.querySelector("input[name='draft-name']") !== null),
+    ).toBe(true);
+    await setFieldValue(first.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+
+    unmount(first);
+    const second = await mount(FORM_SPEC, undefined, "conv-draft-b");
+    expect(
+      await waitFor(() => second.container.querySelector("input[name='draft-name']") !== null),
+    ).toBe(true);
+    expect(fieldValue(second.container, "input[name='draft-name']")).toBe("");
+  });
+
+  it("filters sensitive paths out of a stored draft on restore", async () => {
+    const entry = await mount(PASSWORD_SPEC);
+    expect(
+      await waitFor(() => entry.container.querySelector("input[name='draft-secret']") !== null),
+    ).toBe(true);
+    await setFieldValue(entry.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+
+    // Simulate a draft written before the password field existed (or by an
+    // older build): restore must still refuse the sensitive path.
+    const key = draftKeys()[0] ?? "";
+    const stored = JSON.parse(globalThis.sessionStorage?.getItem(key) ?? "{}") as {
+      values: Record<string, unknown>;
+    };
+    stored.values["/secret"] = "hunter2";
+    globalThis.sessionStorage?.setItem(key, JSON.stringify(stored));
+
+    unmount(entry);
+    const second = await mount(PASSWORD_SPEC);
+    expect(
+      await waitFor(() => second.container.querySelector("input[name='draft-secret']") !== null),
+    ).toBe(true);
+    expect(
+      await waitFor(() => fieldValue(second.container, "input[name='draft-name']") === "Grace"),
+    ).toBe(true);
+    expect(fieldValue(second.container, "input[name='draft-secret']")).toBe("");
+  });
+
+  it("does not resurrect the draft after success (Raw toggle + new host)", async () => {
+    const entry = await mountForm();
+    await setFieldValue(entry.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Send")
+        ?.click();
+    });
+    expect(await waitFor(() => appendedCount === 1)).toBe(true);
+    await rerender(entry, FORM_SPEC, "complete");
+    expect(await waitFor(() => draftKeys().length === 0)).toBe(true);
+
+    // Raw -> UI remounts the provider over the SAME submitted entry: the
+    // save effect must not write the cleared draft back.
+    const clickByText = async (label: string): Promise<void> => {
+      await act(async () => {
+        [...entry.container.querySelectorAll<HTMLElement>("button")]
+          .find((button) => button.textContent === label)
+          ?.click();
+      });
+    };
+    await clickByText("Raw");
+    await clickByText("UI");
+    expect(
+      await waitFor(() => fieldValue(entry.container, "input[name='draft-name']") === "Grace"),
+    ).toBe(true);
+    expect(draftKeys()).toHaveLength(0);
+
+    // A new host after reload: no draft, and no LRU receipt either (the
+    // submitted receipt stays host-scoped even though drafts are not).
+    unmount(entry);
+    const second = await mountForm();
+    expect(fieldValue(second.container, "input[name='draft-name']")).toBe("");
+    expect(second.container.textContent).not.toContain("Added to conversation");
   });
 });
