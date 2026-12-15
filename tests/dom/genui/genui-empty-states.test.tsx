@@ -2,9 +2,10 @@
  * Phase 4 (P1-5): silent no-ops surface instead of vanishing.
  *  - copyToClipboard with empty text -> error toast "Nothing to copy";
  *  - showToast with an empty message -> the default empty-notification toast;
- *  - downloadFile with an unsupported non-null mimeType warns, but only when
- *    the download actually proceeds (an oversized payload errors first and
- *    never warns), and never warns for a supported or absent mimeType;
+ *  - downloadFile with an unsupported non-null mimeType warns when the
+ *    download proceeds (the no-warning cases — oversized, supported, and
+ *    absent mimeType — live in genui-download-no-warning.test.tsx; see the
+ *    isolation note there);
  *  - ChoiceCard with zero options says "No options";
  *  - CodeSnippet with empty code says "Empty snippet" instead of an empty pre.
  */
@@ -22,7 +23,6 @@ import { AppToaster } from "@web/components/AppToaster.tsx";
 import { ThemeProvider } from "@web/components/theme-provider.tsx";
 import { __resetGenUIStateForTests } from "@web/features/genui/GenUIFence.tsx";
 import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
-import { GENUI_MAX_DOWNLOAD_BYTES } from "@web/config/markdown.ts";
 
 function TextPart() {
   return <MarkdownText />;
@@ -148,16 +148,6 @@ async function clickButton(entry: Mounted, label: string): Promise<void> {
   });
 }
 
-function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const prototype =
-    input instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-  setter?.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
 interface DownloadStub {
   readonly blobs: Blob[];
   clicks: number;
@@ -221,121 +211,6 @@ describe("GenUI empty states (Phase 4)", () => {
         document.body.textContent?.includes("The generated UI asked for an empty notification"),
       ),
     ).toBe(true);
-  }, 180000);
-
-  it("downloadFile with an oversized payload errors and never warns about the MIME type", async () => {
-    const download = stubDownload();
-    try {
-      // The payload cannot ride in the fence source (the 120k source cap is
-      // below the 256KB download cap), so it arrives through bound state:
-      // the textarea holds the text, the action reads it with $state.
-      const area = {
-        type: "Textarea",
-        props: { value: { $bindState: "/big" }, label: "Content", name: "big-content" },
-        children: [],
-      };
-      const button = {
-        type: "Button",
-        props: { label: "Download", variant: "outline" },
-        on: {
-          press: {
-            action: "downloadFile",
-            params: {
-              filename: "big.txt",
-              content: { $state: "/big" },
-              mimeType: "application/pdf",
-            },
-          },
-        },
-        children: [],
-      };
-      const stack = { type: "Stack", props: {}, children: ["area", "btn"] };
-      const entry = await mountText(
-        fence([
-          '{"op":"add","path":"/root","value":"main"}',
-          `{"op":"add","path":"/elements/main","value":${JSON.stringify(stack)}}`,
-          `{"op":"add","path":"/elements/area","value":${JSON.stringify(area)}}`,
-          `{"op":"add","path":"/elements/btn","value":${JSON.stringify(button)}}`,
-          '{"op":"add","path":"/state","value":{"big":""}}',
-        ]),
-      );
-      expect(
-        await waitFor(() => entry.container.querySelector("textarea[name='big-content']") !== null),
-      ).toBe(true);
-      const oversized = "x".repeat(GENUI_MAX_DOWNLOAD_BYTES + 1);
-      await act(async () => {
-        setInputValue(
-          entry.container.querySelector<HTMLTextAreaElement>("textarea[name='big-content']")!,
-          oversized,
-        );
-      });
-      expect(
-        await waitFor(
-          () =>
-            entry.container.querySelector<HTMLTextAreaElement>("textarea[name='big-content']")
-              ?.value.length === oversized.length,
-        ),
-      ).toBe(true);
-      await clickButton(entry, "Download");
-      expect(
-        await waitFor(() =>
-          document.body.textContent?.includes("That file is too large to download"),
-        ),
-      ).toBe(true);
-      expect(download.blobs).toEqual([]);
-      expect(download.clicks).toBe(0);
-      expect(document.body.textContent).not.toContain(MIME_WARNING);
-    } finally {
-      download.restore();
-    }
-  }, 180000);
-
-  // The two no-warning cases run before the unsupported-MIME case below:
-  // its warning toast lingers in document.body (sonner portals outside the
-  // mounted container, past unmount), which would contaminate an absence
-  // assertion. Same ordering constraint as the oversized case above.
-  it("downloadFile with a supported MIME type downloads without warning", async () => {
-    const download = stubDownload();
-    try {
-      const entry = await mountButton("Download", "downloadFile", {
-        filename: "data.csv",
-        content: "a,b\n1,2",
-        mimeType: "text/csv",
-      });
-      await clickButton(entry, "Download");
-      expect(await waitFor(() => download.blobs.length === 1)).toBe(true);
-      expect(download.blobs[0]?.type.startsWith("text/csv")).toBe(true);
-      expect(download.clicks).toBe(1);
-      // Negative guard: the warning must stay absent, not merely lose the
-      // race to the blob. Poll briefly after the download proceeded (the
-      // warning, if any, fires before the blob is created).
-      expect(
-        await waitFor(() => document.body.textContent?.includes(MIME_WARNING) ?? false, 1000),
-      ).toBe(false);
-      expect(document.body.textContent).not.toContain(MIME_WARNING);
-    } finally {
-      download.restore();
-    }
-  }, 180000);
-
-  it("downloadFile without a MIME type downloads as plain text without warning", async () => {
-    const download = stubDownload();
-    try {
-      const entry = await mountButton("Download", "downloadFile", {
-        filename: "notes.txt",
-        content: "hello",
-      });
-      await clickButton(entry, "Download");
-      expect(await waitFor(() => download.blobs.length === 1)).toBe(true);
-      expect(download.blobs[0]?.type.startsWith("text/plain")).toBe(true);
-      expect(download.clicks).toBe(1);
-      expect(
-        await waitFor(() => document.body.textContent?.includes(MIME_WARNING) ?? false, 1000),
-      ).toBe(false);
-      expect(document.body.textContent).not.toContain(MIME_WARNING);
-    } finally {
-      download.restore();
-    }
   }, 180000);
 
   it("downloadFile with an unsupported MIME type warns only when the download proceeds", async () => {
