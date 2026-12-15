@@ -48,7 +48,12 @@ not built yet".
 
 So `bun run test` has an **undeclared dependency on a prior `bun run build`**.
 Both `bun run verify` and the CI `verify` job therefore run `bun run build`
-**before** the suites.
+**before** the suites. Immediately after that build, both also run
+`bun scripts/check-chart-chunk.ts`, which asserts Recharts appears only in
+the nested lazy `ChartKit-*` chunk of `dist/web/assets` — a static import
+hoisting it into the entry or GenUI chunk would otherwise pass every other
+gate. (It is deliberately not a `bun run` gate, so the sequence-parity guard
+below is unaffected.)
 
 This was a real CI gap, not a local-only ordering preference. The CI `verify` job
 ran the suites with no `dist/` present, so those 5 tests were failing there too.

@@ -37,6 +37,18 @@ describe("boundChartData", () => {
     expect(bounded?.truncated).toBe(true);
   });
 
+  it("keeps negative values by default but drops them when disallowed (Pie)", () => {
+    const data = [
+      { label: "delta", value: -4 },
+      { label: "ok", value: 2 },
+    ];
+    expect(boundChartData(data)?.data).toEqual(data);
+    const pie = boundChartData(data, false);
+    expect(pie?.data).toEqual([{ label: "ok", value: 2 }]);
+    expect(pie?.truncated).toBe(true);
+    expect(boundChartData([{ label: "neg", value: -1 }], false)).toBeNull();
+  });
+
   it("returns null when nothing is usable", () => {
     expect(boundChartData("nope")).toBeNull();
     expect(boundChartData([{ label: "x", value: Number.NaN }])).toBeNull();

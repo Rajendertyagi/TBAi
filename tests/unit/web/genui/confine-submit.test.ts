@@ -100,6 +100,21 @@ describe("confineSubmitBindings", () => {
     expect(result.warnings).toHaveLength(1);
   });
 
+  it("names the actual action removed, not always submitResponse", () => {
+    const result = confineSubmitBindings(
+      spec({
+        main: {
+          type: "Stack",
+          props: {},
+          watch: { "/x": { action: "openUrl", params: { url: "https://example.com" } } },
+        },
+      }),
+    );
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("openUrl removed from watch");
+    expect(result.warnings[0]).not.toContain("submitResponse removed");
+  });
+
   it("removes only the submit entry from a mixed binding array", () => {
     const result = confineSubmitBindings(
       spec({

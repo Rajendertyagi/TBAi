@@ -99,12 +99,21 @@ High-value components, each behind the lazy GenUI chunk:
   static import anywhere would hoist it there.
   **Data limits (actual values, in web/src/config/markdown.ts):** the existing
   120 KB source cap and 300-element cap do not bound chart data arrays -
-  `GENUI_MAX_CHART_SERIES = 8`, `GENUI_MAX_CHART_POINTS = 200` per series,
+  `GENUI_MAX_CHART_POINTS = 200` per series,
   validated with Zod (finite numbers only - NaN/Infinity/negative counts are
   rejected with a visible error), rendered responsively and accessibly
   (labelled axes, a text alternative), and loaded with `Suspense` plus an
   error/retry state. Add validation tests for malformed values (NaN, Infinity,
   wrong types) and oversized payloads (too many points/series).
+
+  **Amendments (2026-12-15, full-plan audit).** (1) The series cap was dropped:
+  charts are single-series by construction (the `series` prop is a display
+  name), so `GENUI_MAX_CHART_SERIES` was dead config - removed in `9bfac82`,
+  rationale in `config/markdown.ts`. (2) Negative values are rejected only
+  for Pie (a negative slice is not a part of a whole); Bar/Line/Area accept
+  them (deltas are legitimate data). (3) The chunk-separation assertion
+  shipped as `scripts/check-chart-chunk.ts`, run in `verify` and CI right
+  after the build (marker grep over `dist/web/assets`, no manifest needed).
 - **Directives** (`@json-render/directives`, `standardDirectives`): wire it into
   BOTH `<JSONUIProvider directives={...}>` and `catalog.prompt({ directives })`,
   with its exact version pin aligned to `@json-render/core` and declared in
@@ -155,7 +164,7 @@ exact allowed-event table (not "documented control event"):
 | Action | Allowed binding |
 |---|---|
 | `submitResponse` | `Button.on.press` only |
-| `openUrl` | `Button.on.press` or `Link` press only, after `genUiLinkOpenTarget` |
+| `openUrl` | `Button.on.press` only, after `genUiLinkOpenTarget` (amended 2026-12-15: the plan's Link-press allowance was not implemented - Button-only is stricter and simpler; Link elements keep their own guarded navigation) |
 | `downloadFile` | `Button.on.press` only |
 | `copyToClipboard` | `Button.on.press` only |
 | `showToast` | `Button.on.press` only |

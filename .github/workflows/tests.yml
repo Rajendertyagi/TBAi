@@ -169,6 +169,12 @@ jobs:
       - name: Build
         run: bun run build
 
+      # Not a `bun run` gate (the parity guard counts only those): asserts
+      # Recharts stayed inside the nested lazy ChartKit chunk. Locally this
+      # runs inside `bun run verify` right after the build.
+      - name: Chart chunk isolation
+        run: bun scripts/check-chart-chunk.ts
+
       - name: Test
         run: |
           bun run test 2>&1 | Tee-Object -FilePath test-output.log

@@ -65,6 +65,25 @@ function stepsWithoutSubmit<T extends Steps>(steps: T): T {
   return (Array.isArray(steps) ? kept : kept[0]) as T;
 }
 
+/** The side-effect action names a binding (or its chained steps) calls. */
+function sideEffectActionNames(binding: unknown): string[] {
+  if (Array.isArray(binding)) return binding.flatMap(sideEffectActionNames);
+  if (binding === null || typeof binding !== "object") return [];
+  const entry = binding as ActionBinding;
+  const names: string[] = [];
+  if (SIDE_EFFECT_ACTIONS.has(entry.action)) names.push(entry.action);
+  for (const steps of [entry.onSuccess, entry.onError]) {
+    const list = steps === undefined ? [] : Array.isArray(steps) ? steps : [steps];
+    for (const step of list) {
+      if (step !== null && typeof step === "object") {
+        const action = String((step as { action?: unknown }).action);
+        if (SIDE_EFFECT_ACTIONS.has(action)) names.push(action);
+      }
+    }
+  }
+  return names;
+}
+
 /** Whether a binding (or any entry of a binding array) calls submitResponse. */
 function isSubmitBinding(binding: unknown): boolean {
   if (Array.isArray(binding)) return binding.some(isSubmitBinding);
@@ -108,7 +127,10 @@ function confineRecord(
       next[event] = binding;
       continue;
     }
-    warnings.push(`submitResponse removed from ${label} "${event}" on ${key}`);
+    const names = [...new Set(sideEffectActionNames(binding))];
+    warnings.push(
+      `${names.length > 0 ? names.join(", ") : "side-effect action"} removed from ${label} "${event}" on ${key}`,
+    );
     const kept = withoutSubmit(binding);
     if (kept !== undefined) next[event] = kept;
   }

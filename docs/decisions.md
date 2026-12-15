@@ -9405,8 +9405,9 @@ json-render Phase 1 checklist when scheduled.
 ## ADR: GenUI chart library (2026-12-15)
 
 **Decision.** Use **Recharts** (`recharts`, latest 3.11.3, released 2026-11-29) for the
-GenUI Charts component (Bar/Line/Area/Pie). It is not installed yet; nothing was added
-by this record.
+GenUI Charts component (Bar/Line/Area/Pie). Installed exact in `web/package.json`
+only (`9105e43`); separation from the outer GenUI chunk is asserted by
+`scripts/check-chart-chunk.ts` in `verify`/CI after every build.
 
 **Evidence (npm registry, fetched 2026-12-15).**
 
@@ -9459,3 +9460,47 @@ password-bound paths, and clear only on a confirmed successful submit, on
 Reset State, or when the message is removed. If a future feature lets one
 conversation render the same message in both modes, this key must be
 revisited (a content-derived block key would be needed).
+
+## ADR: GenUI directives wiring (2026-12-15)
+
+**Decision.** Wire `@json-render/directives` `standardDirectives` (exact pin
+`0.24.0`, aligned with `@json-render/core`, declared in BOTH root and web
+manifests) into the fence's `JSONUIProvider` and into settle validation
+(`catalog.validate(..., { directives })`), and pass it to
+`catalog.prompt({ directives })` in the shared prompt module.
+
+**Why.** Without the directives declared in validation, a spec using a valid
+`$math`/`$format` prop fails settle validation with a false error; without
+them in the prompt, the model is never told the directives exist. The shared
+module is consumed by the backend program, hence the dual-manifest pin
+(the established `src/shared` dependency pattern).
+
+**Consequences.** Directive expressions in props resolve at render; the
+settle pass and the prompt now agree with the renderer about what is valid.
+
+## ADR: GenUI https media (2026-12-15)
+
+**Decision.** Generated `Image`/`Avatar` may load ordinary absolute
+`https://` URLs (credential-free); `data:`, `blob:`, `http:`, relative and
+credentialed URLs stay blocked. The packaged CSP gains `https:` in `img-src`
+(`src-tauri/tauri.conf.json`); no other directive changes.
+
+**Trade-off, accepted.** A model-authored https image is a passive beacon:
+the webview fetches it with no click. Upstream's Image forwards no
+`referrerPolicy`, so the beacon cannot be referrer-stripped from TBAi code;
+the risk is accepted because generated media is the feature's point and the
+alternative (host allowlist, empty by default) made every generated image
+dead. `Link` stays https/mailto-only through the existing URL policy.
+
+## ADR: GenUI downloadFile delivery (2026-12-15)
+
+**Decision (interim).** `downloadFile` ships the in-page blob-anchor download
+with its 256 KB cap and MIME enum. The packaged-app verification the parity
+plan required BEFORE this shipped has NOT happened yet: whether WebView2 in
+the packaged Tauri app actually saves the file is a pending manual check
+(user-owned, needs a packaged build).
+
+**Consequences.** If the packaged check shows suppression, revisit decision
+(b) from the plan: authorize a Tauri save helper (dialog/filesystem plugin +
+Rust bump past the declared 1.90) as its own design. Until then the anchor
+path is the documented behavior, with the caveat stated in code.

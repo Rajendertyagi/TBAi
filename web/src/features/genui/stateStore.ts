@@ -44,6 +44,12 @@ export interface GenUIStateEntry {
    */
   submitted: boolean;
   /**
+   * Whether the submission is CONFIRMED (the reply completed), as opposed to
+   * merely appended. The receipt text waits for this; the control lock does
+   * not. Set only by the fence's outcome effect, cleared with the entry.
+   */
+  confirmed: boolean;
+  /**
    * The send whose transport outcome is still unknown, persisted beside
    * `submitted` so a virtualized row that unmounts mid-turn can still
    * attribute a failure (and allow exactly one retry) after it remounts.
@@ -116,6 +122,7 @@ export function createGenUIStateEntry(initialState?: Record<string, unknown>): G
     seededPaths: new Set<string>(),
     editedPaths: new Set<string>(),
     submitted: false,
+    confirmed: false,
     pendingOutcome: null,
     submittedSummary: null,
   };

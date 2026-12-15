@@ -20,9 +20,12 @@ export interface BoundedChartData {
 
 /**
  * @param raw The `data` prop as the model wrote it.
+ * @param allowNegative Whether negative values are meaningful. Bar/Line/Area
+ *   accept them (deltas, temperatures); Pie passes false - a negative slice
+ *   is not a part of a whole and is dropped like any other invalid entry.
  * @returns The usable points, or null when nothing valid remains.
  */
-export function boundChartData(raw: unknown): BoundedChartData | null {
+export function boundChartData(raw: unknown, allowNegative = true): BoundedChartData | null {
   if (!Array.isArray(raw)) return null;
   const points: ChartDatum[] = [];
   let truncated = false;
@@ -39,7 +42,7 @@ export function boundChartData(raw: unknown): BoundedChartData | null {
     const label = typeof record.label === "string" ? record.label : String(record.label ?? "");
     const value = typeof record.value === "number" ? record.value : Number(record.value);
     // A non-finite value is refused, never passed on as NaN/Infinity.
-    if (label.trim() === "" || !Number.isFinite(value)) {
+    if (label.trim() === "" || !Number.isFinite(value) || (!allowNegative && value < 0)) {
       truncated = true;
       continue;
     }

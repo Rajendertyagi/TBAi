@@ -145,7 +145,7 @@ function ChartBlock({
   readonly kind: ChartKind;
   readonly props: ChartPropsShape;
 }) {
-  const bounded = boundChartData(props.data);
+  const bounded = boundChartData(props.data, kind !== "Pie");
   if (bounded === null) {
     return <p className="text-muted-foreground my-1 text-xs">Chart data is empty or invalid.</p>;
   }
@@ -438,7 +438,7 @@ export const { registry } = defineRegistry(genUiCatalog, {
               onChange={(event) => setNote(event.target.value)}
             />
           ) : null}
-          {locked ? (
+          {receipt.confirmed ? (
             <p data-genui-receipt className="text-muted-foreground m-0 mt-1 text-2xs">
               Submitted{receipt.summary ? `: ${receipt.summary}` : ""}
             </p>

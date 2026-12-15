@@ -465,7 +465,13 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     const succeeded = isConfirmedSuccess(record, threadMessages, threadRunning);
     awaitingOutcome.current = null;
     if (storeEntry) storeEntry.pendingOutcome = null;
-    if (succeeded && draftKey !== null) clearDraft(draftKey);
+    if (succeeded) {
+      if (storeEntry) storeEntry.confirmed = true;
+      if (draftKey !== null) clearDraft(draftKey);
+      // The receipt reads `confirmed` from the entry and nothing else
+      // re-renders on success - publish the confirmation as a status update.
+      setSubmitStatus({ kind: "sent" });
+    }
     if (outcome === "failed") {
       if (storeEntry) storeEntry.submitted = false;
       setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
@@ -793,6 +799,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             <SubmittedContext.Provider
               value={{
                 submitted: storeEntry.submitted,
+                confirmed: storeEntry.confirmed,
                 summary: storeEntry.submittedSummary,
               }}
             >

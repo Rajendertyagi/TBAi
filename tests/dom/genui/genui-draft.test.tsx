@@ -215,6 +215,24 @@ const PASSWORD_SPEC = fence({
   }),
 });
 
+const CHOICE_SPEC = fence({
+  main: element("Stack", {}, ["choice", "send"]),
+  choice: element("ChoiceCard", {
+    title: "Pick one",
+    options: ["A", "B"],
+    value: { $bindState: "/choice" },
+  }),
+  send: {
+    ...element("Button", { label: "Send", variant: "outline" }),
+    on: {
+      press: {
+        action: "submitResponse",
+        params: { fields: { Choice: { $state: "/choice" } } },
+      },
+    },
+  },
+});
+
 const TEXTAREA_SPEC = fence({
   main: element("Stack", {}, ["notes"]),
   notes: element("Textarea", {
@@ -465,5 +483,31 @@ describe("GenUI draft persistence (Phase 3)", () => {
     const second = await mountForm();
     expect(fieldValue(second.container, "input[name='draft-name']")).toBe("");
     expect(second.container.textContent).not.toContain("Added to conversation");
+  });
+
+  it("shows the ChoiceCard receipt only after the reply confirms", async () => {
+    const entry = await mount(CHOICE_SPEC);
+    const optionButton = (): HTMLElement | undefined =>
+      [...entry.container.querySelectorAll<HTMLElement>("button")].find(
+        (button) => button.textContent === "A",
+      );
+    expect(await waitFor(() => optionButton() !== undefined)).toBe(true);
+    await act(async () => {
+      optionButton()?.click();
+    });
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Send")
+        ?.click();
+    });
+    expect(await waitFor(() => appendedCount === 1)).toBe(true);
+    // Appended but not confirmed: controls lock, receipt stays hidden.
+    expect(optionButton()?.hasAttribute("disabled")).toBe(true);
+    expect(entry.container.querySelector("[data-genui-receipt]")).toBeNull();
+
+    await rerender(entry, CHOICE_SPEC, "complete");
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-receipt]") !== null),
+    ).toBe(true);
   });
 });
