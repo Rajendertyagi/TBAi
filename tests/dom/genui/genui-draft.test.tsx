@@ -390,6 +390,8 @@ describe("GenUI draft persistence (Phase 3)", () => {
     ).toBe(true);
     await setFieldValue(first.container, "input[name='draft-name']", "Grace");
     expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+    // The draft exists before the switch: only the conversation differs.
+    expect(draftKeys()[0]).toContain("conv-draft-a");
 
     unmount(first);
     const second = await mount(FORM_SPEC, undefined, "conv-draft-b");

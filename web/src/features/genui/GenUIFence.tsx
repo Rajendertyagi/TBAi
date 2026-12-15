@@ -309,10 +309,25 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     restoredDraftKey.current = draftKey;
     const draft = loadDraft(draftKey, Date.now());
     if (draft === null) return;
-    const safe = filterSensitivePaths(draft.values, collectSensitiveBindings(spec));
+    const bindings = collectSensitiveBindings(spec);
+    const sensitiveSafe = filterSensitivePaths(draft.values, bindings);
+    // Purge sensitive entries from storage itself: a draft written before
+    // this filter existed must not linger (filtered-but-present) forever.
+    if (Object.keys(sensitiveSafe).length !== Object.keys(draft.values).length) {
+      if (Object.keys(sensitiveSafe).length === 0) clearDraft(draftKey);
+      else saveDraft(draftKey, sensitiveSafe, Date.now());
+    }
+    const safe = sensitiveSafe;
     // Identity can resolve AFTER the user started typing (late thread-list
-    // resolution): never overwrite paths already edited in this mount.
-    for (const path of storeEntry.editedPaths) delete safe[path];
+    // resolution): never overwrite paths already edited in this mount, in
+    // either direction (an edited ancestor covers a drafted descendant).
+    for (const path of Object.keys(safe)) {
+      const overlapsEdited = [...storeEntry.editedPaths].some(
+        (edited) =>
+          path === edited || path.startsWith(`${edited}/`) || edited.startsWith(`${path}/`),
+      );
+      if (overlapsEdited) delete safe[path];
+    }
     if (Object.keys(safe).length > 0) storeEntry.store.update(safe);
   }, [rendersProvider, draftKey, storeEntry, spec]);
 

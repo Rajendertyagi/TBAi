@@ -193,7 +193,9 @@ export function collectSensitiveBindings(spec: unknown): SensitiveBindings {
       const props = record.props;
       if (props !== null && typeof props === "object") {
         const propRecord = props as Record<string, unknown>;
-        if (propRecord.type === "password") {
+        // HTML input types are case-insensitive; a dynamic `{$state: ...}`
+        // type cannot be known statically and is not collected.
+        if (typeof propRecord.type === "string" && propRecord.type.toLowerCase() === "password") {
           const value = propRecord.value;
           if (value !== null && typeof value === "object") {
             const binding = value as Record<string, unknown>;
@@ -211,16 +213,6 @@ export function collectSensitiveBindings(spec: unknown): SensitiveBindings {
   };
   visit(spec);
   return { paths, itemFields };
-}
-
-/**
- * The sensitive absolute paths in a spec (see {@link collectSensitiveBindings}).
- *
- * @param spec The rendered spec.
- * @returns The sensitive JSON pointers.
- */
-export function collectSensitivePaths(spec: unknown): string[] {
-  return [...collectSensitiveBindings(spec).paths];
 }
 
 /**
@@ -277,7 +269,9 @@ export function saveDraft(
     // fit); anything else is storage being unavailable.
     clearDraft(key, storage);
     const name = error instanceof Error ? error.name : "";
-    return { ok: false, reason: name.includes("Quota") ? "too-large" : "unavailable" };
+    // Chromium: QuotaExceededError; Firefox: NS_ERROR_DOM_QUOTA_REACHED;
+    // legacy Safari: QUOTA_EXCEEDED_ERR. Case-insensitive covers all three.
+    return { ok: false, reason: /quota/i.test(name) ? "too-large" : "unavailable" };
   }
   return { ok: true, reason: null };
 }

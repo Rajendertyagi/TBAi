@@ -7,7 +7,6 @@ import {
   clearAllDrafts,
   clearDraft,
   collectSensitiveBindings,
-  collectSensitivePaths,
   draftStorageKey,
   filterSensitivePaths,
   loadDraft,
@@ -162,9 +161,11 @@ describe("sensitive paths", () => {
         },
       },
     };
-    expect(collectSensitivePaths(spec)).toEqual(["/secret"]);
-    expect(collectSensitivePaths(null)).toEqual([]);
-    expect(collectSensitivePaths({ type: "Input", props: { type: "password" } })).toEqual([]);
+    expect(collectSensitiveBindings(spec).paths).toEqual(["/secret"]);
+    expect(collectSensitiveBindings(null).paths).toEqual([]);
+    expect(collectSensitiveBindings({ type: "Input", props: { type: "password" } }).paths).toEqual(
+      [],
+    );
   });
 
   it("filters exact paths and their descendants", () => {
@@ -196,7 +197,7 @@ describe("sensitive paths", () => {
         },
       },
     };
-    expect(collectSensitivePaths(spec)).toEqual(["/secret"]);
+    expect(collectSensitiveBindings(spec).paths).toEqual(["/secret"]);
     expect(
       filterSensitivePaths({ "/secret": "x", "/name": "Grace" }, collectSensitiveBindings(spec)),
     ).toEqual({ "/name": "Grace" });
@@ -222,6 +223,19 @@ describe("sensitive paths", () => {
     expect(filterSensitivePaths(values, bindings)).toEqual({ "/name": "Grace" });
   });
 
+  it("collects case-varied password types", () => {
+    const spec = {
+      elements: {
+        pw: {
+          type: "Input",
+          props: { type: "Password", value: { $bindState: "/secret" } },
+          children: [],
+        },
+      },
+    };
+    expect(collectSensitiveBindings(spec).paths).toEqual(["/secret"]);
+  });
+
   it("a quota failure drops the stale draft and reports too-large", () => {
     const storage = memoryStorage({ k: serializeDraft({ "/a": "old" }, 0) });
     const quotaStorage: DraftStorage = {
@@ -237,5 +251,19 @@ describe("sensitive paths", () => {
       reason: "too-large",
     });
     expect(storage.map.has("k")).toBe(false);
+
+    // Firefox's quota error name has no camel-case "Quota".
+    const firefoxStorage: DraftStorage = {
+      ...storage,
+      setItem: () => {
+        const error = new Error("full");
+        error.name = "NS_ERROR_DOM_QUOTA_REACHED";
+        throw error;
+      },
+    };
+    expect(saveDraft("k2", { "/a": "new" }, 1, firefoxStorage)).toEqual({
+      ok: false,
+      reason: "too-large",
+    });
   });
 });
