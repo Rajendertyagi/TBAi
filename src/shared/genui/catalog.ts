@@ -201,7 +201,7 @@ const tbaiComponentDefinitions = {
   // One shared data schema for the four chart types (finite values are
   // re-checked at render, where the caps live). Named BarChart/LineChart/
   // AreaChart/PieChart to match what models emit from Recharts knowledge;
-  // the short names remain as registry-only aliases for stored specs.
+  // the short names remain as parser-level aliases for stored specs.
   BarChart: {
     props: CHART_PROPS,
     description:

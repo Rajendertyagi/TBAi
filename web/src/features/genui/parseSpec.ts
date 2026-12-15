@@ -269,7 +269,7 @@ function normalizeProps(elements: ElementMap): GenUIDiagnostic[] {
       }
     }
     elements[key] = { ...element, type: TYPE_ALIASES[element.type] ?? element.type, props };
-    const known = genUiComponentPropNames[element.type];
+    const known = genUiComponentPropNames[TYPE_ALIASES[element.type] ?? element.type];
     if (!known) continue;
     for (const name of Object.keys(props)) {
       if (!known.includes(name)) {
@@ -507,6 +507,12 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
       // the previous validated lastGood stands.
       const recovered = compiler === null ? null : toSpec(compiler.getResult());
       if (recovered !== null) {
+        // Same pre-rename aliasing as the normal path, BEFORE the known-type
+        // gate below - otherwise a recovered old-name chart never promotes.
+        for (const element of Object.values(recovered.elements)) {
+          const alias = TYPE_ALIASES[element.type];
+          if (alias !== undefined) element.type = alias;
+        }
         const withinCap = Object.keys(recovered.elements).length <= caps.maxElements;
         const rootExists = recovered.elements[recovered.root] !== undefined;
         const typesKnown =
