@@ -9431,3 +9431,31 @@ chunk. Expect the outer GenUI chunk to be unchanged and a separate chart chunk t
 appear on first use. Recharts' 10 transitive dependencies (d3-* family) inflate the
 nested chunk, not the startup or GenUI chunks; measure the built chunk before
 accepting. License: MIT.
+
+## ADR: GenUI draft identity (2026-12-15)
+
+**Decision.** Phase 3 draft persistence keys drafts by
+`tbai.genui.draft.v1:<conversationId>:<messageId>:<fenceIdentity>` in
+`sessionStorage`. The host is deliberately absent: drafts are shared per
+conversation, so two panes on one conversation see the same draft.
+
+**Identity proof (read from source, 2026-12-15).** Conversation ids ARE
+shared across modes: Direct resolves `remoteId` (the TBAi conversation id)
+and OpenCode resolves `custom.conversationId` (the same TBAi id) via
+`resolveThreadConversationId`. Message and part ids are NOT shared: Direct
+messages carry TBAi SQLite ids, OpenCode messages carry OpenCode `msg_`
+ids, and fence identity embeds the part key. That does not block drafts,
+because a conversation is single-engine — Direct or OpenCode, fixed at
+materialization (`features/chat/state/materializeDraft.ts`) — so the same
+message never renders in both modes and a draft never has to cross modes.
+Within a mode the message id is stable across reloads, which is what the
+key needs. The DOM suite proves the host-independence half directly: a
+fresh host provider (the Direct/OpenCode pane analogue) restores the draft
+typed under another host.
+
+**Consequences.** Drafts are per-session recovery only (`sessionStorage`
+ends with the window), expire after 7 days, cap at 32 KB, exclude
+password-bound paths, and clear only on a confirmed successful submit, on
+Reset State, or when the message is removed. If a future feature lets one
+conversation render the same message in both modes, this key must be
+revisited (a content-derived block key would be needed).

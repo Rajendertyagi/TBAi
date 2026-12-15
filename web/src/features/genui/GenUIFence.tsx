@@ -6,7 +6,8 @@
  *
  * Owns: parsing through `parseSpec`, the last-good spec, progressive rendering
  * through `JSONUIProvider` + `Renderer`, per-frame patch batching, the
- * per-block state LRU (`spec.state` seeded late through `seededPaths`), the
+ * per-block state LRU (`spec.state` seeded late through `seededPaths`), slim
+ * `sessionStorage` draft persistence (`draftStore.ts`, Phase 3), the
  * compact toolbar (UI/Raw, Copy Spec, Reset State), TBAi's own error boundary,
  * the "Building UI..." affordance while streaming, the raw view on parse
  * failure or cap breach, and the reasoning plain-code gate.
@@ -47,7 +48,17 @@ import { GenUIReasoningContext } from "./context";
 import { createSpecParser } from "./parseSpec";
 import type { GenUIParseState } from "./types";
 import { blockStateKey, createGenUIStateCache, createGenUIStateEntry } from "./stateStore";
-import { attributeOutcome } from "./outcomeAttribution";
+import { attributeOutcome, isConfirmedSuccess } from "./outcomeAttribution";
+import {
+  clearAllDrafts,
+  clearDraft,
+  collectSensitivePaths,
+  draftStorageKey,
+  filterSensitivePaths,
+  loadDraft,
+  saveDraft,
+} from "./draftStore";
+import { flattenToPointers } from "@json-render/core/store-utils";
 import {
   createSubmitResponseHandler,
   validationErrors,
@@ -72,9 +83,14 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(genUiComponentPropN
 /** Process-wide bounded per-block state. UI state only, never persisted. */
 const stateCache = createGenUIStateCache(GENUI_STATE_LRU_SIZE);
 
-/** @internal Test-only: drops every cached block store (process-wide LRU). */
+/**
+ * @internal Test-only: drops every cached block store (process-wide LRU) AND
+ * every stored draft - a fresh simulated browser session, so one test's
+ * draft can never restore into another test's form.
+ */
 export function __resetGenUIStateForTests(): void {
   stateCache.clearAll();
+  clearAllDrafts();
 }
 
 /** @internal Test-only: the LRU keys, for render-purity assertions. */
@@ -209,6 +225,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       : messageId
         ? blockStateKey(hostId, conversationId ?? "", messageId, identity)
         : identity;
+  // Draft persistence (Phase 3): the key omits the host on purpose, so two
+  // panes on one conversation share a draft. Null when any identity part is
+  // missing - then the form simply keeps no draft.
+  const draftKey = draftStorageKey(conversationId, messageId, identity);
 
   const [view, setView] = useState<"ui" | "raw">("ui");
   const [resetKey, setResetKey] = useState(0);
@@ -243,13 +263,17 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           const stillThere = aui.thread
             .getState()
             .messages.some((message) => message.id === messageId);
-          if (!stillThere) stateCache.clearMessage(hostId, messageId);
+          if (!stillThere) {
+            stateCache.clearMessage(hostId, messageId);
+            // The message is gone, so its draft has nothing to restore into.
+            if (draftKey !== null) clearDraft(draftKey);
+          }
         } catch {
           // The runtime was disposed (page teardown): nothing to clear for.
         }
       });
     };
-  }, [aui, messageId, hostId]);
+  }, [aui, messageId, hostId, draftKey]);
 
   // Render is pure: it only READS the cache. A miss creates a per-mount local
   // store that the commit effect adopts into the LRU - so StrictMode or an
@@ -273,6 +297,61 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     stateCache.sweep();
     return () => stateCache.release(stateKey);
   }, [rendersProvider, stateKey, localEntry]);
+
+  // Draft restore (Phase 3): runs BEFORE the seed effect, and restored paths
+  // land as user edits (the store subscription marks unknown paths edited),
+  // so spec defaults can never overwrite them. Once per draft key: a later
+  // spec patch must not re-apply a stale draft over fresh typing.
+  const restoredDraftKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!rendersProvider || draftKey === null || storeEntry === null) return;
+    if (restoredDraftKey.current === draftKey) return;
+    restoredDraftKey.current = draftKey;
+    const draft = loadDraft(draftKey, Date.now());
+    if (draft === null) return;
+    const safe = filterSensitivePaths(draft.values, collectSensitivePaths(spec));
+    if (Object.keys(safe).length > 0) storeEntry.store.update(safe);
+  }, [rendersProvider, draftKey, storeEntry, spec]);
+
+  // Draft save: edited paths only (seeded defaults are not the user's words),
+  // sensitive paths excluded, size-capped in `saveDraft`. A drop is visible
+  // (the note below) and logged once per distinct message, never per keystroke.
+  const [draftNote, setDraftNote] = useState<string | null>(null);
+  const draftNoteRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!rendersProvider || draftKey === null || storeEntry === null) return;
+    const persist = (): void => {
+      const flat = flattenToPointers(storeEntry.store.getSnapshot() as Record<string, unknown>);
+      const edited: Record<string, unknown> = {};
+      for (const path of storeEntry.editedPaths) {
+        if (path in flat) edited[path] = flat[path];
+      }
+      const safe = filterSensitivePaths(edited, collectSensitivePaths(spec));
+      if (Object.keys(safe).length === 0) {
+        clearDraft(draftKey);
+        return;
+      }
+      const result = saveDraft(draftKey, safe, Date.now());
+      if (result.ok) {
+        if (draftNoteRef.current !== null) {
+          draftNoteRef.current = null;
+          setDraftNote(null);
+        }
+      } else {
+        const message =
+          result.reason === "too-large"
+            ? "Draft too large to keep on this device."
+            : "Drafts are not available in this browser session.";
+        if (draftNoteRef.current !== message) {
+          draftNoteRef.current = message;
+          setDraftNote(message);
+          logger.warn("genui", "genui.draft_dropped", { reason: result.reason });
+        }
+      }
+    };
+    persist();
+    return storeEntry.store.subscribe(persist);
+  }, [rendersProvider, draftKey, storeEntry, spec]);
 
   // Late /state paths merge into this block's store; seeded or edited paths
   // never move again.
@@ -345,15 +424,20 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   useEffect(() => {
     // Pure decision in `outcomeAttribution.ts` (unit-tested); this effect
     // only maps it to side effects.
-    const outcome = attributeOutcome(awaitingOutcome.current, threadMessages, threadRunning);
+    const record = awaitingOutcome.current;
+    const outcome = attributeOutcome(record, threadMessages, threadRunning);
     if (outcome === "pending") return;
+    // Only a COMPLETED reply may clear the draft: "cleared" also covers
+    // cancelled/length endings, and a failure must keep the user's words.
+    const succeeded = isConfirmedSuccess(record, threadMessages, threadRunning);
     awaitingOutcome.current = null;
     if (storeEntry) storeEntry.pendingOutcome = null;
+    if (succeeded && draftKey !== null) clearDraft(draftKey);
     if (outcome === "failed") {
       if (storeEntry) storeEntry.submitted = false;
       setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
     }
-  }, [threadRunning, threadMessages, storeEntry]);
+  }, [threadRunning, threadMessages, storeEntry, draftKey]);
   /** Latest spec for the handler (ActionProvider keeps the first handler). */
   const submitSpec = useRef(spec);
   useLayoutEffect(() => {
@@ -543,6 +627,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
   };
 
   const resetState = (): void => {
+    // An explicit reset discards the draft with the state it came from.
+    if (draftKey !== null) clearDraft(draftKey);
     if (stateKey !== null) {
       stateCache.clear(stateKey);
       // A FRESH entry, adopted immediately: the per-mount local entry in this
@@ -725,6 +811,11 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
                   : shownSubmitStatus.kind === "error"
                     ? shownSubmitStatus.message
                     : null}
+            </p>
+          ) : null}
+          {draftNote ? (
+            <p data-genui-draft-note className="text-muted-foreground mt-1 text-2xs">
+              {draftNote}
             </p>
           ) : null}
         </div>

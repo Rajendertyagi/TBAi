@@ -164,11 +164,12 @@ describe("GenUI durability (Phase 5)", () => {
     expect(after.tags).toBe(before.tags);
   }, 180000);
 
-  it("does not share state across a NEW host after unmount", async () => {
-    // The LRU key includes the host id, so a remount in a DIFFERENT host
-    // starts fresh. A remount inside ONE host restores - that is the LRU's own
-    // unit case (state-store.test.ts), because this harness creates a new
-    // runtime (and therefore a new host) per mount.
+  it("restores the draft across a NEW host after unmount (Phase 3)", async () => {
+    // Superseded expectation, deliberately: the in-memory LRU key includes
+    // the host id (a remount inside ONE host restores - the LRU's own unit
+    // case in state-store.test.ts), but Phase 3 drafts are keyed WITHOUT the
+    // host, so a remount in a DIFFERENT host restores the typed draft. This
+    // harness creates a new runtime (and therefore a new host) per mount.
     const entry = await mountText(FORM_SPEC, "message_scroll");
     expect(await waitFor(() => nameValue(entry.container) === "Ada")).toBe(true);
     await typeName(entry.container, "Grace");
@@ -178,7 +179,7 @@ describe("GenUI durability (Phase 5)", () => {
     entry.container.remove();
 
     const remounted = await mountText(FORM_SPEC, "message_scroll");
-    expect(await waitFor(() => nameValue(remounted.container) === "Ada")).toBe(true);
+    expect(await waitFor(() => nameValue(remounted.container) === "Grace")).toBe(true);
   }, 180000);
 
   it("isolates two hosts showing the SAME message", async () => {

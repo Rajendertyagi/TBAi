@@ -42,12 +42,8 @@ function outcomeOf(message: OutcomeMessage | undefined): OutcomeAttribution {
  * @returns `pending` (nothing decided), `failed` (this turn errored) or
  *   `cleared` (the turn ended, successfully or not as a failure).
  */
-export function attributeOutcome(
-  record: OutcomeRecord | null,
-  messages: readonly OutcomeMessage[],
-  running: boolean,
-): OutcomeAttribution {
-  if (record === null || running) return "pending";
+/** Index of the reply attributed to `record`, or -1 when there is none yet. */
+function attributedReplyIndex(record: OutcomeRecord, messages: readonly OutcomeMessage[]): number {
   const userIndex =
     record.userMessageId === null
       ? -1
@@ -55,15 +51,43 @@ export function attributeOutcome(
   if (userIndex >= 0) {
     // The turn's own reply is the FIRST assistant message after the user one;
     // anything later belongs to another turn.
-    const replyIndex = messages.findIndex(
+    return messages.findIndex(
       (message, index) => index > userIndex && message.role === "assistant",
     );
-    return replyIndex < 0 ? "pending" : outcomeOf(messages[replyIndex]);
   }
   // Fallback (the runtime had not inserted the user message): only a reply at
   // or after the recorded length can be ours.
-  const fallbackIndex = messages.findIndex(
+  return messages.findIndex(
     (message, index) => index >= record.messageCountAtSend && message.role === "assistant",
   );
-  return fallbackIndex < 0 ? "pending" : outcomeOf(messages[fallbackIndex]);
+}
+
+export function attributeOutcome(
+  record: OutcomeRecord | null,
+  messages: readonly OutcomeMessage[],
+  running: boolean,
+): OutcomeAttribution {
+  if (record === null || running) return "pending";
+  const replyIndex = attributedReplyIndex(record, messages);
+  return replyIndex < 0 ? "pending" : outcomeOf(messages[replyIndex]);
+}
+
+/**
+ * Whether the attributed reply COMPLETED - the only outcome that may clear a
+ * stored draft. `attributeOutcome`'s "cleared" also covers cancelled/length
+ * endings, which are not confirmed successes.
+ *
+ * @param record The turn recorded at append time, or null.
+ * @param messages Current thread messages.
+ * @param running Whether a run is in flight.
+ * @returns True only for a completed attributed reply.
+ */
+export function isConfirmedSuccess(
+  record: OutcomeRecord | null,
+  messages: readonly OutcomeMessage[],
+  running: boolean,
+): boolean {
+  if (record === null || running) return false;
+  const replyIndex = attributedReplyIndex(record, messages);
+  return replyIndex >= 0 && messages[replyIndex]?.status?.type === "complete";
 }

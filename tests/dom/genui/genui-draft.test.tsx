@@ -1,0 +1,365 @@
+/**
+ * Phase 3: slim cross-mode draft persistence through the real GenUI surface.
+ *
+ * A draft is keyed by conversation + message + fence identity (never by host),
+ * so it survives a reload (LRU reset + remount) and is shared across hosts -
+ * the Direct -> OpenCode -> Direct analogue, since each mount here is a fresh
+ * host provider. A failed submit keeps the draft; a confirmed successful one
+ * clears it; password fields are never persisted; oversized drafts drop with
+ * a visible note.
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  AssistantRuntimeProvider,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useExternalStoreRuntime,
+  type ThreadMessageLike,
+} from "@assistant-ui/react";
+import { __resetGenUIStateForTests } from "@web/features/genui/GenUIFence.tsx";
+import { GenUIHostProvider } from "@web/features/genui/hostIdentity.ts";
+import { MarkdownText } from "@web/components/assistant-ui/elements/markdown-text.tsx";
+
+const CONVERSATION_ID = "conv-draft-1";
+const DRAFT_KEY_PREFIX = "tbai.genui.draft.v1:";
+
+let appendedCount = 0;
+
+function TextPart() {
+  return <MarkdownText />;
+}
+
+function Message() {
+  return (
+    <MessagePrimitive.Root>
+      <MessagePrimitive.Parts components={{ Text: TextPart }} />
+    </MessagePrimitive.Root>
+  );
+}
+
+function Scene({
+  text,
+  reply,
+}: {
+  text: string;
+  /** Second assistant turn used to attribute the submit outcome. */
+  reply?: "complete" | "error";
+}) {
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages: [
+      {
+        id: "assistant_submit",
+        role: "assistant",
+        status: { type: "complete", reason: "stop" },
+        content: [{ type: "text", text }],
+      },
+      ...(reply === undefined
+        ? []
+        : [
+            {
+              id: "assistant_reply",
+              role: "assistant" as const,
+              status:
+                reply === "complete"
+                  ? ({ type: "complete", reason: "stop" } as const)
+                  : ({ type: "incomplete", reason: "error" } as const),
+              content: [{ type: "text" as const, text: "reply" }],
+            },
+          ]),
+    ],
+    isRunning: false,
+    convertMessage: (message) => message,
+    adapters: {
+      threadList: {
+        threadId: "thread-draft",
+        isLoading: false,
+        threads: [
+          {
+            status: "regular",
+            id: "thread-draft",
+            remoteId: "thread-draft",
+            custom: { conversationId: CONVERSATION_ID },
+          },
+        ],
+        onRename: async () => {},
+      },
+    },
+    onNew: async () => {
+      appendedCount += 1;
+    },
+  });
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <GenUIHostProvider>
+        <ThreadPrimitive.Root>
+          <ThreadPrimitive.Messages components={{ Message }} />
+        </ThreadPrimitive.Root>
+      </GenUIHostProvider>
+    </AssistantRuntimeProvider>
+  );
+}
+
+interface Mounted {
+  readonly root: Root;
+  readonly container: HTMLElement;
+}
+
+const mounted: Mounted[] = [];
+
+afterEach(() => {
+  __resetGenUIStateForTests();
+  appendedCount = 0;
+  try {
+    globalThis.sessionStorage?.clear();
+  } catch {
+    // Storage unavailable in this environment: nothing to clean.
+  }
+  for (const entry of mounted.splice(0)) {
+    act(() => entry.root.unmount());
+    entry.container.remove();
+  }
+});
+
+async function waitFor(predicate: () => boolean, budgetMs = 30000): Promise<boolean> {
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+  return predicate();
+}
+
+async function mount(text: string, reply?: "complete" | "error"): Promise<Mounted> {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<Scene text={text} reply={reply} />);
+  });
+  const entry = { root, container };
+  mounted.push(entry);
+  return entry;
+}
+
+async function rerender(entry: Mounted, text: string, reply: "complete" | "error"): Promise<void> {
+  await act(async () => {
+    entry.root.render(<Scene text={text} reply={reply} />);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+}
+
+function unmount(entry: Mounted): void {
+  const index = mounted.indexOf(entry);
+  if (index >= 0) mounted.splice(index, 1);
+  act(() => entry.root.unmount());
+  entry.container.remove();
+}
+
+/**
+ * Simulates a page reload. Deliberately NOT `__resetGenUIStateForTests`:
+ * that hook now also clears drafts (fresh-session isolation for other
+ * suites). Here the reload is unmount + remount under a NEW host provider,
+ * which misses the in-memory LRU by host id - exactly the path a real
+ * reload takes - while `sessionStorage` keeps the draft.
+ */
+function simulateReload(): void {
+  // No-op by design: see the comment above.
+}
+
+function element(type: string, props: Record<string, unknown> = {}, children: string[] = []) {
+  return { type, props, children };
+}
+
+function fence(elements: Record<string, unknown>): string {
+  const lines = ['{"op":"add","path":"/root","value":"main"}'];
+  for (const [key, value] of Object.entries(elements)) {
+    lines.push(`{"op":"add","path":"/elements/${key}","value":${JSON.stringify(value)}}`);
+  }
+  return ["```spec", ...lines, "```"].join("\n");
+}
+
+const FORM_SPEC = fence({
+  main: element("Stack", {}, ["name", "send"]),
+  name: element("Input", { value: { $bindState: "/name" }, label: "Name", name: "draft-name" }),
+  send: {
+    ...element("Button", { label: "Send", variant: "outline" }),
+    on: {
+      press: {
+        action: "submitResponse",
+        params: { fields: { Name: { $state: "/name" } } },
+      },
+    },
+  },
+});
+
+const PASSWORD_SPEC = fence({
+  main: element("Stack", {}, ["name", "secret"]),
+  name: element("Input", { value: { $bindState: "/name" }, label: "Name", name: "draft-name" }),
+  secret: element("Input", {
+    value: { $bindState: "/secret" },
+    label: "Password",
+    name: "draft-secret",
+    type: "password",
+  }),
+});
+
+const TEXTAREA_SPEC = fence({
+  main: element("Stack", {}, ["notes"]),
+  notes: element("Textarea", {
+    value: { $bindState: "/notes" },
+    label: "Notes",
+    name: "draft-notes",
+  }),
+});
+
+function draftKeys(): string[] {
+  const storage = globalThis.sessionStorage;
+  if (!storage) return [];
+  const keys: string[] = [];
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (key?.startsWith(DRAFT_KEY_PREFIX)) keys.push(key);
+  }
+  return keys;
+}
+
+async function setFieldValue(
+  container: HTMLElement,
+  selector: string,
+  value: string,
+): Promise<void> {
+  const field = container.querySelector(selector);
+  if (field === null) throw new Error(`field not found: ${selector}`);
+  const prototype =
+    field instanceof HTMLTextAreaElement
+      ? window.HTMLTextAreaElement.prototype
+      : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  await act(async () => {
+    setter?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function fieldValue(container: HTMLElement, selector: string): string {
+  const field = container.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null;
+  return field?.value ?? "";
+}
+
+async function mountForm(): Promise<Mounted> {
+  const entry = await mount(FORM_SPEC);
+  expect(
+    await waitFor(() => entry.container.querySelector("input[name='draft-name']") !== null),
+  ).toBe(true);
+  return entry;
+}
+
+describe("GenUI draft persistence (Phase 3)", () => {
+  it("restores typed values after a reload under a new host", async () => {
+    const first = await mountForm();
+    await setFieldValue(first.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+    expect(draftKeys()[0]).toContain(CONVERSATION_ID);
+
+    unmount(first);
+    simulateReload();
+
+    const second = await mountForm();
+    expect(
+      await waitFor(() => fieldValue(second.container, "input[name='draft-name']") === "Grace"),
+    ).toBe(true);
+  });
+
+  it("keeps the draft after a failed submit", async () => {
+    const entry = await mountForm();
+    await setFieldValue(entry.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Send")
+        ?.click();
+    });
+    expect(await waitFor(() => appendedCount === 1)).toBe(true);
+    await rerender(entry, FORM_SPEC, "error");
+    expect(
+      await waitFor(() => entry.container.textContent?.includes("The send failed") ?? false),
+    ).toBe(true);
+    expect(draftKeys()).toHaveLength(1);
+
+    unmount(entry);
+    simulateReload();
+    const second = await mountForm();
+    expect(
+      await waitFor(() => fieldValue(second.container, "input[name='draft-name']") === "Grace"),
+    ).toBe(true);
+  });
+
+  it("clears the draft only after a confirmed successful submit", async () => {
+    const entry = await mountForm();
+    await setFieldValue(entry.container, "input[name='draft-name']", "Grace");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Send")
+        ?.click();
+    });
+    expect(await waitFor(() => appendedCount === 1)).toBe(true);
+    // Click time is not confirmation: the draft is still there.
+    expect(draftKeys()).toHaveLength(1);
+
+    await rerender(entry, FORM_SPEC, "complete");
+    expect(await waitFor(() => draftKeys().length === 0)).toBe(true);
+
+    unmount(entry);
+    simulateReload();
+    const second = await mountForm();
+    expect(fieldValue(second.container, "input[name='draft-name']")).toBe("");
+  });
+
+  it("never persists password fields", async () => {
+    const entry = await mount(PASSWORD_SPEC);
+    expect(
+      await waitFor(() => entry.container.querySelector("input[name='draft-secret']") !== null),
+    ).toBe(true);
+    await setFieldValue(entry.container, "input[name='draft-name']", "Grace");
+    await setFieldValue(entry.container, "input[name='draft-secret']", "hunter2");
+    expect(await waitFor(() => draftKeys().length === 1)).toBe(true);
+    const stored = globalThis.sessionStorage?.getItem(draftKeys()[0] ?? "") ?? "";
+    expect(stored).toContain("Grace");
+    expect(stored).not.toContain("hunter2");
+
+    unmount(entry);
+    simulateReload();
+    const second = await mount(PASSWORD_SPEC);
+    expect(
+      await waitFor(() => second.container.querySelector("input[name='draft-secret']") !== null),
+    ).toBe(true);
+    expect(
+      await waitFor(() => fieldValue(second.container, "input[name='draft-name']") === "Grace"),
+    ).toBe(true);
+    expect(fieldValue(second.container, "input[name='draft-secret']")).toBe("");
+  });
+
+  it("drops an oversized draft with a visible note", async () => {
+    const entry = await mount(TEXTAREA_SPEC);
+    expect(await waitFor(() => entry.container.querySelector("textarea") !== null)).toBe(true);
+    await setFieldValue(entry.container, "textarea", "x".repeat(40_000));
+    expect(
+      await waitFor(
+        () =>
+          entry.container
+            .querySelector("[data-genui-draft-note]")
+            ?.textContent?.includes("too large") ?? false,
+      ),
+    ).toBe(true);
+    expect(draftKeys()).toHaveLength(0);
+  });
+});

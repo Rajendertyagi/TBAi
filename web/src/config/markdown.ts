@@ -90,6 +90,23 @@ export const GENUI_MAX_CHART_POINTS = 200;
 export const GENUI_STATE_LRU_SIZE = 50;
 
 /**
+ * Largest serialized per-block draft kept in `sessionStorage`.
+ *
+ * A draft is model-form UI state the user typed; a quarter-megabyte cap would
+ * let one block fill the whole session store. Above this the draft is dropped
+ * with a visible note and the form keeps working.
+ */
+export const GENUI_MAX_DRAFT_BYTES = 32 * 1024;
+
+/**
+ * How long a stored draft stays restorable.
+ *
+ * `sessionStorage` already ends with the page session; this bounds a draft
+ * that survives inside a long-lived window.
+ */
+export const GENUI_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * Hosts allowed to serve markdown images.
  *
  * Empty by default: every remote image is denied. A model-authored image URL
