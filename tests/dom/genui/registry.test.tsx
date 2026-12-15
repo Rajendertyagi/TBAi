@@ -85,7 +85,7 @@ describe("GenUI registry", () => {
     const registryNames = Object.keys(registry).sort();
     expect(registryNames).toEqual(catalogNames);
     // 36 standard shadcn definitions + TBAi-owned components (Metric, CodeSnippet).
-    expect(registryNames).toHaveLength(39);
+    expect(registryNames).toHaveLength(43);
   });
 
   it("renders a fixture spec through the real provider and renderer", () => {
@@ -222,6 +222,33 @@ describe("GenUI registry", () => {
     // The bad element's RangeError stays inside its own boundary.
     expect(container.textContent).toContain("Kept card");
     expect(container.textContent).toContain("still here");
+  });
+
+  it("resolves a chart through the nested lazy boundary", async () => {
+    const container = renderSpec(
+      one("Bar", {
+        data: [
+          { label: "A", value: 1 },
+          { label: "B", value: 2 },
+        ],
+      }),
+    );
+    const deadline = Date.now() + 8000;
+    let chart: Element | null = null;
+    while (Date.now() < deadline && chart === null) {
+      chart = container.querySelector('[data-genui-chart="Bar"]');
+      if (chart === null) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+      }
+    }
+    expect(chart).not.toBeNull();
+  }, 30000);
+
+  it("renders a readable message for invalid chart data", () => {
+    const container = renderSpec(one("Bar", { data: [{ label: "A", value: "not-a-number" }] }));
+    expect(container.textContent).toContain("Chart data is empty or invalid");
   });
 
   it("renders the readable fallback for an unknown component type", () => {

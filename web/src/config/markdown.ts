@@ -71,6 +71,16 @@ export const GENUI_MAX_SNIPPET_CHARS = 20_000;
 export const GENUI_MAX_DOWNLOAD_BYTES = 256 * 1024;
 
 /**
+ * Chart bounds: series and data points one generated chart may carry.
+ *
+ * Charts live in their own lazy sub-chunk, but the DATA is model output: a
+ * 10,000-point series would still mount 10,000 SVG nodes. Both numbers are
+ * enforced before the chart renders; the excess is cut with a visible note.
+ */
+export const GENUI_MAX_CHART_SERIES = 8;
+export const GENUI_MAX_CHART_POINTS = 200;
+
+/**
  * How many per-block GenUI state stores are kept.
  *
  * A virtualized remount restores form state from this bounded in-memory LRU;

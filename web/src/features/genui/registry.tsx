@@ -10,7 +10,8 @@
  * renderer and resets interaction state.
  */
 
-import { useContext, useState } from "react";
+import { Component, Fragment, Suspense, lazy, useContext, useState, type ReactNode } from "react";
+import { boundChartData } from "./charts/chartData";
 import { type ComponentRenderProps, defineRegistry, useBoundProp } from "@json-render/react";
 import { shadcnComponents } from "@json-render/shadcn";
 import { genUiCatalog } from "@shared/genui/catalog";
@@ -88,6 +89,83 @@ function BlockedUrl({ url, kind }: { readonly url: string; readonly kind: string
  * NON-string value - the DOM would coerce it (`src={["https://evil/x.png"]}`
  * fetches that URL), so it is blocked, never treated as empty.
  */
+/**
+ * The chart implementations load through a SECOND lazy boundary: a plain
+ * GenUI block never fetches Recharts, only a block that actually contains a
+ * chart does.
+ */
+const LazyChartKit = lazy(() => import("./charts/ChartKit"));
+
+type ChartKind = "Bar" | "Line" | "Area" | "Pie";
+
+/** Keeps one broken chart from taking the block down; retry remounts it. */
+class ChartBoundary extends Component<
+  { readonly children: ReactNode },
+  { failed: boolean; attempt: number }
+> {
+  state = { failed: false, attempt: 0 };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  render(): ReactNode {
+    if (this.state.failed) {
+      return (
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-foreground text-xs underline"
+          onClick={() => this.setState((prev) => ({ failed: false, attempt: prev.attempt + 1 }))}
+        >
+          The chart could not be drawn - retry
+        </button>
+      );
+    }
+    return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
+  }
+}
+
+interface ChartPropsShape {
+  readonly data: unknown;
+  readonly series?: string | null;
+  readonly height?: number | null;
+}
+
+/** Bounds the data, then mounts the lazily imported chart module. */
+function ChartBlock({
+  kind,
+  props,
+}: {
+  readonly kind: ChartKind;
+  readonly props: ChartPropsShape;
+}) {
+  const bounded = boundChartData(props.data);
+  if (bounded === null) {
+    return <p className="text-muted-foreground my-1 text-xs">Chart data is empty or invalid.</p>;
+  }
+  return (
+    <ChartBoundary>
+      <Suspense
+        fallback={
+          <div
+            data-genui-chart-loading
+            className="bg-muted my-1 h-40 animate-pulse rounded-md"
+            aria-hidden="true"
+          />
+        }
+      >
+        <LazyChartKit
+          kind={kind}
+          data={bounded.data}
+          series={props.series ?? null}
+          height={props.height ?? null}
+          truncated={bounded.truncated}
+        />
+      </Suspense>
+    </ChartBoundary>
+  );
+}
+
 type UrlProp =
   | { readonly kind: "absent" }
   | { readonly kind: "invalid"; readonly value: unknown }
@@ -362,6 +440,10 @@ export const { registry } = defineRegistry(genUiCatalog, {
         </div>
       );
     },
+    Bar: ({ props }) => <ChartBlock kind="Bar" props={props} />,
+    Line: ({ props }) => <ChartBlock kind="Line" props={props} />,
+    Area: ({ props }) => <ChartBlock kind="Area" props={props} />,
+    Pie: ({ props }) => <ChartBlock kind="Pie" props={props} />,
   },
   actions: {
     // The real handler is bound to its chat host by the fence; this default

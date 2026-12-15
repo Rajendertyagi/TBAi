@@ -132,6 +132,13 @@ const exampleOverrides = {
  * Each is part of the same catalog (its prompts, its validation and its
  * registry), so the model sees them exactly like the standard set.
  */
+/** Shared props for the four chart components (data is bounded at render). */
+const CHART_PROPS = z.object({
+  data: z.array(z.object({ label: z.string(), value: z.number() })),
+  series: z.string().nullish(),
+  height: z.number().nullish(),
+});
+
 const tbaiComponentDefinitions = {
   Metric: {
     props: z.object({
@@ -187,6 +194,60 @@ const tbaiComponentDefinitions = {
       allowNote: true,
       value: null,
       note: null,
+    },
+  },
+  // One shared data schema for the four chart types (finite values are
+  // re-checked at render, where the caps live).
+  Bar: {
+    props: CHART_PROPS,
+    description:
+      "A bar chart from labelled values (data: [{label, value}]). Use it to compare categories.",
+    example: {
+      data: [
+        { label: "Mon", value: 12 },
+        { label: "Tue", value: 20 },
+      ],
+      series: null,
+      height: null,
+    },
+  },
+  Line: {
+    props: CHART_PROPS,
+    description:
+      "A line chart from labelled values (data: [{label, value}]). Use it for a trend over ordered points.",
+    example: {
+      data: [
+        { label: "Q1", value: 3 },
+        { label: "Q2", value: 7 },
+      ],
+      series: null,
+      height: null,
+    },
+  },
+  Area: {
+    props: CHART_PROPS,
+    description:
+      "An area chart from labelled values (data: [{label, value}]). Use it for a magnitude over time.",
+    example: {
+      data: [
+        { label: "Jan", value: 5 },
+        { label: "Feb", value: 9 },
+      ],
+      series: null,
+      height: null,
+    },
+  },
+  Pie: {
+    props: CHART_PROPS,
+    description:
+      "A pie chart from labelled values (data: [{label, value}]). Use it for parts of one whole.",
+    example: {
+      data: [
+        { label: "A", value: 60 },
+        { label: "B", value: 40 },
+      ],
+      series: null,
+      height: null,
     },
   },
   CodeSnippet: {
