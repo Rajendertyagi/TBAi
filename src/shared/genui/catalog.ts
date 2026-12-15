@@ -358,6 +358,205 @@ export function propNamesOf(definition: { readonly props?: unknown }): readonly 
   return Object.keys(shape);
 }
 
+/** Longest rendered type for one prop in the compact guidance. */
+const COMPACT_TYPE_MAX_CHARS = 40;
+
+/**
+ * Appends `suffix` to `inner`, truncating the inner text first so the total
+ * never exceeds {@link COMPACT_TYPE_MAX_CHARS} and the suffix always survives.
+ *
+ * @param inner The rendered inner type text.
+ * @param suffix One of `"?"`, `"[]"`, `"}"`.
+ * @returns `inner` truncated to the remaining budget, plus `suffix`.
+ */
+function withSuffix(inner: string, suffix: string): string {
+  return `${inner.slice(0, COMPACT_TYPE_MAX_CHARS - suffix.length)}${suffix}`;
+}
+
+/** Whether `rendered` contains a ` | ` union separator at nesting depth zero. */
+function hasTopLevelUnion(rendered: string): boolean {
+  let depth = 0;
+  for (let index = 0; index < rendered.length; index += 1) {
+    const char = rendered[index];
+    if (char === "{" || char === "[" || char === "(") depth += 1;
+    else if (char === "}" || char === "]" || char === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && rendered.startsWith(" | ", index)) return true;
+  }
+  return false;
+}
+
+/**
+ * Appends `suffix` to a rendered inner type, parenthesizing it first when it
+ * is a top-level union so the suffix binds to the whole. When truncation is
+ * needed the closing paren stays inside the budget, so the shorthand remains
+ * balanced: `(string | string[])?`, never `(string | string[]?`.
+ */
+function withUnionSuffix(inner: string, suffix: string): string {
+  if (!hasTopLevelUnion(inner)) return withSuffix(inner, suffix);
+  const closing = `)${suffix}`;
+  const budget = COMPACT_TYPE_MAX_CHARS - closing.length - 1;
+  return `(${inner.slice(0, budget)})${suffix}`;
+}
+
+/**
+ * Renders one literal value via `JSON.stringify`.
+ *
+ * @param value The literal value.
+ * @returns Its JSON form, or `"any"` when it has none (BigInt throws).
+ */
+function renderLiteralValue(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "any";
+  } catch {
+    return "any";
+  }
+}
+
+/**
+ * Reads an object schema's shape, resolving a function shape if present.
+ *
+ * @param def The schema's `def` record.
+ * @returns The shape record, or `null` when unreadable (including a throw).
+ */
+function objectShapeOf(def: Record<string, unknown>): Record<string, unknown> | null {
+  try {
+    const rawShape = def.shape;
+    const shape = typeof rawShape === "function" ? (rawShape as () => unknown)() : rawShape;
+    if (shape === null || typeof shape !== "object") return null;
+    return shape as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Renders a Zod schema as compact shorthand for Tier-1 guidance.
+ *
+ * Dispatches on `def.type` (never `instanceof`: a second zod copy must not
+ * break it) and is TOTAL - it never throws. An unreadable schema renders as
+ * `any`, the same contract as {@link propNamesOf}. Every unhandled zod type
+ * also renders as `any` (bigint, symbol, map, set, promise, function, void,
+ * never, template_literal, and the rest). Depth is capped so nested shapes
+ * stay short: primitives at any depth, objects/arrays only two levels down.
+ * Each rendered type is at most {@link COMPACT_TYPE_MAX_CHARS} characters,
+ * suffix-inclusive: the inner text is truncated first and the suffix (`?`,
+ * `[]`, `}`) always survives. A non-atomic inner type is parenthesized
+ * before `?`/`[]`, e.g. `(string | string[])?`, and a truncated parenthesized
+ * union keeps its closing paren inside the budget.
+ *
+ * @param schema Any value; only Zod-like objects render.
+ * @param depth Remaining nesting budget.
+ * @returns Shorthand such as `string`, `"a"|"b"`, `[{label: string}]`, `number?`.
+ */
+export function compactTypeOf(schema: unknown, depth = 2): string {
+  try {
+    const rendered = renderCompactType(schema, depth);
+    return rendered.length > COMPACT_TYPE_MAX_CHARS
+      ? rendered.slice(0, COMPACT_TYPE_MAX_CHARS)
+      : rendered;
+  } catch {
+    return "any";
+  }
+}
+
+function renderCompactType(schema: unknown, depth: number): string {
+  if (schema === null || typeof schema !== "object") return "any";
+  const def = (schema as { def?: unknown }).def;
+  if (def === null || typeof def !== "object") return "any";
+  const defRecord = def as Record<string, unknown>;
+  const type = typeof defRecord.type === "string" ? defRecord.type : "";
+  switch (type) {
+    case "string":
+      return "string";
+    case "number":
+      return "number";
+    case "boolean":
+      return "boolean";
+    case "unknown":
+    case "any":
+    case "transform":
+      // A bare transform exposes no output schema in zod 4.6.7 (only the
+      // transform function), so its output type is unknowable here.
+      return "any";
+    case "literal": {
+      const values = Array.isArray(defRecord.values) ? defRecord.values : [defRecord.values];
+      if (values.length === 0) return "any";
+      return values.map(renderLiteralValue).join("|");
+    }
+    case "enum": {
+      const entries = defRecord.entries;
+      if (entries === null || typeof entries !== "object") return "string";
+      const keys = Object.keys(entries);
+      return keys.length === 0 ? "string" : keys.map((key) => JSON.stringify(key)).join("|");
+    }
+    case "nullable":
+    case "optional": {
+      // Nullable and optional collapse to ONE "?": the model may OMIT the prop.
+      let inner = renderCompactType(defRecord.innerType, depth);
+      if (inner.endsWith("?")) inner = inner.slice(0, -1);
+      return withUnionSuffix(inner, "?");
+    }
+    case "array": {
+      if (depth <= 0) return "any[]";
+      const inner = renderCompactType(defRecord.element, depth - 1);
+      return withUnionSuffix(inner, "[]");
+    }
+    case "union": {
+      const options = Array.isArray(defRecord.options) ? defRecord.options : [];
+      if (options.length === 0) return "any";
+      return options.map((option) => renderCompactType(option, depth)).join(" | ");
+    }
+    case "object": {
+      if (depth <= 0) return "object";
+      const shape = objectShapeOf(defRecord);
+      if (shape === null) return "object";
+      let fields: string[];
+      try {
+        fields = Object.entries(shape).map(
+          ([name, field]) => `${name}: ${compactTypeOf(field, depth - 1)}`,
+        );
+      } catch {
+        return "object";
+      }
+      if (fields.length === 0) return "object";
+      return withSuffix(`{${fields.join(", ")}`, "}");
+    }
+    case "record":
+      return "object";
+    case "pipe": {
+      // The OUTPUT type is what the renderer receives.
+      const out = defRecord.out;
+      return out !== undefined && out !== schema ? renderCompactType(out, depth) : "any";
+    }
+    case "default":
+    case "prefault":
+    case "catch":
+      return renderCompactType(defRecord.innerType, depth);
+    default:
+      return "any";
+  }
+}
+
+/**
+ * One component's typed prop shorthand, for Tier-1 guidance.
+ *
+ * @param definition A catalog definition (only `props` is read).
+ * @returns `name: type, ...`, or "" when the schema has no readable shape.
+ */
+export function compactPropsOf(definition: { readonly props?: unknown }): string {
+  try {
+    const props = definition.props;
+    if (props === null || typeof props !== "object" || !("shape" in props)) return "";
+    const shape = (props as { shape?: unknown }).shape;
+    if (shape === null || typeof shape !== "object") return "";
+    return Object.entries(shape as Record<string, unknown>)
+      .map(([name, schema]) => `${name}: ${compactTypeOf(schema)}`)
+      .join(", ");
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Each component's prop names, read from its own Zod schema.
  *

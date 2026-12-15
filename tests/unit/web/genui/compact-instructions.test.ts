@@ -4,17 +4,125 @@
  */
 import { describe, expect, it } from "bun:test";
 import {
+  compactPropsOf,
   GENUI_ACTION_NAMES,
   genUiComponentDefinitions,
+  propNamesOf,
 } from "../../../../src/shared/genui/catalog";
 import {
   COMPACT_COMPONENT_NAMES,
   GENUI_COMPACT_INSTRUCTIONS,
 } from "../../../../src/shared/genui/prompt";
 
+const CHART_NAMES = ["BarChart", "LineChart", "AreaChart", "PieChart"] as const;
+
+/** The `- ` component lines of the compact guidance. */
+function componentLines(): string[] {
+  return GENUI_COMPACT_INSTRUCTIONS.split("\n").filter((line) => line.startsWith("- "));
+}
+
+/**
+ * Component names in one line: only the segment before the first ` (`,
+ * split on `, `. A line with no ` (` falls back to the text before `:`.
+ */
+function namesOfLine(line: string): string[] {
+  const rest = line.slice(2);
+  const parenIndex = rest.indexOf(" (");
+  const head = parenIndex >= 0 ? rest.slice(0, parenIndex) : (rest.split(":")[0] ?? rest);
+  return head
+    .split(", ")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+}
+
+/** The props segment between the first `(` and its matching `)`. */
+function propsSegmentOfLine(line: string): string {
+  const open = line.indexOf("(");
+  if (open < 0) return "";
+  let depth = 0;
+  for (let index = open; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return line.slice(open + 1, index);
+    }
+  }
+  return "";
+}
+
+/**
+ * Extracts every prop's rendered type from a props segment, in declared
+ * order. Boundaries are the next declared prop's `, name: ` marker, searched
+ * sequentially from the previous prop's end: a truncated type can leave
+ * braces unbalanced (so depth-based splitting loses following props), and a
+ * nested field can share a top-level prop's name (ChoiceCard's options carry
+ * a nested `value`), so each search must start after the previous prop.
+ */
+function propTypeTexts(segment: string, propNames: readonly string[]): string[] {
+  const texts: string[] = [];
+  let cursor = 0;
+  for (let index = 0; index < propNames.length; index += 1) {
+    const marker = index === 0 ? `${propNames[index] ?? ""}: ` : `, ${propNames[index] ?? ""}: `;
+    const start = segment.indexOf(marker, cursor);
+    if (start < 0) {
+      texts.push("");
+      continue;
+    }
+    const typeStart = start + marker.length;
+    let end = segment.length;
+    for (let next = index + 1; next < propNames.length; next += 1) {
+      const nextIndex = segment.indexOf(`, ${propNames[next] ?? ""}: `, typeStart);
+      if (nextIndex >= 0) {
+        end = nextIndex;
+        break;
+      }
+    }
+    texts.push(segment.slice(typeStart, end));
+    cursor = end;
+  }
+  return texts;
+}
+
+/**
+ * Counts top-level `?` markers. A trailing `?` is the top-level marker even
+ * when truncation left an inner brace unbalanced (chart `series`); any other
+ * `?` counts only at nesting depth zero (`{}`, `[]`, `()`).
+ */
+function topLevelQuestionCount(text: string): number {
+  const trailing = text.endsWith("?") ? 1 : 0;
+  const body = trailing === 1 ? text.slice(0, -1) : text;
+  let depth = 0;
+  let count = trailing;
+  for (const char of body) {
+    if (char === "{" || char === "[" || char === "(") depth += 1;
+    else if (char === "}" || char === "]" || char === ")") depth = Math.max(0, depth - 1);
+    else if (char === "?" && depth === 0) count += 1;
+  }
+  return count;
+}
+
+/** Whether a schema's top level is nullable/optional (through unwrappers). */
+function hasTopLevelOptional(schema: unknown): boolean {
+  if (schema === null || typeof schema !== "object") return false;
+  const def = (schema as { def?: Record<string, unknown> }).def;
+  if (def === null || typeof def !== "object") return false;
+  if (def.type === "nullable" || def.type === "optional") return true;
+  if (def.type === "default" || def.type === "prefault" || def.type === "catch") {
+    return hasTopLevelOptional(def.innerType);
+  }
+  if (def.type === "pipe") return hasTopLevelOptional(def.out);
+  return false;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 describe("GENUI_COMPACT_INSTRUCTIONS", () => {
-  it("stays within the Tier-1 budget", () => {
-    expect(GENUI_COMPACT_INSTRUCTIONS.length).toBeLessThanOrEqual(2000);
+  it("stays within the Tier-1 budget (ceiling and floor)", () => {
+    expect(GENUI_COMPACT_INSTRUCTIONS.length).toBeLessThanOrEqual(2850);
+    expect(GENUI_COMPACT_INSTRUCTIONS.length).toBeGreaterThanOrEqual(2400);
   });
 
   it("names only real catalog components, including the rare ones it points at", () => {
@@ -56,5 +164,61 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
     // Direct (toggle), so it must not name an OpenCode-only path.
     expect(GENUI_COMPACT_INSTRUCTIONS).toContain("full GenUI reference");
     expect(GENUI_COMPACT_INSTRUCTIONS).not.toContain("references/catalog.md");
+  });
+
+  it("names every compact component exactly once across its lines", () => {
+    for (const name of COMPACT_COMPONENT_NAMES) {
+      expect(GENUI_COMPACT_INSTRUCTIONS).toContain(name);
+    }
+    const collected = componentLines().flatMap(namesOfLine);
+    expect(new Set(collected)).toEqual(new Set(COMPACT_COMPONENT_NAMES));
+    expect(collected).toHaveLength(COMPACT_COMPONENT_NAMES.length);
+  });
+
+  it("shows every declared prop name of every compact component", () => {
+    const definitions: Record<string, { readonly props?: unknown }> = genUiComponentDefinitions;
+    const lines = componentLines();
+    for (const name of COMPACT_COMPONENT_NAMES) {
+      const definition = definitions[name];
+      expect(definition).toBeDefined();
+      const line = lines.find((candidate) => namesOfLine(candidate).includes(name));
+      expect(line).toBeDefined();
+      const segment = propsSegmentOfLine(line ?? "");
+      for (const propName of propNamesOf(definition ?? {})) {
+        expect(segment).toMatch(new RegExp(`(?:^|, )${escapeRegExp(propName)}: `));
+      }
+    }
+  });
+
+  it("marks top-level optionality with exactly one ? (and none when required)", () => {
+    const definitions: Record<string, { props: { shape: Record<string, unknown> } }> =
+      genUiComponentDefinitions;
+    const lines = componentLines();
+    for (const name of COMPACT_COMPONENT_NAMES) {
+      const shape = definitions[name]?.props.shape ?? {};
+      const propNames = Object.keys(shape);
+      const line = lines.find((candidate) => namesOfLine(candidate).includes(name));
+      const segment = propsSegmentOfLine(line ?? "");
+      const typeTexts = propTypeTexts(segment, propNames);
+      for (const [index, propName] of propNames.entries()) {
+        const typeText = typeTexts[index] ?? "";
+        expect(typeText).not.toBe("");
+        expect(topLevelQuestionCount(typeText)).toBe(hasTopLevelOptional(shape[propName]) ? 1 : 0);
+      }
+    }
+  });
+
+  it("renders the four charts as one merged line with identical props", () => {
+    const rendered = CHART_NAMES.map((name) => compactPropsOf(genUiComponentDefinitions[name]));
+    for (const props of rendered) expect(props).toBe(rendered[0]);
+
+    const lines = componentLines();
+    const merged = lines.find((line) => namesOfLine(line).length === CHART_NAMES.length);
+    expect(merged).toBeDefined();
+    expect(new Set(namesOfLine(merged ?? ""))).toEqual(new Set(CHART_NAMES));
+    expect(merged?.startsWith("- BarChart, LineChart, AreaChart, PieChart (")).toBe(true);
+    for (const name of CHART_NAMES) {
+      expect(lines.some((line) => line.startsWith(`- ${name} (`))).toBe(false);
+    }
   });
 });

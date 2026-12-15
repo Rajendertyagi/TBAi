@@ -9468,9 +9468,12 @@ revisited (a content-derived block key would be needed).
 **Supersedes** the on-demand-only guidance decision for the everyday case.
 
 **Decision.** Guidance ships in two tiers. Tier 1 is `GENUI_COMPACT_INSTRUCTIONS`
-(~1.85 KB, built from the catalog definitions and pinned ≤2 KB by test): the
-fence format, the everyday components with their real prop names, the five
-app actions and the form/directive basics. It is ALWAYS included on GenUI-
+(~2.44 KB measured, built from the catalog definitions and pinned by test to a
+2,850-character ceiling with a 2,400-character floor, so the typed shorthand
+cannot silently shrink away): the fence format, the everyday components with
+typed prop shorthand (`name: type`, each type capped at 40 characters), the
+five app actions by name (typed action signatures land in a later phase) and
+the form/directive basics. It is ALWAYS included on GenUI-
 capable turns in Direct (Layer A) and provisioned to the managed OpenCode
 server. Tier 2 is the full ~29 KB `GENUI_INSTRUCTIONS`, enabled by the Direct
 toggle (now labelled "Full GenUI catalog") or read on demand from the `genui`
@@ -9478,8 +9481,9 @@ skill.
 
 **Why.** Natural prompts failed whenever the model never loaded the skill
 (live evidence: OpenCode guessed a non-existent `Rechart` component with
-Recharts-shaped props). Always-on compact guidance costs ~450 tokens a turn
-instead of ~7k for the full catalog, and makes ordinary chart/form requests
+Recharts-shaped props). Always-on compact guidance costs ~600-700 tokens a turn
+(measured compact length at roughly four characters per token) instead of ~7k
+for the full catalog, and makes ordinary chart/form requests
 work out of the box in every workspace folder.
 
 **OpenCode delivery.** TBAi provisions the generated files under

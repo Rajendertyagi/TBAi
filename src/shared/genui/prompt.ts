@@ -10,12 +10,12 @@
 
 import { standardDirectives } from "@json-render/directives";
 import {
+  compactPropsOf,
   GENUI_ACTION_NAMES,
   GENUI_FENCE_LANGUAGES,
   genUiCatalog,
   genUiComponentDefinitions,
   genUiComponentPropNames,
-  propNamesOf,
 } from "./catalog";
 
 /** The rules TBAi adds on top of the catalog's own component descriptions. */
@@ -53,6 +53,13 @@ export const COMPACT_COMPONENT_NAMES: readonly string[] = [
   "Button",
 ];
 
+/**
+ * The four chart components share one props schema, so Tier 1 renders them
+ * as ONE merged line. The merge is a rendering detail only:
+ * {@link COMPACT_COMPONENT_NAMES} still contains all four names.
+ */
+const CHART_COMPONENT_NAMES: readonly string[] = ["BarChart", "LineChart", "AreaChart", "PieChart"];
+
 /** First sentence of a catalog description, cut to a budget. */
 function shortDescription(description: unknown, maxChars: number): string {
   if (typeof description !== "string") return "";
@@ -63,30 +70,41 @@ function shortDescription(description: unknown, maxChars: number): string {
 }
 
 /**
- * Builds one `- Name (props): description` line per component, read from the
- * SAME catalog definitions the full prompt and the renderer use, so the
- * compact guidance cannot drift from the vocabulary.
+ * Builds one `- Name (prop: type, ...): description` line per component, read
+ * from the SAME catalog definitions the full prompt and the renderer use, so
+ * the compact guidance cannot drift from the vocabulary. The four charts
+ * share one props schema and render as ONE merged line.
  */
 function compactComponentLines(names: readonly string[], descriptionChars: number): string[] {
   const definitions: Record<string, unknown> = genUiComponentDefinitions;
-  return names.flatMap((name) => {
+  const lines: string[] = [];
+  for (const name of names) {
+    if (CHART_COMPONENT_NAMES.includes(name)) {
+      if (name !== CHART_COMPONENT_NAMES[0]) continue;
+      const sharedProps = compactPropsOf(genUiComponentDefinitions.BarChart);
+      lines.push(
+        `- ${CHART_COMPONENT_NAMES.join(", ")}${sharedProps === "" ? "" : ` (${sharedProps})`}: Charts from labelled values (data: [{label, value}]).`,
+      );
+      continue;
+    }
     const definition = definitions[name] as
       | { readonly props?: unknown; readonly description?: unknown }
       | undefined;
-    if (definition === undefined) return [];
-    const props = propNamesOf(definition).join(", ");
+    if (definition === undefined) continue;
+    const props = compactPropsOf(definition);
     const description = shortDescription(
       "description" in definition ? definition.description : "",
       descriptionChars,
     );
-    return [
+    lines.push(
       `- ${name}${props === "" ? "" : ` (${props})`}${description === "" ? "" : `: ${description}`}`,
-    ];
-  });
+    );
+  }
+  return lines;
 }
 
 /**
- * Tier-1 guidance: a ~1 KB cheat sheet delivered on every GenUI-capable
+ * Tier-1 guidance: a ~2.4 KB cheat sheet delivered on every GenUI-capable
  * turn, so natural prompts work without loading the full catalog. Tier 2 is
  * {@link GENUI_INSTRUCTIONS}, read on demand for rare components.
  *
@@ -94,10 +112,10 @@ function compactComponentLines(names: readonly string[], descriptionChars: numbe
  * hand-written text is the framing sentences.
  */
 export const GENUI_COMPACT_INSTRUCTIONS: string = [
-  `GenUI: when a UI block materially improves the answer, end with ONE ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence of JSONL patches; otherwise answer in prose only.`,
+  `GenUI: when a UI block materially improves the answer, end with ONE ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence of JSONL patches (tag it ${GENUI_FENCE_LANGUAGES[0]}, not json); otherwise answer in prose only.`,
   'Fence: {"op":"add","path":"/root","value":"main"}, then /elements/<key> ({"type","props","children"}), then /state for defaults.',
   "Components (props):",
-  ...compactComponentLines(COMPACT_COMPONENT_NAMES, 56),
+  ...compactComponentLines(COMPACT_COMPONENT_NAMES, 40),
   `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")} - e.g. "on": {"press": {"action": "showToast", "params": {"message": "hi"}}}.`,
   'Forms: $bindState on inputs; directives are prop expressions, e.g. {"$format": "currency", "value": {"$state": "/total"}}.',
   "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...), use the full GenUI reference (OpenCode skill or Direct Full catalog).",
