@@ -239,6 +239,31 @@ const CHOICE_SPEC = fence({
   },
 });
 
+const TWO_CHOICE_SPEC = fence({
+  main: element("Stack", {}, ["first", "second", "send"]),
+  first: element("ChoiceCard", {
+    title: "First",
+    options: ["A", "B"],
+    value: { $bindState: "/first" },
+  }),
+  second: element("ChoiceCard", {
+    title: "Second",
+    options: ["C", "D"],
+    value: { $bindState: "/second" },
+  }),
+  send: {
+    ...element("Button", { label: "Send", variant: "outline" }),
+    on: {
+      press: {
+        action: "submitResponse",
+        params: {
+          fields: { First: { $state: "/first" }, Second: { $state: "/second" } },
+        },
+      },
+    },
+  },
+});
+
 const TEXTAREA_SPEC = fence({
   main: element("Stack", {}, ["notes"]),
   notes: element("Textarea", {
@@ -540,5 +565,30 @@ describe("GenUI draft persistence (Phase 3)", () => {
     expect(await waitFor(() => optionButton()?.hasAttribute("disabled") === false)).toBe(true);
     expect(entry.container.querySelector("[data-genui-receipt]")).toBeNull();
     expect(draftKeys()).toHaveLength(1);
+  });
+
+  it("shows the combined receipt once for a multi-question form", async () => {
+    const entry = await mount(TWO_CHOICE_SPEC);
+    const optionButton = (label: string): HTMLElement | undefined =>
+      [...entry.container.querySelectorAll<HTMLElement>("button")].find(
+        (button) => button.textContent === label,
+      );
+    expect(await waitFor(() => optionButton("A") !== undefined)).toBe(true);
+    await act(async () => {
+      optionButton("A")?.click();
+      optionButton("C")?.click();
+    });
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Send")
+        ?.click();
+    });
+    expect(await waitFor(() => appendedCount === 1)).toBe(true);
+    await rerender(entry, TWO_CHOICE_SPEC, "complete");
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-receipt]") !== null),
+    ).toBe(true);
+    // One combined receipt in the fence footer - not one per card.
+    expect(entry.container.querySelectorAll("[data-genui-receipt]")).toHaveLength(1);
   });
 });

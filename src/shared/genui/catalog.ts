@@ -134,7 +134,9 @@ const exampleOverrides = {
  */
 /** Shared props for the four chart components (data is bounded at render). */
 const CHART_PROPS = z.object({
-  data: z.array(z.object({ label: z.string(), value: z.number() })),
+  // Numeric strings accepted like Metric: models emit them often, and the
+  // renderer coerces ("42" -> 42) and refuses non-finite results.
+  data: z.array(z.object({ label: z.string(), value: z.union([z.number(), z.string()]) })),
   series: z.string().nullish(),
   height: z.number().nullish(),
 });

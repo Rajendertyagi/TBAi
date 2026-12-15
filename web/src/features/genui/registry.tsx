@@ -47,15 +47,23 @@ interface ChoiceOption {
 function normalizeChoiceOptions(raw: unknown): ChoiceOption[] {
   if (!Array.isArray(raw)) return [];
   const options: ChoiceOption[] = [];
+  // Values are React keys AND toggle identities: a duplicated value would
+  // warn on keys and toggle both rows at once. First occurrence wins.
+  const seen = new Set<string>();
+  const push = (option: ChoiceOption): void => {
+    if (seen.has(option.value)) return;
+    seen.add(option.value);
+    options.push(option);
+  };
   for (const entry of raw) {
     if (typeof entry === "string") {
-      options.push({ label: entry, value: entry, description: null });
+      push({ label: entry, value: entry, description: null });
       continue;
     }
     if (entry === null || typeof entry !== "object") continue;
     const option = entry as Record<string, unknown>;
     if (typeof option.label !== "string") continue;
-    options.push({
+    push({
       label: option.label,
       value: typeof option.value === "string" ? option.value : option.label,
       description: typeof option.description === "string" ? option.description : null,
@@ -438,11 +446,8 @@ export const { registry } = defineRegistry(genUiCatalog, {
               onChange={(event) => setNote(event.target.value)}
             />
           ) : null}
-          {receipt.confirmed ? (
-            <p data-genui-receipt className="text-muted-foreground m-0 mt-1 text-2xs">
-              Submitted{receipt.summary ? `: ${receipt.summary}` : ""}
-            </p>
-          ) : null}
+          {/* No receipt here: the combined summary renders ONCE in the
+              fence footer, not under every card of a multi-question form. */}
         </div>
       );
     },

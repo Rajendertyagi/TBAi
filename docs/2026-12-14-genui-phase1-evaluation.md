@@ -63,3 +63,6 @@ prompt 6. No truncation or warning was observed in the fenced replies.
    real virtualizer (trigger row scrolled out of the window, overlay opened
    and used) has not been written; it needs a virtualization harness the
    gallery spec does not provide. Recorded here rather than silently dropped.
+   **Maintainer decision (2026-12-15): skip for now** - revisit only if
+   scroll-back state bugs appear during manual testing; the DOM tests
+   already cover remount restoration.

@@ -79,6 +79,7 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
   });
   return (
     <div data-genui-chart={kind} className="m-1 min-w-0">
+      {series ? <p className="text-muted-foreground mb-1 text-2xs">{series}</p> : null}
       <div
         role="img"
         aria-label={`${kind} chart: ${rows.map((p) => `${p.label} ${p.value}`).join(", ")}`}
@@ -87,52 +88,16 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
           {kind === "Bar" ? (
             <BarChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis
-                dataKey="label"
-                {...axis}
-                label={{
-                  value: "label",
-                  position: "insideBottom",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
-              <YAxis
-                {...axis}
-                label={{
-                  value: name,
-                  angle: -90,
-                  position: "insideLeft",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
+              <XAxis dataKey="label" {...axis} />
+              <YAxis {...axis} />
               <Tooltip contentStyle={tooltipStyle} />
               <RBar dataKey="value" name={name} fill="var(--primary)" radius={[4, 4, 0, 0]} />
             </BarChart>
           ) : kind === "Line" ? (
             <LineChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis
-                dataKey="label"
-                {...axis}
-                label={{
-                  value: "label",
-                  position: "insideBottom",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
-              <YAxis
-                {...axis}
-                label={{
-                  value: name,
-                  angle: -90,
-                  position: "insideLeft",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
+              <XAxis dataKey="label" {...axis} />
+              <YAxis {...axis} />
               <Tooltip contentStyle={tooltipStyle} />
               <RLine
                 type="monotone"
@@ -145,26 +110,8 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
           ) : kind === "Area" ? (
             <AreaChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis
-                dataKey="label"
-                {...axis}
-                label={{
-                  value: "label",
-                  position: "insideBottom",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
-              <YAxis
-                {...axis}
-                label={{
-                  value: name,
-                  angle: -90,
-                  position: "insideLeft",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
+              <XAxis dataKey="label" {...axis} />
+              <YAxis {...axis} />
               <Tooltip contentStyle={tooltipStyle} />
               <RArea
                 type="monotone"

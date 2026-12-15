@@ -29,6 +29,19 @@ describe("shared GenUI catalog", () => {
     }
   });
 
+  it("accepts numeric-string chart values (renderer coerces them)", () => {
+    const definition = genUiComponentDefinitions.Bar;
+    const parsed = definition?.props.safeParse({
+      data: [
+        { label: "Mon", value: "42" },
+        { label: "Tue", value: 7 },
+      ],
+      series: null,
+      height: null,
+    });
+    expect(parsed?.success).toBe(true);
+  });
+
   it("validates a minimal spec", () => {
     const result = genUiCatalog.validate({
       root: "main",

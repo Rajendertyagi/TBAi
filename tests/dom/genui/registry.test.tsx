@@ -166,6 +166,27 @@ describe("GenUI registry", () => {
     }
   });
 
+  it("deduplicates ChoiceCard options by value (first wins)", async () => {
+    const container = renderSpec(
+      one("ChoiceCard", {
+        title: "Pick one",
+        options: ["A", "A", "B"],
+        multiple: false,
+        allowNote: false,
+        value: null,
+        note: null,
+      }),
+    );
+    const card = container.querySelector("[data-genui-choice-card]");
+    const buttons = [...(card?.querySelectorAll("button") ?? [])];
+    expect(buttons).toHaveLength(2);
+    await act(async () => {
+      buttons[0]?.click();
+    });
+    expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("renders the TBAi ChoiceCard and toggles options without a binding", async () => {
     const container = renderSpec(
       one("ChoiceCard", {

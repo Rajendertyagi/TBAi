@@ -29,6 +29,7 @@ import { autoFixSpec, getByPath, validateSpec } from "@json-render/core";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
 import {
+  GENUI_DOWNLOAD_REVOKE_DELAY_MS,
   GENUI_MAX_DOWNLOAD_BYTES,
   GENUI_MAX_ELEMENTS,
   GENUI_MAX_RENDERED_NODES,
@@ -581,7 +582,8 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           .map((char) => ((char.codePointAt(0) ?? 0) < 0x20 ? "_" : char))
           .join("")
           .replace(/[\\/:*?"<>|]/g, "_");
-        const filename = rawName === "" ? "download.txt" : safe;
+        // "." and ".." survive sanitizing but are directories, not filenames.
+        const filename = safe === "" || safe === "." || safe === ".." ? "download.txt" : safe;
         if (typeof params?.content !== "string") {
           toast.error("That download has no text content");
           return;
@@ -601,8 +603,16 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
         const anchor = document.createElement("a");
         anchor.href = url;
         anchor.download = filename;
-        anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 0);
+        // Attached before the click (some engines ignore detached anchors),
+        // removed right after; the URL outlives the handoff (see the delay
+        // constant) instead of being revoked on the next tick.
+        document.body.appendChild(anchor);
+        try {
+          anchor.click();
+        } finally {
+          anchor.remove();
+        }
+        setTimeout(() => URL.revokeObjectURL(url), GENUI_DOWNLOAD_REVOKE_DELAY_MS);
       },
     }),
     [aui, storeEntry],
@@ -689,6 +699,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     // older turn's later failure must not overwrite the reset form.
     awaitingOutcome.current = null;
     setSubmitStatus({ kind: "idle" });
+    setLiveRepeatNote(null);
     setResetKey((value) => value + 1);
   };
 
@@ -805,7 +816,6 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
             <SubmittedContext.Provider
               value={{
                 submitted: storeEntry.submitted,
-                confirmed: storeEntry.confirmed,
                 summary: storeEntry.submittedSummary,
               }}
             >
@@ -859,6 +869,14 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
                   : shownSubmitStatus.kind === "error"
                     ? shownSubmitStatus.message
                     : null}
+            </p>
+          ) : null}
+          {storeEntry.confirmed ? (
+            <p
+              data-genui-receipt
+              className="text-muted-foreground mt-1 text-2xs whitespace-pre-line"
+            >
+              Submitted{storeEntry.submittedSummary ? `: ${storeEntry.submittedSummary}` : ""}
             </p>
           ) : null}
           {draftNote ? (

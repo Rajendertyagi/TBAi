@@ -264,8 +264,10 @@ OpenCode, fixed at materialization), so the same message never renders in
 both modes. The draft key therefore includes the message id (stable within
 a mode, which is what reload restore needs) and omits only the host; the
 DOM suite proves host-independence with a fresh host provider per mount.
-Full reasoning: ADR "GenUI draft identity" in `docs/decisions.md`. This
-deviation is recorded here for explicit maintainer acceptance.
+Full reasoning: ADR "GenUI draft identity" in `docs/decisions.md`.
+**Maintainer acceptance (2026-12-15): accepted** - conversations are
+single-engine, so omitting the host from the draft key is correct and lets
+two panes on one conversation share a draft cleanly.
 
 ## Ecosystem lessons (studied 2026-12-14)
 

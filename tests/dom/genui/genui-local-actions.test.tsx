@@ -161,6 +161,32 @@ describe("GenUI local actions", () => {
     }
   });
 
+  it("downloadFile falls back to download.txt for dot filenames", async () => {
+    const downloads: string[] = [];
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = () => "blob:fake-download";
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    };
+    try {
+      const entry = await mountButton("Download", "downloadFile", {
+        filename: "..",
+        content: "hello",
+        mimeType: "text/plain",
+      });
+      await clickButton(entry, "Download");
+      expect(await waitFor(() => downloads.length === 1)).toBe(true);
+      expect(downloads).toEqual(["download.txt"]);
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      HTMLAnchorElement.prototype.click = originalClick;
+    }
+  });
+
   it("showToast renders its message", async () => {
     const entry = await mountButton("Toast", "showToast", {
       message: "Saved successfully",

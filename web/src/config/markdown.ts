@@ -71,6 +71,14 @@ export const GENUI_MAX_SNIPPET_CHARS = 20_000;
 export const GENUI_MAX_DOWNLOAD_BYTES = 256 * 1024;
 
 /**
+ * How long a download blob URL stays alive after the click.
+ *
+ * Revoking on the next tick races the browser/WebView2 download handoff and
+ * can cancel the save; a minute is far past any handoff and bounds the leak.
+ */
+export const GENUI_DOWNLOAD_REVOKE_DELAY_MS = 60_000;
+
+/**
  * Chart bound: data points one generated chart may carry.
  *
  * Charts live in their own lazy sub-chunk, but the DATA is model output: a
