@@ -9547,3 +9547,20 @@ content. WebView2 does not suppress blob downloads here.
 future WebView2/Chromium change breaks blob downloads, revisit decision
 (b) from the plan (dialog/filesystem plugin + Rust bump past the declared
 1.90) as its own design.
+
+## ADR: GenUI empty collections render empty upstream (2026-12-16)
+
+**Decision.** The upstream components Tabs, Carousel, DropdownMenu,
+ToggleGroup, Accordion, Select/Radio without options, an empty Table, and
+Metric without a value are NOT wrapped to add empty-state copy. Upstream
+renders them empty, and that is accepted.
+
+**Why.** Wrapping every upstream empty state would fork the vendored
+components for copy that only matters when a model emits a collection with
+nothing in it. TBAi-owned surfaces instead surface their empties explicitly:
+`ChoiceCard` with zero options says "No options", an empty `CodeSnippet`
+says "Empty snippet", and the local actions toast on empty copy/toast text
+and on an unsupported `downloadFile` MIME type.
+
+**Consequences.** An empty upstream collection is a visible blank region,
+not an error; no wrapper or test asserts otherwise.

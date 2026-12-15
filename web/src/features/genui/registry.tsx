@@ -447,9 +447,13 @@ export const { registry } = defineRegistry(genUiCatalog, {
               {isCopied ? "Copied" : "Copy"}
             </button>
           </div>
-          <pre className="aui-md-pre overflow-x-auto p-3 text-xs">
-            <code>{shown}</code>
-          </pre>
+          {code === "" ? (
+            <p className="text-muted-foreground px-3 py-3 text-xs">Empty snippet</p>
+          ) : (
+            <pre className="aui-md-pre overflow-x-auto p-3 text-xs">
+              <code>{shown}</code>
+            </pre>
+          )}
           {truncated ? (
             <p className="text-muted-foreground border-border/50 border-t px-3 py-1 text-2xs">
               Snippet truncated for display ({code.length} characters generated).
@@ -494,6 +498,9 @@ export const { registry } = defineRegistry(genUiCatalog, {
             <p className="text-muted-foreground m-0 text-xs">{props.description}</p>
           ) : null}
           <div role="group" aria-label={props.title} className="mt-2 flex flex-col gap-1.5">
+            {options.length === 0 ? (
+              <p className="text-muted-foreground m-0 text-xs">No options</p>
+            ) : null}
             {options.map((option) => {
               const active = selected.has(option.value);
               return (

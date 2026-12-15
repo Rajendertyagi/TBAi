@@ -27,7 +27,7 @@ import {
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { autoFixSpec, getByPath, validateSpec } from "@json-render/core";
 import { JSONUIProvider, Renderer } from "@json-render/react";
-import { genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
+import { GENUI_ACTION_PARAMS, genUiCatalog, genUiComponentPropNames } from "@shared/genui/catalog";
 import {
   GENUI_DOWNLOAD_REVOKE_DELAY_MS,
   GENUI_MAX_DOWNLOAD_BYTES,
@@ -80,6 +80,43 @@ const DIAGNOSTIC_CAP = 10;
 
 /** The catalog component names: the claim rule's "known received type" set. */
 const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(genUiComponentPropNames));
+
+/** Structural view of a Zod 4 schema `def` (never `instanceof`: a second zod copy must not break it). */
+interface ZodDefLike {
+  readonly type?: unknown;
+  readonly innerType?: unknown;
+  readonly entries?: unknown;
+}
+
+/**
+ * The enum values under `optional(nullable(enum(...)))`, unwrapped through
+ * `def.innerType` (zod 4.6.7): the `downloadFile` MIME types the catalog
+ * schema allows, derived so the handler cannot drift from the schema with a
+ * second literal list. An unrecognized shape yields no values (every
+ * non-null MIME then warns and falls back to plain text).
+ */
+function enumValuesOf(schema: unknown): readonly string[] {
+  let current: unknown = schema;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (current === null || typeof current !== "object") return [];
+    const def = (current as { readonly def?: ZodDefLike }).def;
+    if (def?.type === "enum") {
+      const entries = def.entries;
+      if (entries === null || typeof entries !== "object") return [];
+      return Object.values(entries).filter((value): value is string => typeof value === "string");
+    }
+    if (def?.type !== "optional" && def?.type !== "nullable") return [];
+    current = def.innerType;
+  }
+  return [];
+}
+
+const downloadFileShape = (
+  GENUI_ACTION_PARAMS.downloadFile as { readonly shape?: Record<string, unknown> }
+).shape;
+
+/** MIME types `downloadFile` may declare, from the catalog schema itself. */
+const DOWNLOAD_MIME_TYPES: readonly string[] = enumValuesOf(downloadFileShape?.mimeType);
 
 /** Process-wide bounded per-block state. UI state only, never persisted. */
 const stateCache = createGenUIStateCache(GENUI_STATE_LRU_SIZE);
@@ -536,7 +573,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       // so each handler only has to do its job safely.
       copyToClipboard: async (params: Record<string, unknown> | undefined) => {
         const text = typeof params?.text === "string" ? params.text : "";
-        if (text === "") return;
+        if (text === "") {
+          toast.error("Nothing to copy");
+          return;
+        }
         const label = typeof params?.label === "string" ? params.label : "Copied to clipboard";
         // Branch on the API FIRST: `await undefined` would report success
         // when there is no clipboard at all.
@@ -567,7 +607,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       },
       showToast: async (params: Record<string, unknown> | undefined) => {
         const message = typeof params?.message === "string" ? params.message : "";
-        if (message === "") return;
+        if (message === "") {
+          toast("The generated UI asked for an empty notification");
+          return;
+        }
         const variant = params?.variant;
         if (variant === "success") toast.success(message);
         else if (variant === "error") toast.error(message);
@@ -589,13 +632,23 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
           return;
         }
         const content = params.content;
+        const declaredMime = params?.mimeType;
         const mime =
-          params?.mimeType === "text/csv" || params?.mimeType === "application/json"
-            ? params.mimeType
+          typeof declaredMime === "string" && DOWNLOAD_MIME_TYPES.includes(declaredMime)
+            ? declaredMime
             : "text/plain";
         if (new TextEncoder().encode(content).length > GENUI_MAX_DOWNLOAD_BYTES) {
           toast.error("That file is too large to download");
           return;
+        }
+        // Only a download that proceeds warns: an oversized payload already
+        // failed above, and a missing/null MIME is the plain-text default.
+        if (
+          declaredMime !== null &&
+          declaredMime !== undefined &&
+          !(typeof declaredMime === "string" && DOWNLOAD_MIME_TYPES.includes(declaredMime))
+        ) {
+          toast.warning("That file type is not supported; it was downloaded as plain text");
         }
         // An in-page blob download; WebView2 may suppress it (packaged-app
         // check is a plan item) - there is no Tauri save helper in this repo.
