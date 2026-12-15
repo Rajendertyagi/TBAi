@@ -331,6 +331,15 @@ const GENUI_ACTIONS = {
 export const GENUI_ACTION_NAMES: readonly string[] = Object.keys(GENUI_ACTIONS);
 
 /**
+ * The app-owned actions' params schemas by name, derived from
+ * {@link GENUI_ACTIONS} so guidance signatures cannot drift from the schemas
+ * the catalog validates against.
+ */
+export const GENUI_ACTION_PARAMS: Readonly<Record<string, z.ZodType>> = Object.fromEntries(
+  Object.entries(GENUI_ACTIONS).map(([n, a]): [string, z.ZodType] => [n, a.params]),
+);
+
+/**
  * The one catalog: every standard shadcn definition.
  */
 export const genUiCatalog = defineCatalog(schema, {

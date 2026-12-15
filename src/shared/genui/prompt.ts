@@ -12,6 +12,7 @@ import { standardDirectives } from "@json-render/directives";
 import {
   compactPropsOf,
   GENUI_ACTION_NAMES,
+  GENUI_ACTION_PARAMS,
   GENUI_FENCE_LANGUAGES,
   genUiCatalog,
   genUiComponentDefinitions,
@@ -105,6 +106,58 @@ function compactComponentLines(names: readonly string[], descriptionChars: numbe
 /** Longest rendered description for one component in the compact guidance. */
 export const COMPACT_DESCRIPTION_MAX_CHARS = 40;
 
+/** Structural view of a Zod field schema for signature rendering. */
+interface ActionFieldSchema {
+  readonly def?: { readonly type?: unknown };
+  isOptional?: () => unknown;
+  isNullable?: () => unknown;
+}
+
+/**
+ * Whether an action param may be omitted: its schema accepts `undefined`
+ * (optional) or `null` (nullable). Bare `any`/`unknown` fields report both,
+ * so they are excluded explicitly - they are never marked optional.
+ */
+function isOptionalActionField(field: unknown): boolean {
+  if (field === null || typeof field !== "object") return false;
+  const schema = field as ActionFieldSchema;
+  if (schema.def?.type === "any" || schema.def?.type === "unknown") return false;
+  return schema.isOptional?.() === true || schema.isNullable?.() === true;
+}
+
+/**
+ * The shape of an action params schema, or `null` when it has none.
+ * Dispatches on the schema's own shape like the catalog renderers (never
+ * `instanceof`, so a second zod copy cannot break it).
+ */
+function actionParamsShape(params: unknown): Record<string, unknown> | null {
+  if (params === null || typeof params !== "object") return null;
+  const shape = (params as { readonly shape?: unknown }).shape;
+  if (shape === null || typeof shape !== "object") return null;
+  return shape as Record<string, unknown>;
+}
+
+/**
+ * Typed signature of one app action for Tier-1 guidance, e.g.
+ * `showToast(message, variant?)`: the params schema's top-level names in
+ * declared order, each suffixed `?` when the field is optional or nullable.
+ * An unknown action name (or a params schema with no shape) renders as the
+ * bare name.
+ *
+ * @param name An app action name, e.g. `showToast`.
+ * @returns The signature, or the bare name when the action is unknown.
+ */
+export function actionSignature(name: string): string {
+  const params = GENUI_ACTION_PARAMS[name];
+  if (params === undefined) return name;
+  const shape = actionParamsShape(params);
+  if (shape === null) return name;
+  const fields = Object.entries(shape).map(
+    ([fieldName, field]) => `${fieldName}${isOptionalActionField(field) ? "?" : ""}`,
+  );
+  return `${name}(${fields.join(", ")})`;
+}
+
 /**
  * Tier-1 guidance: a ~2.4 KB cheat sheet delivered on every GenUI-capable
  * turn, so natural prompts work without loading the full catalog. Tier 2 is
@@ -118,8 +171,8 @@ export const GENUI_COMPACT_INSTRUCTIONS: string = [
   'Fence: {"op":"add","path":"/root","value":"main"}, then /elements/<key> ({"type","props","children"}), then /state for defaults.',
   "Components (props):",
   ...compactComponentLines(COMPACT_COMPONENT_NAMES, COMPACT_DESCRIPTION_MAX_CHARS),
-  `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")} - e.g. "on": {"press": {"action": "showToast", "params": {"message": "hi"}}}.`,
-  'Forms: $bindState on inputs; directives are prop expressions, e.g. {"$format": "currency", "value": {"$state": "/total"}}.',
+  `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.map(actionSignature).join(", ")} - e.g. "on": {"press": {"action": "showToast", "params": {"message": "hi"}}}.`,
+  'Bindings: {"$bindState": "/path"} on inputs, {"$state": "/path"} to read; directives are prop expressions, e.g. {"$format": "currency", "value": {"$state": "/total"}}.',
   "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...), use the full GenUI reference (OpenCode skill or Direct Full catalog).",
 ].join("\n");
 
