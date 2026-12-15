@@ -46,7 +46,7 @@ function Scene({
 }: {
   text: string;
   /** Second assistant turn used to attribute the submit outcome. */
-  reply?: "complete" | "error";
+  reply?: "complete" | "error" | "cancelled";
   conversationId?: string;
 }) {
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
@@ -66,7 +66,9 @@ function Scene({
               status:
                 reply === "complete"
                   ? ({ type: "complete", reason: "stop" } as const)
-                  : ({ type: "incomplete", reason: "error" } as const),
+                  : reply === "cancelled"
+                    ? ({ type: "incomplete", reason: "cancelled" } as const)
+                    : ({ type: "incomplete", reason: "error" } as const),
               content: [{ type: "text" as const, text: "reply" }],
             },
           ]),
@@ -151,7 +153,11 @@ async function mount(
   return entry;
 }
 
-async function rerender(entry: Mounted, text: string, reply: "complete" | "error"): Promise<void> {
+async function rerender(
+  entry: Mounted,
+  text: string,
+  reply: "complete" | "error" | "cancelled",
+): Promise<void> {
   await act(async () => {
     entry.root.render(<Scene text={text} reply={reply} />);
   });
@@ -509,5 +515,30 @@ describe("GenUI draft persistence (Phase 3)", () => {
     expect(
       await waitFor(() => entry.container.querySelector("[data-genui-receipt]") !== null),
     ).toBe(true);
+  });
+
+  it("unlocks the form after a cancelled turn and keeps the draft", async () => {
+    const entry = await mount(CHOICE_SPEC);
+    const optionButton = (): HTMLElement | undefined =>
+      [...entry.container.querySelectorAll<HTMLElement>("button")].find(
+        (button) => button.textContent === "A",
+      );
+    expect(await waitFor(() => optionButton() !== undefined)).toBe(true);
+    await act(async () => {
+      optionButton()?.click();
+    });
+    await act(async () => {
+      [...entry.container.querySelectorAll<HTMLElement>("button")]
+        .find((button) => button.textContent === "Send")
+        ?.click();
+    });
+    expect(await waitFor(() => appendedCount === 1)).toBe(true);
+    expect(optionButton()?.hasAttribute("disabled")).toBe(true);
+
+    await rerender(entry, CHOICE_SPEC, "cancelled");
+    // Turn ended without an answer: editable again, no receipt, draft kept.
+    expect(await waitFor(() => optionButton()?.hasAttribute("disabled") === false)).toBe(true);
+    expect(entry.container.querySelector("[data-genui-receipt]")).toBeNull();
+    expect(draftKeys()).toHaveLength(1);
   });
 });

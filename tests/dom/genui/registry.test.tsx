@@ -151,6 +151,15 @@ describe("GenUI registry", () => {
         one("CodeSnippet", { code: huge, language: "text", title: null }),
       );
       expect(truncated.textContent).toContain("Snippet truncated for display");
+      // Display is truncated, but Copy still delivers the FULL source.
+      const copyHuge = [...truncated.querySelectorAll("button")].find(
+        (button) => button.textContent === "Copy",
+      );
+      await act(async () => {
+        copyHuge?.click();
+        await Promise.resolve();
+      });
+      expect(writes.at(-1)).toBe(huge);
     } finally {
       if (original) Object.defineProperty(navigator, "clipboard", original);
       else Reflect.deleteProperty(navigator, "clipboard");

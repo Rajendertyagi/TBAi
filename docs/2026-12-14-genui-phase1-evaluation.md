@@ -54,3 +54,12 @@ prompt 6. No truncation or warning was observed in the fenced replies.
 1. Run the evaluation 3x per prompt (both prompt variants) and score the rubric.
 2. Re-run prompt 8 specifically.
 3. Tune the rules only from failures that repeat across runs.
+4. Per-token re-render isolation (plan item 4): covered by the DOM case in
+   `tests/dom/genui/genui-streaming-gate.test.tsx` ("streaming a sibling
+   message does not remount a settled fence", 2026-12-15) - a settled fence
+   in Raw view keeps its DOM node while a sibling streams.
+5. Virtualized-overlay E2E (plan item 5): still outstanding. The DOM
+   overlay-lifecycle simulation exists, but a Playwright case driving the
+   real virtualizer (trigger row scrolled out of the window, overlay opened
+   and used) has not been written; it needs a virtualization harness the
+   gallery spec does not provide. Recorded here rather than silently dropped.

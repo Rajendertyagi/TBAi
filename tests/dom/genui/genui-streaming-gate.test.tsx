@@ -103,6 +103,43 @@ async function mount(
   return { container, root };
 }
 
+const SETTLED_FENCE = [
+  "```spec",
+  '{"op":"add","path":"/root","value":"c1"}',
+  '{"op":"add","path":"/elements/c1","value":{"type":"Card","props":{"title":"Settled"},"children":[]}}',
+  "```",
+].join("\n");
+
+/** A settled GenUI message beside a still-streaming plain-text message. */
+function Scene2({ streamText }: { streamText: string }) {
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages: [
+      {
+        id: "assistant_settled",
+        role: "assistant",
+        status: { type: "complete", reason: "stop" },
+        content: [{ type: "text", text: SETTLED_FENCE }],
+      },
+      {
+        id: "assistant_streaming",
+        role: "assistant",
+        status: { type: "running" },
+        content: [{ type: "text", text: streamText, status: { type: "running" } }],
+      },
+    ],
+    isRunning: true,
+    convertMessage: (message) => message,
+    onNew: async () => {},
+  });
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadPrimitive.Root>
+        <ThreadPrimitive.Messages components={{ Message }} />
+      </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
+  );
+}
+
 describe("code-mode streaming gate", () => {
   it("layer 1: plain MarkdownText with an incomplete spec fence", async () => {
     const { container } = await mount(OPEN_FENCE, true);
@@ -112,5 +149,48 @@ describe("code-mode streaming gate", () => {
     // PINNED: the renderer IS invoked for an incomplete fence on the plain
     // path - the surface marker is present (no incompleteness gate here).
     expect(observed).toBe("genui-surface");
+  }, 60000);
+});
+
+describe("per-token isolation (parity plan Phase 1 item 4)", () => {
+  it("streaming a sibling message does not remount a settled fence", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    mounted.push({ root, container });
+    const renderStream = async (streamText: string): Promise<void> => {
+      await act(async () => {
+        root.render(<Scene2 streamText={streamText} />);
+      });
+    };
+    await renderStream("tok");
+
+    // The settled fence mounts its surface; switch it to Raw (local view
+    // state a remount would reset).
+    expect(await waitFor(() => container.querySelector("[data-genui-surface]") !== null)).toBe(
+      true,
+    );
+    const surface = container.querySelector("[data-genui-surface]");
+    const rawButton = [...(surface?.querySelectorAll("button") ?? [])].find(
+      (button) => button.textContent === "Raw",
+    );
+    expect(rawButton).toBeDefined();
+    await act(async () => {
+      rawButton?.click();
+    });
+    expect(await waitFor(() => container.querySelector("[data-genui-raw]") !== null)).toBe(true);
+    const rawNode = container.querySelector("[data-genui-raw]");
+
+    // Tokens arrive on the streaming sibling only.
+    await renderStream("tok tok");
+    await renderStream("tok tok tok");
+    expect(await waitFor(() => (container.textContent ?? "").includes("tok tok tok"))).toBe(true);
+
+    // The settled fence kept its Raw view AND its DOM node: no remount, no
+    // re-render of the settled message driven by the sibling's tokens. (The
+    // surface wrapper always renders - Raw lives inside it - so exactly one
+    // surface, the settled fence's, is the right expectation.)
+    expect(container.querySelector("[data-genui-raw]")).toBe(rawNode);
+    expect(container.querySelectorAll("[data-genui-surface]")).toHaveLength(1);
   }, 60000);
 });

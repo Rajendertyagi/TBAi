@@ -475,6 +475,12 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     if (outcome === "failed") {
       if (storeEntry) storeEntry.submitted = false;
       setSubmitStatus({ kind: "error", message: "The send failed. Retry when ready." });
+    } else if (!succeeded) {
+      // Cancelled/length: the turn ended without an answer. Unlock the form
+      // (the draft is retained) so the user can edit and resend - Reset
+      // State must not be the only escape from a stopped turn.
+      if (storeEntry) storeEntry.submitted = false;
+      setSubmitStatus({ kind: "idle" });
     }
   }, [threadRunning, threadMessages, storeEntry, draftKey]);
   /** Latest spec for the handler (ActionProvider keeps the first handler). */

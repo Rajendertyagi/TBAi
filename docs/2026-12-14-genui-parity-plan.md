@@ -100,8 +100,9 @@ High-value components, each behind the lazy GenUI chunk:
   **Data limits (actual values, in web/src/config/markdown.ts):** the existing
   120 KB source cap and 300-element cap do not bound chart data arrays -
   `GENUI_MAX_CHART_POINTS = 200` per series,
-  validated with Zod (finite numbers only - NaN/Infinity/negative counts are
-  rejected with a visible error), rendered responsively and accessibly
+  validated with Zod (finite numbers only - NaN/Infinity rejected with a
+  visible error; negative counts rejected for Pie, accepted elsewhere - see
+  the amendment below), rendered responsively and accessibly
   (labelled axes, a text alternative), and loaded with `Suspense` plus an
   error/retry state. Add validation tests for malformed values (NaN, Infinity,
   wrong types) and oversized payloads (too many points/series).

@@ -9430,8 +9430,10 @@ harder to theme/assert); `@nivo/*` and `@visx/*` (per-chart packages, larger sur
 registry entry imports Recharts on first chart fence only, never from the outer GenUI
 chunk. Expect the outer GenUI chunk to be unchanged and a separate chart chunk to
 appear on first use. Recharts' 10 transitive dependencies (d3-* family) inflate the
-nested chunk, not the startup or GenUI chunks; measure the built chunk before
-accepting. License: MIT.
+nested chunk, not the startup or GenUI chunks. Measured at acceptance: the
+ChartKit chunk is ~402 KB and the entry/GenUIFence chunks contain no Recharts;
+isolation is now asserted after every build by `scripts/check-chart-chunk.ts`.
+License: MIT.
 
 ## ADR: GenUI draft identity (2026-12-15)
 
