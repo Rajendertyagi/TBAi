@@ -109,6 +109,12 @@ class ChartBoundary extends Component<
     return { failed: true };
   }
 
+  componentDidCatch(error: unknown): void {
+    logger.error("genui", "genui.chart_render_failed", {
+      errorType: error instanceof Error ? error.name : typeof error,
+    });
+  }
+
   render(): ReactNode {
     if (this.state.failed) {
       return (

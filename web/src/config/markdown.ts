@@ -71,13 +71,14 @@ export const GENUI_MAX_SNIPPET_CHARS = 20_000;
 export const GENUI_MAX_DOWNLOAD_BYTES = 256 * 1024;
 
 /**
- * Chart bounds: series and data points one generated chart may carry.
+ * Chart bound: data points one generated chart may carry.
  *
  * Charts live in their own lazy sub-chunk, but the DATA is model output: a
- * 10,000-point series would still mount 10,000 SVG nodes. Both numbers are
+ * 10,000-point series would still mount 10,000 SVG nodes. The cap is
  * enforced before the chart renders; the excess is cut with a visible note.
+ * Charts are single-series by construction (the `series` prop is a display
+ * name), so there is no series cap.
  */
-export const GENUI_MAX_CHART_SERIES = 8;
 export const GENUI_MAX_CHART_POINTS = 200;
 
 /**

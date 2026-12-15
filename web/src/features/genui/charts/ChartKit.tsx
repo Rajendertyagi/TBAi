@@ -66,6 +66,17 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
   const rows = [...data];
   const name = series ?? "value";
   const h = chartHeight(height);
+  // Pie labels are not unique, so keys are made unique by occurrence order
+  // (first "A" stays "A", the next becomes "A-1") before rendering.
+  const labelCounts = new Map<string, number>();
+  const pieSlices = rows.map((point, index) => {
+    const occurrence = labelCounts.get(point.label) ?? 0;
+    labelCounts.set(point.label, occurrence + 1);
+    return {
+      key: occurrence === 0 ? point.label : `${point.label}-${occurrence}`,
+      fill: PALETTE[index % PALETTE.length],
+    };
+  });
   return (
     <div data-genui-chart={kind} className="m-1 min-w-0">
       <div
@@ -76,16 +87,52 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
           {kind === "Bar" ? (
             <BarChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" {...axis} />
-              <YAxis {...axis} />
+              <XAxis
+                dataKey="label"
+                {...axis}
+                label={{
+                  value: "label",
+                  position: "insideBottom",
+                  fill: "var(--muted-foreground)",
+                  fontSize: 11,
+                }}
+              />
+              <YAxis
+                {...axis}
+                label={{
+                  value: name,
+                  angle: -90,
+                  position: "insideLeft",
+                  fill: "var(--muted-foreground)",
+                  fontSize: 11,
+                }}
+              />
               <Tooltip contentStyle={tooltipStyle} />
               <RBar dataKey="value" name={name} fill="var(--primary)" radius={[4, 4, 0, 0]} />
             </BarChart>
           ) : kind === "Line" ? (
             <LineChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" {...axis} />
-              <YAxis {...axis} />
+              <XAxis
+                dataKey="label"
+                {...axis}
+                label={{
+                  value: "label",
+                  position: "insideBottom",
+                  fill: "var(--muted-foreground)",
+                  fontSize: 11,
+                }}
+              />
+              <YAxis
+                {...axis}
+                label={{
+                  value: name,
+                  angle: -90,
+                  position: "insideLeft",
+                  fill: "var(--muted-foreground)",
+                  fontSize: 11,
+                }}
+              />
               <Tooltip contentStyle={tooltipStyle} />
               <RLine
                 type="monotone"
@@ -98,8 +145,26 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
           ) : kind === "Area" ? (
             <AreaChart data={rows}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" {...axis} />
-              <YAxis {...axis} />
+              <XAxis
+                dataKey="label"
+                {...axis}
+                label={{
+                  value: "label",
+                  position: "insideBottom",
+                  fill: "var(--muted-foreground)",
+                  fontSize: 11,
+                }}
+              />
+              <YAxis
+                {...axis}
+                label={{
+                  value: name,
+                  angle: -90,
+                  position: "insideLeft",
+                  fill: "var(--muted-foreground)",
+                  fontSize: 11,
+                }}
+              />
               <Tooltip contentStyle={tooltipStyle} />
               <RArea
                 type="monotone"
@@ -114,8 +179,8 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
             <PieChart>
               <Tooltip contentStyle={tooltipStyle} />
               <RPie data={rows} dataKey="value" nameKey="label" outerRadius="80%">
-                {rows.map((point, index) => (
-                  <Cell key={point.label} fill={PALETTE[index % PALETTE.length]} />
+                {pieSlices.map((slice) => (
+                  <Cell key={slice.key} fill={slice.fill} />
                 ))}
               </RPie>
             </PieChart>

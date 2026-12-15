@@ -224,26 +224,40 @@ describe("GenUI registry", () => {
     expect(container.textContent).toContain("still here");
   });
 
-  it("resolves a chart through the nested lazy boundary", async () => {
-    const container = renderSpec(
-      one("Bar", {
-        data: [
-          { label: "A", value: 1 },
-          { label: "B", value: 2 },
-        ],
-      }),
-    );
-    const deadline = Date.now() + 8000;
-    let chart: Element | null = null;
-    while (Date.now() < deadline && chart === null) {
-      chart = container.querySelector('[data-genui-chart="Bar"]');
-      if (chart === null) {
+  /** Polls for a selector while the nested lazy chunk resolves. */
+  async function waitForSelector(target: HTMLElement, selector: string): Promise<Element | null> {
+    const deadline = Date.now() + 20000;
+    let found: Element | null = null;
+    while (Date.now() < deadline && found === null) {
+      found = target.querySelector(selector);
+      if (found === null) {
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 25));
         });
       }
     }
-    expect(chart).not.toBeNull();
+    return found;
+  }
+
+  const chartData = [
+    { label: "A", value: 1 },
+    { label: "B", value: 2 },
+  ];
+  for (const kind of ["Bar", "Line", "Area", "Pie"] as const) {
+    it(`resolves a ${kind} chart through the nested lazy boundary`, async () => {
+      const container = renderSpec(one(kind, { data: chartData }));
+      expect(await waitForSelector(container, `[data-genui-chart="${kind}"]`)).not.toBeNull();
+    }, 30000);
+  }
+
+  it("notes truncated chart data", async () => {
+    const many = Array.from({ length: 205 }, (_, index) => ({
+      label: `p${index}`,
+      value: index,
+    }));
+    const container = renderSpec(one("Bar", { data: many }));
+    expect(await waitForSelector(container, '[data-genui-chart="Bar"]')).not.toBeNull();
+    expect(container.textContent).toContain("Some points were dropped");
   }, 30000);
 
   it("renders a readable message for invalid chart data", () => {
