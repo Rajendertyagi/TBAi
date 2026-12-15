@@ -9496,13 +9496,15 @@ dead. `Link` stays https/mailto-only through the existing URL policy.
 
 ## ADR: GenUI downloadFile delivery (2026-12-15)
 
-**Decision (interim).** `downloadFile` ships the in-page blob-anchor download
-with its 256 KB cap and MIME enum. The packaged-app verification the parity
-plan required BEFORE this shipped has NOT happened yet: whether WebView2 in
-the packaged Tauri app actually saves the file is a pending manual check
-(user-owned, needs a packaged build).
+**Decision.** `downloadFile` ships the in-page blob-anchor download
+with its 256 KB cap and MIME enum. **Verified 2026-12-15:** a packaged build
+(`tauri build --target x86_64-pc-windows-msvc`, following the CI sequence:
+sidecar staging + icon generation) was produced on the dev box, launched
+with an isolated data dir, and driven over CDP: the same anchor+blob
+sequence the handler uses saved the file into Downloads with the correct
+content. WebView2 does not suppress blob downloads here.
 
-**Consequences.** If the packaged check shows suppression, revisit decision
-(b) from the plan: authorize a Tauri save helper (dialog/filesystem plugin +
-Rust bump past the declared 1.90) as its own design. Until then the anchor
-path is the documented behavior, with the caveat stated in code.
+**Consequences.** Decision (a) stands - no Tauri save helper needed. If a
+future WebView2/Chromium change breaks blob downloads, revisit decision
+(b) from the plan (dialog/filesystem plugin + Rust bump past the declared
+1.90) as its own design.
