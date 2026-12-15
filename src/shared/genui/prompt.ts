@@ -95,11 +95,11 @@ function compactComponentLines(names: readonly string[], descriptionChars: numbe
  */
 export const GENUI_COMPACT_INSTRUCTIONS: string = [
   `GenUI: when a UI block materially improves the answer, end with ONE ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence of JSONL patches; otherwise answer in prose only.`,
-  'Fence format: {"op":"add","path":"/root","value":"main"}, then /elements/<key> lines ({"type","props","children"}), then /state for form defaults.',
+  'Fence: {"op":"add","path":"/root","value":"main"}, then /elements/<key> ({"type","props","children"}), then /state for defaults.',
   "Components (props):",
-  ...compactComponentLines(COMPACT_COMPONENT_NAMES, 64),
-  `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")}.`,
-  'Forms: $bindState on input values; directives are prop EXPRESSIONS, e.g. {"$format": "currency", "value": {"$state": "/total"}} ($format, $math, $count, ...).',
+  ...compactComponentLines(COMPACT_COMPONENT_NAMES, 56),
+  `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")} - e.g. "on": {"press": {"action": "showToast", "params": {"message": "hi"}}}.`,
+  'Forms: $bindState on inputs; directives are prop expressions, e.g. {"$format": "currency", "value": {"$state": "/total"}}.',
   "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...), use the full GenUI reference (OpenCode skill or Direct Full catalog).",
 ].join("\n");
 

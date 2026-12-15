@@ -30,11 +30,19 @@ export const GENUI_SKILLS_DIR = path.join(GENUI_PROVISION_DIR, "skills");
 /** The full on-demand skill. */
 const GENUI_SKILL_DIR = path.join(GENUI_SKILLS_DIR, "genui");
 
+/** The generated catalog reference, by absolute path. */
+const GENUI_CATALOG_FILE = path.join(GENUI_SKILL_DIR, "references", "catalog.md");
+
 /**
- * The on-demand skill text. Short on purpose: the prop reference beside it
- * (`references/catalog.md`) is generated from the catalog and is complete.
+ * The on-demand skill text. Short on purpose: the prop reference
+ * (`GENUI_CATALOG_FILE`) is generated from the catalog and is complete.
+ *
+ * The reference is named by ABSOLUTE path: a model reading "references/
+ * catalog.md" tries a workspace-relative read, which fails in every folder
+ * that is not this one (observed live before this fix).
  */
-const GENUI_SKILL_MD = `---
+function genuiSkillMd(): string {
+  return `---
 name: genui
 description: Use when a reply should contain an interactive generated interface (a form, dashboard, filters, metric cards, charts). Emits a spec fence of JSONL patches that the chat renders with json-render. Not needed for ordinary prose or plain code.
 ---
@@ -46,12 +54,13 @@ fence of RFC 6902 JSONL patch lines: \`/root\`, then \`/elements/<key>\`, then
 \`/state/*\` for form defaults.
 
 - Use only catalogued components with exact prop names.
-- The complete vocabulary and generation rules are in
-  \`references/catalog.md\` beside this skill - read it for anything beyond
-  the everyday list.
-- Bind app actions to \`Button.on.press\` only.
+- The complete vocabulary and generation rules are in \`${GENUI_CATALOG_FILE}\`
+  - read it (by that absolute path) for anything beyond the everyday list.
+- App actions go on a Button's press binding, in the documented shape:
+  \`"on": {"press": {"action": "<name>", "params": { ... }}}\`.
 - Keep prose outside the fence and finish the fence before the response ends.
 `;
+}
 
 /**
  * Writes the compact instructions and the full `genui` skill into TBAi's data
@@ -61,7 +70,7 @@ fence of RFC 6902 JSONL patch lines: \`/root\`, then \`/elements/<key>\`, then
 export function provisionGenuiGuidance(): void {
   mkdirSync(path.join(GENUI_SKILL_DIR, "references"), { recursive: true });
   writeFileSync(GENUI_COMPACT_FILE, `${GENUI_COMPACT_INSTRUCTIONS}\n`, "utf8");
-  writeFileSync(path.join(GENUI_SKILL_DIR, "SKILL.md"), GENUI_SKILL_MD, "utf8");
+  writeFileSync(path.join(GENUI_SKILL_DIR, "SKILL.md"), genuiSkillMd(), "utf8");
   writeFileSync(
     path.join(GENUI_SKILL_DIR, "references", "catalog.md"),
     buildGenUiSkillReference(),

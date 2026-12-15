@@ -68,7 +68,10 @@ describe("mergeOpenCodeConfigContent", () => {
     const skillDir = path.join(GENUI_SKILLS_DIR, "genui");
     const skill = readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
     expect(skill).toContain("name: genui");
-    expect(skill).toContain("references/catalog.md");
+    // The reference is named by ABSOLUTE path: a relative one fails to read
+    // from any workspace that is not this repo (observed live).
+    expect(skill).toContain(path.join(skillDir, "references", "catalog.md"));
+    expect(skill).toContain('"press": {"action":');
     expect(readFileSync(path.join(skillDir, "references", "catalog.md"), "utf8")).toBe(
       buildGenUiSkillReference(),
     );
