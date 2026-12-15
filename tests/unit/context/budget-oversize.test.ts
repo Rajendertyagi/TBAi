@@ -138,11 +138,17 @@ async function assemble(
 
 describe("F-A: the assistant-text-only over-budget conversation", () => {
   it("REJECTS it — before the fix this shipped 61% over budget", async () => {
-    // 78 000 chars, not the original 80 000: Tier-1 GenUI guidance now rides
-    // in Layer A on every turn (+~450 tokens), which pushed the dense-end
-    // estimate past the budget and made this conversation confidently over
-    // instead of uncertain. The preconditions below are what make this the
-    // original defect scenario, so the fixture is sized to keep them true.
+    // 78 000 chars, not the original 80 000: Tier-1 GenUI guidance rides in
+    // Layer A on every turn and grew again (2,455 -> 2,584 chars; 1,993
+    // originally), which pushed the dense-end estimate past the budget and
+    // made this conversation confidently over instead of uncertain.
+    // Re-measured at usable 23,232: 78,000 chars gives point 38,510 / low
+    // 23,106 (-126 under usable), so the preconditions below still hold —
+    // genuinely over the point estimate, genuinely uncertain at the dense
+    // end, unshrinkable — while 79,000 gives low 23,307 (+75 over) and is
+    // rejected as over_limit. 78,000 remains the maximal passing step, so
+    // the size is unchanged and the preconditions are what make this the
+    // original defect scenario.
     const usable = usableBudget(SMALL_WINDOW);
     const result = await assemble([...assistantText(78_000), question()], SMALL_WINDOW);
     const { estimate, decision, reduction } = result.context.provenance;

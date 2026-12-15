@@ -136,10 +136,14 @@ function approvalPaused(id: string, toolCallId: string, approvalId: string): UIM
  */
 function oversizedConversation(): UIMessage[] {
   const messages: UIMessage[] = [];
-  // 88, not 90: Tier-1 GenUI guidance added ~450 tokens to every request, which
-  // pushed the original fixture past the hard ceiling where a withheld compaction
-  // is still accepted. The size is re-measured so the policy case stays exercised.
-  const filler = "context filler text that costs real tokens. ".repeat(88);
+  // 87, not 88: Tier-1 GenUI guidance grew again (2,455 -> 2,584 chars; 1,993
+  // originally) and Layer A is counted in the budget. Measured at usable 23,232:
+  // repeat 88 gives point 38,899 / low 23,340 (+108 over usable), so even a
+  // withheld compaction is rejected as over_limit; repeat 87 gives point 38,606
+  // / low 23,164 (-68 under usable) — genuinely over the point estimate,
+  // genuinely uncertain at the dense end, so withheld accepts and untouched
+  // rejects. Re-measured so the policy case stays exercised.
+  const filler = "context filler text that costs real tokens. ".repeat(87);
   for (let i = 0; i < 20; i += 1) {
     messages.push(user(`u${i}`, `question ${i} ${filler}`));
     messages.push(toolTurn(`a${i}`, `tc${i}`));
@@ -790,14 +794,18 @@ describe("a stored compaction stays applicable across reloads and growth", () =>
 
     // Grown past the trigger again — measured to reach generation 2.
     //
-    // 29 is the boundary, verified by measurement rather than assumed: at 28 the
-    // planner returns `below_trigger` and the compaction silently does not run,
-    // which fails this case at the `applied` assertion below with the misleading
-    // `record_applied_no_new_compaction:below_trigger`. One message decides it,
-    // because the gate is `measuredTotalTokens >= floor(usableInputTokens *
-    // triggerFraction)`. If the policy's trigger fraction or the message sizing
-    // changes, re-measure the boundary instead of nudging this number upward.
-    const grown = growingConversation(29, 60);
+    // 25 is the boundary, verified by measurement rather than assumed: Tier-1
+    // GenUI guidance grew (1,993 -> 2,584 chars, Layer A counted in the budget),
+    // moving the old 29-turn boundary. At 24 turns the measured point is 18,368
+    // against a trigger of floor(23,232 * 0.8) = 18,585, so the planner returns
+    // `below_trigger` and the compaction silently does not run, which fails this
+    // case at the `applied` assertion below with the misleading
+    // `record_applied_no_new_compaction:below_trigger`. At 25 it compacts to
+    // generation 2. One turn decides it, because the gate is
+    // `measuredTotalTokens >= floor(usableInputTokens * triggerFraction)`. If
+    // the policy's trigger fraction or the message sizing changes, re-measure
+    // the boundary instead of nudging this number upward.
+    const grown = growingConversation(25, 60);
     const second = await assembleWithStore(grown, store);
     const record = store.rows.get("conv-seam-test");
     expect(
@@ -828,10 +836,11 @@ describe("a stored compaction stays applicable across reloads and growth", () =>
     const base = growingConversation(20, 60);
     await assembleWithStore(base, store);
     await assembleWithStore(base, store);
-    // Same boundary as the case above: 28 lands under the trigger and no second
-    // compaction happens at all, so this case would assert generation 2 against a
-    // record that never advanced.
-    const grown = growingConversation(29, 60);
+    // Same boundary as the case above: 24 lands under the trigger (point 18,368
+    // < 18,585) and no second compaction happens at all, so this case would
+    // assert generation 2 against a record that never advanced. Tier-1 growth
+    // to 2,584 chars moved the old 29-turn boundary to 25.
+    const grown = growingConversation(25, 60);
     await assembleWithStore(grown, store);
     expect(store.rows.get("conv-seam-test")?.generation).toBe(2);
 
