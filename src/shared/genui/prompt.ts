@@ -159,7 +159,7 @@ export function actionSignature(name: string): string {
 }
 
 /**
- * Tier-1 guidance: a ~2.4 KB cheat sheet delivered on every GenUI-capable
+ * Tier-1 guidance: a 2,584-char (~2.58 KB) cheat sheet delivered on every GenUI-capable
  * turn, so natural prompts work without loading the full catalog. Tier 2 is
  * {@link GENUI_INSTRUCTIONS}, read on demand for rare components.
  *

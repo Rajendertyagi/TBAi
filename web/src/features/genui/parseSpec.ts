@@ -25,6 +25,7 @@ import {
   type UIElement,
 } from "@json-render/core";
 import { genUiComponentPropNames } from "@shared/genui/catalog";
+import { normalizeBindings } from "./normalizeBindings";
 import type { GenUIDiagnostic, GenUIParseCaps, GenUIParseState } from "./types";
 
 /**
@@ -221,6 +222,9 @@ function isSalvageable(element: UIElement): boolean {
   // An element with actions or watchers is not a plain display node: restoring
   // it could re-arm an event (including a submit) the model bound earlier.
   if (element.on !== undefined || element.watch !== undefined) return false;
+  // A binding misplaced under props is interactive too: the merge runs before
+  // normalization folds it into element.on, so it must be seen here.
+  if (element.props.on !== undefined || element.props.onPress !== undefined) return false;
   // Conditional or repeated nodes are not static display either: their old
   // condition could show content the current state hides.
   if (element.visible !== undefined || element.repeat !== undefined) return false;
@@ -321,7 +325,7 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
   ): GenUIParseState {
     // Only a continuation of the same stream reconciles against the previous
     // tree; a replaced source starts from its own elements.
-    const merged = sameStream
+    let merged = sameStream
       ? mergeLastValid({ ...spec.elements }, lastGoodElements)
       : { ...spec.elements };
     // The cap was checked on the pre-merge spec; restoring salvaged elements
@@ -334,7 +338,9 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
         },
       ]);
     }
-    const warnings = [...extraWarnings, ...normalizeProps(merged)];
+    const { elements: normalizedElements, warnings: bindingWarnings } = normalizeBindings(merged);
+    merged = normalizedElements;
+    const warnings = [...extraWarnings, ...bindingWarnings, ...normalizeProps(merged)];
     const finalSpec: Spec = { ...spec, elements: merged };
     lastGood = finalSpec;
     lastGoodElements = merged;
@@ -520,7 +526,9 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
           Object.values(recovered.elements).every((element) => knownTypes.has(element.type));
         if (withinCap && rootExists && typesKnown) {
           // Keep the two last-good representations in step and apply the same
-          // alias normalization a normal ready spec gets.
+          // binding and alias normalization a normal ready spec gets. The
+          // state stays invalid, so the binding warnings are discarded.
+          recovered.elements = normalizeBindings(recovered.elements).elements;
           normalizeProps(recovered.elements);
           lastGood = recovered;
           lastGoodElements = recovered.elements;

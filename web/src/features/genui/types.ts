@@ -17,7 +17,10 @@ export type GenUIDiagnosticCode =
   | "too-many-elements"
   | "unsupported-format"
   | "unknown-type"
-  | "unknown-prop";
+  | "unknown-prop"
+  | "binding-normalized"
+  | "binding-unknown-action"
+  | "binding-conflict";
 
 /** One structured, Spec-specific diagnostic (never a raw parser error). */
 export interface GenUIDiagnostic {
