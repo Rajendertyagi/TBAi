@@ -13,6 +13,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line as RLine,
   LineChart,
   Pie as RPie,
@@ -125,6 +126,7 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
           ) : (
             <PieChart>
               <Tooltip contentStyle={tooltipStyle} />
+              <Legend formatter={(value: string) => value} />
               <RPie data={rows} dataKey="value" nameKey="label" outerRadius="80%">
                 {pieSlices.map((slice) => (
                   <Cell key={slice.key} fill={slice.fill} />

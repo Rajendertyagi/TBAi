@@ -10,8 +10,19 @@
  * renderer and resets interaction state.
  */
 
-import { Component, Fragment, Suspense, lazy, useContext, useState, type ReactNode } from "react";
+import {
+  Component,
+  Fragment,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { boundChartData } from "./charts/chartData";
+import type { ChartViewProps } from "./charts/ChartKit";
 import { type ComponentRenderProps, defineRegistry, useBoundProp } from "@json-render/react";
 import { shadcnComponents } from "@json-render/shadcn";
 import { genUiCatalog } from "@shared/genui/catalog";
@@ -100,9 +111,22 @@ function BlockedUrl({ url, kind }: { readonly url: string; readonly kind: string
 /**
  * The chart implementations load through a SECOND lazy boundary: a plain
  * GenUI block never fetches Recharts, only a block that actually contains a
- * chart does.
+ * chart does. Deliberately NOT React.lazy: a rejected lazy promise is cached
+ * forever, so Retry could never re-import a failed chunk. This loader clears
+ * its cached promise on failure (the `streamdownGenUI.tsx` pattern), so a
+ * retry really does fetch again.
  */
-const LazyChartKit = lazy(() => import("./charts/ChartKit"));
+type ChartViewComponent = ComponentType<ChartViewProps>;
+let chartKitPromise: Promise<ChartViewComponent> | null = null;
+function loadChartKit(): Promise<ChartViewComponent> {
+  chartKitPromise ??= import("./charts/ChartKit")
+    .then((module) => module.default)
+    .catch((cause: unknown) => {
+      chartKitPromise = null;
+      throw cause;
+    });
+  return chartKitPromise;
+}
 
 type ChartKind = "Bar" | "Line" | "Area" | "Pie";
 
@@ -153,29 +177,67 @@ function ChartBlock({
   readonly kind: ChartKind;
   readonly props: ChartPropsShape;
 }) {
-  const bounded = boundChartData(props.data, kind !== "Pie");
+  const bounded = useMemo(() => boundChartData(props.data, kind !== "Pie"), [props.data, kind]);
+  const [ChartView, setChartView] = useState<ChartViewComponent | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const lastAttempt = useRef(attempt);
+  useEffect(() => {
+    if (bounded === null) return;
+    // Retry bumps `attempt` to re-run this effect (and re-import); the ref
+    // read makes the dependency honest rather than decorative.
+    if (lastAttempt.current !== attempt) lastAttempt.current = attempt;
+    let alive = true;
+    loadChartKit()
+      .then((component) => {
+        if (alive) setChartView(() => component);
+      })
+      .catch((error: unknown) => {
+        if (!alive) return;
+        logger.error("genui", "genui.chart_load_failed", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+        setLoadFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [attempt, bounded]);
   if (bounded === null) {
     return <p className="text-muted-foreground my-1 text-xs">Chart data is empty or invalid.</p>;
   }
+  if (loadFailed) {
+    return (
+      <button
+        type="button"
+        className="text-muted-foreground hover:text-foreground text-xs underline"
+        onClick={() => {
+          setLoadFailed(false);
+          setAttempt((value) => value + 1);
+        }}
+      >
+        The chart could not be drawn - retry
+      </button>
+    );
+  }
+  if (ChartView === null) {
+    return (
+      <div
+        data-genui-chart-loading
+        className="bg-muted my-1 h-40 animate-pulse rounded-md"
+        aria-hidden="true"
+      />
+    );
+  }
   return (
     <ChartBoundary>
-      <Suspense
-        fallback={
-          <div
-            data-genui-chart-loading
-            className="bg-muted my-1 h-40 animate-pulse rounded-md"
-            aria-hidden="true"
-          />
-        }
-      >
-        <LazyChartKit
-          kind={kind}
-          data={bounded.data}
-          series={props.series ?? null}
-          height={props.height ?? null}
-          truncated={bounded.truncated}
-        />
-      </Suspense>
+      <ChartView
+        kind={kind}
+        data={bounded.data}
+        series={props.series ?? null}
+        height={props.height ?? null}
+        truncated={bounded.truncated}
+      />
     </ChartBoundary>
   );
 }

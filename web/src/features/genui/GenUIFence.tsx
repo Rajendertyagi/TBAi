@@ -852,7 +852,10 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
               {note.message}
             </p>
           ))}
-          {shownSubmitStatus.kind !== "idle" ? (
+          {/* Once confirmed, the receipt below replaces this line - showing
+              both stacked ("Added to conversation" + "Submitted: ...") is
+              the same fact twice. */}
+          {shownSubmitStatus.kind !== "idle" && !storeEntry.confirmed ? (
             <p
               data-genui-submit-status={shownSubmitStatus.kind}
               className={
