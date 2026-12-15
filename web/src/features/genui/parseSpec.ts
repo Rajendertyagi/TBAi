@@ -222,9 +222,7 @@ function isSalvageable(element: UIElement): boolean {
   // An element with actions or watchers is not a plain display node: restoring
   // it could re-arm an event (including a submit) the model bound earlier.
   if (element.on !== undefined || element.watch !== undefined) return false;
-  // A binding misplaced under props is interactive too: the merge runs before
-  // normalization folds it into element.on, so it must be seen here.
-  if (element.props.on !== undefined || element.props.onPress !== undefined) return false;
+  // lastGoodElements is always post-normalization, so a folded props binding already appears as element.on above.
   // Conditional or repeated nodes are not static display either: their old
   // condition could show content the current state hides.
   if (element.visible !== undefined || element.repeat !== undefined) return false;

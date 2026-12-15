@@ -3,6 +3,7 @@
  *
  * Owner: `web/src/features/genui/`. Pure and total: it never throws and never
  * mutates its input; every element in the result is a new object.
+ * Untouched binding records and nested params objects are shared by reference, not deep-copied.
  *
  * Models emit bindings in several near-miss shapes (a bare action-name
  * string, action params as siblings of `action`, bindings misplaced under
@@ -52,6 +53,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Assigns an own enumerable property without invoking the `__proto__` setter. */
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 function warnUnknownAction(action: string, where: string, warnings: GenUIDiagnostic[]): void {
   if (KNOWN_ACTIONS.has(action)) return;
   warnings.push({
@@ -83,7 +94,7 @@ function warnSteps(steps: unknown, where: string, warnings: GenUIDiagnostic[]): 
       warnConflict(where, "step is not an object; left untouched", warnings);
       continue;
     }
-    if (!("action" in step)) continue;
+    if (!Object.hasOwn(step, "action")) continue;
     const action = step.action;
     if (typeof action === "string") {
       warnUnknownAction(action, where, warnings);
@@ -143,7 +154,7 @@ function normalizeBinding(
     const siblings = Object.keys(value).filter(
       (key) => key !== "action" && !RESERVED_BINDING_KEYS.has(key),
     );
-    if ("params" in value) {
+    if (Object.hasOwn(value, "params")) {
       if (siblings.length > 0) {
         warnConflict(
           where,
@@ -156,11 +167,11 @@ function normalizeBinding(
     }
     if (siblings.length === 0) return { value: { ...value }, changed: false };
     const params: Record<string, unknown> = {};
-    for (const key of siblings) params[key] = value[key];
+    for (const key of siblings) setOwn(params, key, value[key]);
     const next: Record<string, unknown> = { action, params };
     for (const key of Object.keys(value)) {
       if (key !== "action" && key !== "params" && RESERVED_BINDING_KEYS.has(key)) {
-        next[key] = value[key];
+        setOwn(next, key, value[key]);
       }
     }
     return { value: next, changed: true };
@@ -185,7 +196,7 @@ function normalizeEventRecord(
         message: `Normalized binding in ${eventWhere}`,
       });
     }
-    next[event] = normalized.value;
+    setOwn(next, event, normalized.value);
   }
   return next;
 }
@@ -220,8 +231,8 @@ function normalizeElement(key: string, element: UIElement, warnings: GenUIDiagno
 
     if (isRecord(element.props)) {
       const nextProps: Record<string, unknown> = { ...element.props };
-      const hasPropsOn = "on" in nextProps;
-      const hasPropsOnPress = "onPress" in nextProps;
+      const hasPropsOn = Object.hasOwn(nextProps, "on");
+      const hasPropsOnPress = Object.hasOwn(nextProps, "onPress");
       const propsOn = nextProps.on;
       const propsOnPress = nextProps.onPress;
       // Misplaced bindings never survive in props, whatever happens below.
@@ -243,7 +254,7 @@ function normalizeElement(key: string, element: UIElement, warnings: GenUIDiagno
             if (isRecord(propsOn)) {
               for (const [event, binding] of Object.entries(propsOn)) {
                 const eventWhere = `${elementWhere} props.on "${event}"`;
-                if (event in target) {
+                if (Object.hasOwn(target, event)) {
                   warnConflict(
                     eventWhere,
                     "collides with an existing binding; discarded",
@@ -252,7 +263,7 @@ function normalizeElement(key: string, element: UIElement, warnings: GenUIDiagno
                   continue;
                 }
                 const normalized = normalizeBinding(binding, eventWhere, warnings, 0);
-                target[event] = normalized.value;
+                setOwn(target, event, normalized.value);
                 folded = true;
                 warnings.push({
                   code: "binding-normalized",
@@ -269,7 +280,7 @@ function normalizeElement(key: string, element: UIElement, warnings: GenUIDiagno
           }
           if (hasPropsOnPress && propsOnPress !== undefined) {
             const eventWhere = `${elementWhere} props.onPress`;
-            if ("press" in target) {
+            if (Object.hasOwn(target, "press")) {
               warnConflict(
                 eventWhere,
                 "collides with an existing press binding; discarded",
@@ -299,7 +310,11 @@ function normalizeElement(key: string, element: UIElement, warnings: GenUIDiagno
       code: "binding-conflict",
       message: `Element "${key}" could not be normalized; left untouched`,
     });
-    return { ...element };
+    try {
+      return { ...element };
+    } catch {
+      return element;
+    }
   }
 }
 
@@ -307,8 +322,9 @@ function normalizeElement(key: string, element: UIElement, warnings: GenUIDiagno
  * Folds every element's bindings into canonical form.
  *
  * @param elements The parsed element map (never mutated).
- * @returns New element objects plus one diagnostic per normalization,
- *   unknown action, or conflict. Never throws.
+ * @returns New element objects plus diagnostics. `binding-normalized` is
+ *   emitted once per event value whose shape changed, not per array entry.
+ *   Never throws.
  */
 export function normalizeBindings(elements: Record<string, UIElement>): {
   elements: Record<string, UIElement>;
@@ -323,15 +339,30 @@ export function normalizeBindings(elements: Record<string, UIElement>): {
     return { elements: {}, warnings };
   }
   const next: Record<string, UIElement> = {};
-  for (const [key, element] of Object.entries(elements)) {
+  let keys: string[];
+  try {
+    keys = Object.keys(elements);
+  } catch {
+    warnings.push({
+      code: "binding-conflict",
+      message: "Elements could not be enumerated; left untouched",
+    });
+    return { elements: next, warnings };
+  }
+  for (const key of keys) {
+    const before = warnings.length;
+    let element: UIElement | undefined;
+    let readOk = false;
     try {
-      next[key] = normalizeElement(key, element, warnings);
+      element = elements[key];
+      readOk = true;
+      setOwn(next, key, normalizeElement(key, element, warnings));
     } catch {
-      warnings.push({
-        code: "binding-conflict",
-        message: `Element "${key}" could not be normalized; left untouched`,
-      });
-      next[key] = element;
+      const message = `Element "${key}" could not be normalized; left untouched`;
+      if (!warnings.slice(before).some((warning) => warning.message === message)) {
+        warnings.push({ code: "binding-conflict", message });
+      }
+      if (readOk) setOwn(next, key, element as UIElement);
     }
   }
   return { elements: next, warnings };
