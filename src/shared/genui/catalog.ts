@@ -139,6 +139,10 @@ const CHART_PROPS = z.object({
   data: z.array(z.object({ label: z.string(), value: z.union([z.number(), z.string()]) })),
   series: z.string().nullish(),
   height: z.number().nullish(),
+  // Recharts-style hints: the renderer reads them when a row lacks
+  // label/value (declared so a model using them is not flagged unknown).
+  xKey: z.string().nullish(),
+  yKey: z.string().nullish(),
 });
 
 const tbaiComponentDefinitions = {
@@ -280,6 +284,48 @@ const catalogComponentDefinitions = {
 /** Every catalog definition, with TBAi examples where upstream has none. */
 export const genUiComponentDefinitions = catalogComponentDefinitions;
 
+// The app-owned actions. They never execute a tool: they append a normal
+// user message or touch the local environment, and the ordinary assistant
+// run decides what happens next.
+const GENUI_ACTIONS = {
+  submitResponse: {
+    params: SUBMIT_RESPONSE_PARAMS,
+    description:
+      "Send the completed form or decisions back to the chat as ONE ordinary user message. Never executes tools or commands.",
+  },
+  copyToClipboard: {
+    params: z.object({ text: z.string(), label: z.string().nullish() }),
+    description: "Copy a short text to the clipboard. Bind it to a Button press.",
+  },
+  openUrl: {
+    params: z.object({ url: z.string() }),
+    description:
+      "Open an https or mailto URL in the user's browser/mail app after the app's URL policy allows it. Bind it to a Button press - never to a watcher.",
+  },
+  showToast: {
+    params: z.object({
+      message: z.string(),
+      variant: z.enum(["info", "success", "warning", "error"]).nullish(),
+    }),
+    description: "Show a short toast message. Bind it to a Button press.",
+  },
+  downloadFile: {
+    params: z.object({
+      filename: z.string(),
+      content: z.string(),
+      mimeType: z.enum(["text/csv", "application/json", "text/plain"]).nullish(),
+    }),
+    description:
+      "Download a small generated text file (CSV, JSON or plain text). The payload is size-limited. Bind it to a Button press.",
+  },
+};
+
+/**
+ * The app-owned action names, so guidance can name them without a
+ * hand-maintained second list.
+ */
+export const GENUI_ACTION_NAMES: readonly string[] = Object.keys(GENUI_ACTIONS);
+
 /**
  * The one catalog: every standard shadcn definition.
  */
@@ -287,40 +333,7 @@ export const genUiCatalog = defineCatalog(schema, {
   components: {
     ...catalogComponentDefinitions,
   },
-  // The one app-owned action. It never executes a tool: it appends a normal
-  // user message, and the ordinary assistant run decides what happens next.
-  actions: {
-    submitResponse: {
-      params: SUBMIT_RESPONSE_PARAMS,
-      description:
-        "Send the completed form or decisions back to the chat as ONE ordinary user message. Never executes tools or commands.",
-    },
-    copyToClipboard: {
-      params: z.object({ text: z.string(), label: z.string().nullish() }),
-      description: "Copy a short text to the clipboard. Bind it to a Button press.",
-    },
-    openUrl: {
-      params: z.object({ url: z.string() }),
-      description:
-        "Open an https or mailto URL in the user's browser/mail app after the app's URL policy allows it. Bind it to a Button press - never to a watcher.",
-    },
-    showToast: {
-      params: z.object({
-        message: z.string(),
-        variant: z.enum(["info", "success", "warning", "error"]).nullish(),
-      }),
-      description: "Show a short toast message. Bind it to a Button press.",
-    },
-    downloadFile: {
-      params: z.object({
-        filename: z.string(),
-        content: z.string(),
-        mimeType: z.enum(["text/csv", "application/json", "text/plain"]).nullish(),
-      }),
-      description:
-        "Download a small generated text file (CSV, JSON or plain text). The payload is size-limited. Bind it to a Button press.",
-    },
-  },
+  actions: GENUI_ACTIONS,
 });
 
 /**

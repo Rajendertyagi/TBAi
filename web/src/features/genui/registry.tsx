@@ -165,8 +165,10 @@ class ChartBoundary extends Component<
 
 interface ChartPropsShape {
   readonly data: unknown;
-  readonly series?: string | null;
+  readonly series?: unknown;
   readonly height?: number | null;
+  readonly xKey?: unknown;
+  readonly yKey?: unknown;
 }
 
 /** Bounds the data, then mounts the lazily imported chart module. */
@@ -178,8 +180,13 @@ function ChartBlock({
   readonly props: ChartPropsShape;
 }) {
   const bounded = useMemo(
-    () => boundChartData(props.data, kind !== "PieChart"),
-    [props.data, kind],
+    () =>
+      boundChartData(props.data, kind !== "PieChart", {
+        xKey: props.xKey,
+        yKey: props.yKey,
+        series: props.series,
+      }),
+    [props.data, kind, props.xKey, props.yKey, props.series],
   );
   const [ChartView, setChartView] = useState<ChartViewComponent | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -237,7 +244,7 @@ function ChartBlock({
       <ChartView
         kind={kind}
         data={bounded.data}
-        series={props.series ?? null}
+        series={typeof props.series === "string" ? props.series : null}
         height={props.height ?? null}
         truncated={bounded.truncated}
       />

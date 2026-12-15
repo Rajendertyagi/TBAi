@@ -25,6 +25,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { assembleContext } from "@/context/index.ts";
 import { DEFAULT_COMPACTION_POLICY } from "@/context/compaction/index.ts";
 import type { CompactionRecord } from "@/context/compaction/index.ts";
+import { GENUI_COMPACT_INSTRUCTIONS } from "../../../src/shared/genui/prompt";
 import type { ProviderConfig } from "@/types";
 
 /**
@@ -135,7 +136,10 @@ function approvalPaused(id: string, toolCallId: string, approvalId: string): UIM
  */
 function oversizedConversation(): UIMessage[] {
   const messages: UIMessage[] = [];
-  const filler = "context filler text that costs real tokens. ".repeat(90);
+  // 88, not 90: Tier-1 GenUI guidance added ~450 tokens to every request, which
+  // pushed the original fixture past the hard ceiling where a withheld compaction
+  // is still accepted. The size is re-measured so the policy case stays exercised.
+  const filler = "context filler text that costs real tokens. ".repeat(88);
   for (let i = 0; i < 20; i += 1) {
     messages.push(user(`u${i}`, `question ${i} ${filler}`));
     messages.push(toolTurn(`a${i}`, `tc${i}`));
@@ -469,7 +473,11 @@ describe("compaction never removes what the turn still needs", () => {
     // Layer A is never a message, so compaction cannot reach it by construction.
     const harness = seamHarness();
     const result = await harness.assemble(oversizedConversation());
-    expect(result.context.layerA.text).toBe("SYSTEM RULES THAT MUST SURVIVE");
+    // Tier-1 GenUI guidance rides in Layer A on every turn; the system prompt
+    // leads and nothing reaches the message array.
+    expect(result.context.layerA.text).toBe(
+      `SYSTEM RULES THAT MUST SURVIVE\n\n${GENUI_COMPACT_INSTRUCTIONS}`,
+    );
     expect(JSON.stringify(result.context.layerC.messages)).not.toContain(
       "SYSTEM RULES THAT MUST SURVIVE",
     );
@@ -773,8 +781,11 @@ describe("a stored compaction stays applicable across reloads and growth", () =>
     expect(first.context.provenance.compaction?.applied).toBe(true);
     expect(store.rows.get("conv-seam-test")?.generation).toBe(1);
 
-    // Same conversation: below the release fraction, so the latch clears.
-    await assembleWithStore(base, store);
+    // A conversation genuinely BELOW the release fraction clears the latch
+    // (its documented condition). Tier-1 GenUI guidance now rides in Layer A on
+    // every turn, which at this window keeps `base` above the release line, so
+    // the release is proven with a small conversation instead of tuned sizes.
+    await assembleWithStore(growingConversation(3, 10), store);
     expect(store.rows.get("conv-seam-test")?.latched).toBe(false);
 
     // Grown past the trigger again — measured to reach generation 2.

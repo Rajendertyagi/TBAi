@@ -57,7 +57,7 @@ import { mcpManager } from "../services/mcp/manager";
 import { prepareModelMessages } from "../lib/model-messages";
 import { pruneStaleMessages } from "../lib/prune-messages";
 import { logger } from "../lib/logger";
-import { GENUI_INSTRUCTIONS } from "../shared/genui/prompt";
+import { GENUI_COMPACT_INSTRUCTIONS, GENUI_INSTRUCTIONS } from "../shared/genui/prompt";
 import { computeBudget, decideBudget, budgetDiagnostics } from "./budget";
 import { identifyCurrentTurn, reconcileWithStoredHistory } from "./divergence";
 import {
@@ -118,24 +118,28 @@ export interface AssembleContextResult {
 }
 
 /**
- * Layer A text for a turn: the conversation's system prompt, plus the GenUI
- * catalog guidance when the reader opted in.
+ * Layer A text for a turn: the conversation's system prompt, plus GenUI
+ * guidance.
+ *
+ * Two tiers: the ~1 KB compact cheat sheet is ALWAYS included, so natural
+ * prompts work without hunting for a toggle; the "Full GenUI catalog"
+ * toggle (`genui: true`) swaps in the complete 43-component guidance
+ * instead (never both - the full prompt contains the everyday list).
  *
  * This is the ONE composition point for that guidance. It is not a second
  * instructions path - the result still feeds the single `instructions:`
- * literal in {@link buildInstructionsLayer} - and it is never applied unless
- * the request asked for it, so ordinary turns pay no catalog tokens.
+ * literal in {@link buildInstructionsLayer}.
  *
  * @param systemPrompt The conversation's system prompt, if any.
- * @param genui The per-request GenUI flag.
- * @returns The Layer A text, or undefined when both are absent.
+ * @param genui The per-request "full catalog" flag.
+ * @returns The Layer A text.
  */
 export function composeLayerAInstructions(
   systemPrompt: string | undefined,
   genui: boolean | undefined,
 ): string | undefined {
-  if (genui !== true) return systemPrompt;
-  return systemPrompt ? `${systemPrompt}\n\n${GENUI_INSTRUCTIONS}` : GENUI_INSTRUCTIONS;
+  const guidance = genui === true ? GENUI_INSTRUCTIONS : GENUI_COMPACT_INSTRUCTIONS;
+  return systemPrompt ? `${systemPrompt}\n\n${guidance}` : guidance;
 }
 
 /**

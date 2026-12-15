@@ -138,8 +138,13 @@ async function assemble(
 
 describe("F-A: the assistant-text-only over-budget conversation", () => {
   it("REJECTS it — before the fix this shipped 61% over budget", async () => {
+    // 78 000 chars, not the original 80 000: Tier-1 GenUI guidance now rides
+    // in Layer A on every turn (+~450 tokens), which pushed the dense-end
+    // estimate past the budget and made this conversation confidently over
+    // instead of uncertain. The preconditions below are what make this the
+    // original defect scenario, so the fixture is sized to keep them true.
     const usable = usableBudget(SMALL_WINDOW);
-    const result = await assemble([...assistantText(80_000), question()], SMALL_WINDOW);
+    const result = await assemble([...assistantText(78_000), question()], SMALL_WINDOW);
     const { estimate, decision, reduction } = result.context.provenance;
 
     // The preconditions that made this a defect, asserted so a future estimator

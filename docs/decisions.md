@@ -9463,6 +9463,38 @@ Reset State, or when the message is removed. If a future feature lets one
 conversation render the same message in both modes, this key must be
 revisited (a content-derived block key would be needed).
 
+## ADR: two-tier GenUI guidance delivery (2026-12-15)
+
+**Supersedes** the on-demand-only guidance decision for the everyday case.
+
+**Decision.** Guidance ships in two tiers. Tier 1 is `GENUI_COMPACT_INSTRUCTIONS`
+(~1.85 KB, built from the catalog definitions and pinned ≤2 KB by test): the
+fence format, the everyday components with their real prop names, the five
+app actions and the form/directive basics. It is ALWAYS included on GenUI-
+capable turns in Direct (Layer A) and provisioned to the managed OpenCode
+server. Tier 2 is the full ~29 KB `GENUI_INSTRUCTIONS`, enabled by the Direct
+toggle (now labelled "Full GenUI catalog") or read on demand from the `genui`
+skill.
+
+**Why.** Natural prompts failed whenever the model never loaded the skill
+(live evidence: OpenCode guessed a non-existent `Rechart` component with
+Recharts-shaped props). Always-on compact guidance costs ~450 tokens a turn
+instead of ~7k for the full catalog, and makes ordinary chart/form requests
+work out of the box in every workspace folder.
+
+**OpenCode delivery.** TBAi provisions the generated files under
+`DATA_DIR/opencode-genui` and MERGES them into `OPENCODE_CONFIG_CONTENT`
+(`instructions` + `skills.paths`, concatenated without duplicates) in the
+managed child's environment. A pre-existing value is never overwritten: an
+unparseable one is left verbatim and logged. Verified with
+`opencode debug config` that env-content entries load alongside the user's
+own config sources.
+
+**Consequences.** Every GenUI-capable turn carries Tier-1 tokens (the
+accepted cost). The toggle no longer gates all guidance, only the full
+catalog. Chart rows written in Recharts shapes (`{day, messages}` with
+`xKey`/`yKey`) are normalized at render instead of being rejected.
+
 ## ADR: GenUI directives wiring (2026-12-15)
 
 **Decision.** Wire `@json-render/directives` `standardDirectives` (exact pin

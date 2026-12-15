@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { assembleContext, buildToolLayer, classifyDivergence } from "@/context/index.ts";
+import { GENUI_COMPACT_INSTRUCTIONS } from "../../../src/shared/genui/prompt";
 import type { UIMessage } from "ai";
 import type { ProviderConfig } from "@/types";
 
@@ -70,17 +71,20 @@ async function assemble(
 describe("the seam produces three distinct layers", () => {
   it("keeps Layer A as its own field, separate from messages", async () => {
     const result = await assemble([user("u1", "hi")], { systemPrompt: "SYSTEM RULES" });
-    expect(result.context.layerA.text).toBe("SYSTEM RULES");
+    // Tier-1 GenUI guidance rides in Layer A on every turn; the system prompt
+    // leads it.
+    expect(result.context.layerA.text).toBe(`SYSTEM RULES\n\n${GENUI_COMPACT_INSTRUCTIONS}`);
     // A is NOT a message in C.
     const serializedC = JSON.stringify(result.context.layerC.messages);
     expect(serializedC).not.toContain("SYSTEM RULES");
   });
 
-  it("reports Layer A as absent rather than inventing an empty instruction", async () => {
-    // Phase 1: systemPrompt was NULL for every conversation in the audit install.
+  it("carries the Tier-1 GenUI guidance even when no system prompt is set", async () => {
+    // Phase 1: systemPrompt was NULL for every conversation in the audit
+    // install. Tier-1 guidance is now always present, so Layer A is never
+    // empty on this path - and it is exactly the compact text, not padding.
     const result = await assemble([user("u1", "hi")]);
-    expect(result.context.layerA.source).toBe("absent");
-    expect(result.context.layerA.text).toBeUndefined();
+    expect(result.context.layerA.text).toBe(GENUI_COMPACT_INSTRUCTIONS);
   });
 
   it("keeps Layer B out of the message array", async () => {

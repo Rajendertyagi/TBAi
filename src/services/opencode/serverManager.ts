@@ -45,6 +45,7 @@ import {
   type ManagedChildStopProvider,
   type OpenCodeShutdownResult,
 } from "./connectionState";
+import { genuiProvisioningEnv } from "./genuiProvisioning";
 /** Appends a chunk to a bounded tail buffer, keeping only the last `maxBytes`. Pure. */
 export function appendTail(tail: string, chunk: string, maxBytes: number): string {
   const next = tail + chunk;
@@ -780,6 +781,9 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const profileEnv = {
       [this.config.registrationStateHomeEnvVar]: managedProfileStateHomeDir(this.config),
     };
+    // GenUI guidance for EVERY workspace folder: files provisioned into
+    // TBAi's data dir, delivered through a MERGED OPENCODE_CONFIG_CONTENT.
+    const genuiEnv = genuiProvisioningEnv();
     const argv = buildOpenCodeServeArgs(resolvedBinary, this.config);
     const commandLine = argv.map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" ");
 
@@ -789,7 +793,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
         cwd: this.config.serverHomeDir,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, ...profileEnv },
+        env: { ...process.env, ...profileEnv, ...genuiEnv },
         detached: true,
       });
       return child;
@@ -798,7 +802,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const result = spawnSuspendedIntoJob({
       commandLine,
       cwd: this.config.serverHomeDir,
-      env: { ...process.env, ...profileEnv } as Record<string, string>,
+      env: { ...process.env, ...profileEnv, ...genuiEnv } as Record<string, string>,
     });
 
     // Adapt to Subprocess-like shape.

@@ -8,7 +8,14 @@
  */
 
 import { standardDirectives } from "@json-render/directives";
-import { GENUI_FENCE_LANGUAGES, genUiCatalog, genUiComponentPropNames } from "./catalog";
+import {
+  GENUI_ACTION_NAMES,
+  GENUI_FENCE_LANGUAGES,
+  genUiCatalog,
+  genUiComponentDefinitions,
+  genUiComponentPropNames,
+  propNamesOf,
+} from "./catalog";
 
 /** The rules TBAi adds on top of the catalog's own component descriptions. */
 export const GENUI_CUSTOM_RULES: readonly string[] = [
@@ -22,6 +29,78 @@ export const GENUI_CUSTOM_RULES: readonly string[] = [
   "Do not repeat the same information in both prose and the generated UI unless useful.",
   "Prefer structured props (gap, align, variant) over invented className utilities.",
 ];
+
+/**
+ * The everyday components Tier 1 covers. Everything else is "read the full
+ * skill" - the catalog reference remains the complete vocabulary.
+ */
+const COMPACT_COMPONENT_NAMES: readonly string[] = [
+  "Card",
+  "Stack",
+  "Grid",
+  "Heading",
+  "Text",
+  "Table",
+  "Badge",
+  "Metric",
+  "ChoiceCard",
+  "CodeSnippet",
+  "BarChart",
+  "LineChart",
+  "AreaChart",
+  "PieChart",
+  "Button",
+];
+
+/** First sentence of a catalog description, cut to a budget. */
+function shortDescription(description: unknown, maxChars: number): string {
+  if (typeof description !== "string") return "";
+  const firstSentence = description.split(/(?<=\.)\s/)[0] ?? description;
+  return firstSentence.length > maxChars
+    ? `${firstSentence.slice(0, maxChars - 1)}…`
+    : firstSentence;
+}
+
+/**
+ * Builds one `- Name (props): description` line per component, read from the
+ * SAME catalog definitions the full prompt and the renderer use, so the
+ * compact guidance cannot drift from the vocabulary.
+ */
+function compactComponentLines(names: readonly string[], descriptionChars: number): string[] {
+  const definitions: Record<string, unknown> = genUiComponentDefinitions;
+  return names.flatMap((name) => {
+    const definition = definitions[name] as
+      | { readonly props?: unknown; readonly description?: unknown }
+      | undefined;
+    if (definition === undefined) return [];
+    const props = propNamesOf(definition).join(", ");
+    const description = shortDescription(
+      "description" in definition ? definition.description : "",
+      descriptionChars,
+    );
+    return [
+      `- ${name}${props === "" ? "" : ` (${props})`}${description === "" ? "" : `: ${description}`}`,
+    ];
+  });
+}
+
+/**
+ * Tier-1 guidance: a ~1 KB cheat sheet delivered on every GenUI-capable
+ * turn, so natural prompts work without loading the full catalog. Tier 2 is
+ * {@link GENUI_INSTRUCTIONS}, read on demand for rare components.
+ *
+ * Built from the catalog definitions and the fence languages - the only
+ * hand-written text is the framing sentences.
+ */
+export const GENUI_COMPACT_INSTRUCTIONS: string = [
+  `GenUI: when a UI block materially improves the answer, end with ONE ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence of JSONL patches; otherwise answer in prose only.`,
+  'Fence format: {"op":"add","path":"/root","value":"main"}, then /elements/<key> lines ({"type","props","children"}), then /state for form defaults.',
+  "Components (props):",
+  ...compactComponentLines(COMPACT_COMPONENT_NAMES, 64),
+  `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.join(", ")}.`,
+  "Forms: $bindState on input values; directives such as $format/$math/$count inside string props.",
+  "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...) read the full GenUI skill at references/catalog.md.",
+].join("\n");
 
 /**
  * The full guidance string for a GenUI-enabled turn.

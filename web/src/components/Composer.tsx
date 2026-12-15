@@ -56,11 +56,12 @@ import { ModelChip, ThinkingChip } from "./composer/DirectChips";
 import { ComposerAlerts } from "./composer/ComposerAlerts";
 
 /**
- * Visible ON state for the GenUI toggle.
+ * Visible ON state for the "Full GenUI catalog" toggle.
  *
- * ON injects the ~25.5 KB (~6.5-7k token) catalog guidance into EVERY Direct
- * turn, so the active state must be visible in the composer bar - and one
- * click turns it off without reopening the paperclip menu.
+ * The ~1 KB Tier-1 cheat sheet is always sent; this toggle adds the full
+ * ~25.5 KB catalog guidance on top of the everyday list, so the active state
+ * must be visible in the composer bar - and one click turns it off without
+ * reopening the paperclip menu.
  */
 /** Exported for the DOM suite: the visible ON state of the GenUI toggle. */
 export function GenUiChip({ conversationId }: { conversationId: string | null }) {
@@ -75,10 +76,10 @@ export function GenUiChip({ conversationId }: { conversationId: string | null })
       onClick={() => toggle(conversationId)}
       aria-pressed={true}
       data-genui-chip=""
-      title="Adds the component catalog to this conversation's system prompt"
+      title="Adds the full component catalog to this conversation's system prompt"
       className="text-muted-foreground hover:text-foreground border-border/60 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
     >
-      GenUI guidance (this chat) <span aria-hidden="true">×</span>
+      Full GenUI catalog (this chat) <span aria-hidden="true">×</span>
     </button>
   );
 }
@@ -125,13 +126,13 @@ function AttachDropdown({
           <span>{composerConfig.copy.addGithub}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {/* On-demand GenUI guidance: nothing is sent while this is off. */}
+        {/* The everyday cheat sheet is always sent; this adds the FULL catalog. */}
         {showGenUi ? (
           <DropdownMenuItem
             onSelect={() => toggleGenUi(conversationId)}
             aria-checked={genUiEnabled}
           >
-            <span>GenUI guidance (this chat): {genUiEnabled ? "On" : "Off"}</span>
+            <span>Full GenUI catalog (this chat): {genUiEnabled ? "On" : "Off"}</span>
           </DropdownMenuItem>
         ) : null}
       </DropdownMenuContent>

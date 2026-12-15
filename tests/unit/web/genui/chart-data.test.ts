@@ -49,6 +49,55 @@ describe("boundChartData", () => {
     expect(boundChartData([{ label: "neg", value: -1 }], false)).toBeNull();
   });
 
+  it("normalizes Recharts-shaped rows via xKey/yKey", () => {
+    const raw = [
+      { day: "Mon", messages: 40 },
+      { day: "Tue", messages: "65" },
+    ];
+    const bounded = boundChartData(raw, true, { xKey: "day", yKey: "messages" });
+    expect(bounded?.data).toEqual([
+      { label: "Mon", value: 40 },
+      { label: "Tue", value: 65 },
+    ]);
+    expect(bounded?.truncated).toBe(false);
+  });
+
+  it("reads series[0].key as the value key", () => {
+    const raw = [{ day: "Mon", messages: 40 }];
+    expect(boundChartData(raw, true, { xKey: "day", series: [{ key: "messages" }] })?.data).toEqual(
+      [{ label: "Mon", value: 40 }],
+    );
+  });
+
+  it("falls back to one string + one numeric field without hints", () => {
+    const raw = [
+      { day: "Mon", messages: 40 },
+      { day: "Tue", messages: 65 },
+    ];
+    expect(boundChartData(raw)?.data).toEqual([
+      { label: "Mon", value: 40 },
+      { label: "Tue", value: 65 },
+    ]);
+    // Two numeric fields is ambiguous: refused, not guessed.
+    expect(boundChartData([{ day: "Mon", a: 1, b: 2 }])).toBeNull();
+  });
+
+  it("keeps the canonical shape first and the caps intact", () => {
+    const raw = [
+      { label: "A", value: 1 },
+      { day: "B", messages: 2 },
+    ];
+    expect(boundChartData(raw, true, { xKey: "day", yKey: "messages" })?.data).toEqual([
+      { label: "A", value: 1 },
+      { label: "B", value: 2 },
+    ]);
+    const many = Array.from({ length: GENUI_MAX_CHART_POINTS + 5 }, (_, index) => ({
+      day: `d${index}`,
+      messages: index,
+    }));
+    expect(boundChartData(many)?.data).toHaveLength(GENUI_MAX_CHART_POINTS);
+  });
+
   it("returns null when nothing is usable", () => {
     expect(boundChartData("nope")).toBeNull();
     expect(boundChartData([{ label: "x", value: Number.NaN }])).toBeNull();
