@@ -164,6 +164,21 @@ const ZOOM_OUT_FACTOR = 0.8;
 /** Filename for the SVG download control. */
 const DIAGRAM_DOWNLOAD_FILENAME = "diagram.svg";
 
+/**
+ * One-line summary for a deterministic engine failure, or null when the raw
+ * message is all we have. The Gantt crash (mermaid#8123/#8188) is a mermaid
+ * bug on metadata-shifted task lines - the hint names the two real triggers.
+ */
+export function mermaidErrorHint(message: string, source: string): string | null {
+  if (/reading 'type'/.test(message) && source.trimStart().startsWith("gantt")) {
+    return "This Gantt chart uses unsupported Mermaid syntax. Task names cannot contain ':', and extra comma fields such as '%' are not supported.";
+  }
+  if (/parse|syntax|expecting|invalid/i.test(message)) {
+    return "This diagram uses invalid Mermaid syntax.";
+  }
+  return null;
+}
+
 /** Serializes engine renders; a rejection never poisons the queue. */
 let renderQueue: Promise<unknown> = Promise.resolve();
 
@@ -198,7 +213,7 @@ let colorProbe: HTMLElement | null = null;
  * poisoning the whole render.
  */
 function normalizeColorValue(value: string): string {
-  if (typeof document === "undefined") return value;
+  if (typeof document === "undefined") return "";
   if (!colorProbe?.isConnected) {
     colorProbe = document.createElement("span");
     colorProbe.setAttribute("aria-hidden", "true");
@@ -208,7 +223,24 @@ function normalizeColorValue(value: string): string {
   colorProbe.style.color = "";
   colorProbe.style.color = value;
   if (!colorProbe.style.color) return "";
-  return getComputedStyle(colorProbe).color || colorProbe.style.color;
+  const computed = (getComputedStyle(colorProbe).color || colorProbe.style.color).trim();
+  // Opaque colors become #rrggbb (mermaid's color derivation is happiest with
+  // hex); translucent ones stay rgba() so alpha is never dropped. Anything
+  // that is not rgb()/rgba() - e.g. an unconverted oklch() - is dropped by the
+  // caller rather than poisoning a whole diagram.
+  const match = /^rgba?\(([^)]+)\)$/.exec(computed);
+  if (!match) return "";
+  const channels = (match[1] ?? "").split(/[,/\s]+/).filter((part) => part !== "");
+  const [red, green, blue, alphaText] = channels;
+  const alpha = alphaText === undefined ? 1 : Number(alphaText);
+  const rgb = [Number(red), Number(green), Number(blue)];
+  if (!rgb.every((channel) => Number.isFinite(channel)) || !Number.isFinite(alpha)) return "";
+  const [r, g, b] = rgb as [number, number, number];
+  if (alpha >= 1) {
+    const hex = (channel: number) => Math.round(channel).toString(16).padStart(2, "0");
+    return `#${hex(r)}${hex(g)}${hex(b)}`;
+  }
+  return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${alpha})`;
 }
 
 export function buildMermaidConfig(
@@ -216,21 +248,52 @@ export function buildMermaidConfig(
   readVar: (name: string) => string,
 ): MermaidConfig {
   const themeVariables: Record<string, string> = {};
+  // `base` is the one theme that reliably honors themeVariables; the mapping
+  // below therefore drives EVERY diagram, not just Gantt.
+  //
+  // Gantt bars deliberately use ONE contrast-safe pairing: muted fills with
+  // foreground text (mermaid's per-state text variables are undocumented, so
+  // the readable pairing is fixed rather than guessed), while the state is
+  // carried by the semantic BORDER colors. Colorful fills may be promoted
+  // later only together with a paired text color, decided by measured
+  // contrast in the live app.
   const mappings: Array<[string, string]> = [
     ["background", "--background"],
+    ["mainBkg", "--card"],
     ["primaryColor", "--muted"],
+    ["secondaryColor", "--card"],
+    ["tertiaryColor", "--muted"],
     ["primaryTextColor", "--foreground"],
+    ["textColor", "--foreground"],
+    ["primaryBorderColor", "--border"],
     ["lineColor", "--muted-foreground"],
-    ["tertiaryColor", "--card"],
+    ["sectionBkgColor", "--muted"],
+    ["altSectionBkgColor", "--background"],
+    ["sectionBkgColor2", "--card"],
+    ["gridColor", "--border"],
+    ["todayLineColor", "--link"],
+    ["taskBkgColor", "--muted"],
+    ["taskBorderColor", "--border"],
+    ["activeTaskBkgColor", "--muted"],
+    ["activeTaskBorderColor", "--primary"],
+    ["doneTaskBkgColor", "--muted"],
+    ["doneTaskBorderColor", "--success"],
+    ["critBkgColor", "--muted"],
+    ["critBorderColor", "--destructive"],
+    ["taskTextColor", "--foreground"],
+    ["taskTextOutsideColor", "--foreground"],
+    ["taskTextLightColor", "--foreground"],
+    ["taskTextDarkColor", "--foreground"],
   ];
   for (const [key, varName] of mappings) {
     const raw = readVar(varName).trim();
     if (!raw) continue;
     const normalized = normalizeColorValue(raw).trim();
-    if (normalized && !normalized.startsWith("oklch(")) {
-      themeVariables[key] = normalized;
-    }
+    if (normalized) themeVariables[key] = normalized;
   }
+  // Base-theme derivation flag; `themeVariables` is untyped in MermaidConfig,
+  // so it is also carried there for the derivation engine.
+  themeVariables.darkMode = effectiveDark ? "true" : "false";
   return {
     startOnLoad: false,
     securityLevel: "strict",
@@ -240,7 +303,20 @@ export function buildMermaidConfig(
     // Mermaid's `secure` list, so a diagram cannot raise them either.
     maxTextSize: MERMAID_MAX_CHARS,
     maxEdges: MERMAID_MAX_EDGES,
-    theme: effectiveDark ? "dark" : "default",
+    theme: "base",
+    darkMode: effectiveDark,
+    // Readable Gantt defaults. useMaxWidth false keeps the SVG at its natural
+    // width so the host scroller (not a hard shrink) handles wide charts.
+    gantt: {
+      useMaxWidth: false,
+      barHeight: 28,
+      barGap: 6,
+      topPadding: 50,
+      leftPadding: 110,
+      fontSize: 13,
+      sectionFontSize: 13,
+      titleTopMargin: 20,
+    },
     fontFamily: readVar("--font-sans").trim() || "monospace",
     themeVariables,
   };
@@ -500,6 +576,9 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   }
 
   if (error) {
+    // A deterministic engine crash gets a human summary; the raw message stays
+    // one line below (and unclassified errors keep the current single line).
+    const hint = mermaidErrorHint(error, code);
     return (
       <div
         ref={hostRef}
@@ -507,8 +586,9 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
         className="aui-mermaid-error border-border/50 bg-muted/30 rounded-b-xl border border-t-0 p-3.5"
       >
         <p role="alert" className="text-destructive text-sm">
-          {error}
+          {hint ?? error}
         </p>
+        {hint !== null ? <p className="text-muted-foreground mt-1 text-xs">{error}</p> : null}
         <button
           type="button"
           className="mt-2 text-sm underline underline-offset-2"
@@ -833,7 +913,10 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
       >
         <div
           data-slot="mermaid-diagram-scale"
-          className="[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+          // No max-width clamp: a natural-width SVG (gantt useMaxWidth false)
+          // must stay wide and scroll in the host instead of shrinking to an
+          // unreadable size. Default diagrams already emit width: 100%.
+          className="[&_svg]:mx-auto [&_svg]:h-auto"
           style={{ width: `${transform.scale * 100}%` }}
           // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
           dangerouslySetInnerHTML={{ __html: svg }}

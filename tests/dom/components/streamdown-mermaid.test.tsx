@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   buildMermaidConfig,
   clearMermaidSvgCache,
+  mermaidErrorHint,
   MermaidRendererInner,
 } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
 import { MERMAID_MAX_CHARS, MERMAID_MAX_EDGES } from "@web/config/markdown.ts";
@@ -286,7 +287,62 @@ describe("buildMermaidConfig color normalization", () => {
     // the probe converts oklch to rgb); engines that cannot normalize
     // drop the variable instead of poisoning the render. Either way
     // mermaid never sees oklch().
-    expect(bg === undefined || /^rgba?\(/.test(bg)).toBe(true);
+    expect(bg === undefined || /^(#[0-9a-f]{6}|rgba?\()/.test(bg)).toBe(true);
+  });
+
+  it("converts opaque colors to hex and keeps translucent ones as rgba", () => {
+    const opaque = buildMermaidConfig(false, (name) =>
+      name === "--background" ? "rgb(255, 0, 0)" : "",
+    );
+    expect(opaque.themeVariables?.background).toBe("#ff0000");
+    const translucent = buildMermaidConfig(false, (name) =>
+      name === "--background" ? "rgba(255, 0, 0, 0.5)" : "",
+    );
+    // Alpha is preserved, never dropped to an opaque hex.
+    expect(translucent.themeVariables?.background).toBe("rgba(255, 0, 0, 0.5)");
+  });
+
+  it("uses the base theme with darkMode in both places", () => {
+    const light = buildMermaidConfig(false, () => "");
+    expect(light.theme).toBe("base");
+    expect(light.darkMode).toBe(false);
+    expect(light.themeVariables?.darkMode).toBe("false");
+    const dark = buildMermaidConfig(true, () => "");
+    expect(dark.theme).toBe("base");
+    expect(dark.darkMode).toBe(true);
+    expect(dark.themeVariables?.darkMode).toBe("true");
+  });
+
+  it("does not clamp the inline SVG width (wide Gantt must scroll)", async () => {
+    const fake = immediatePlugin();
+    const { container } = await mount(
+      renderer("gantt\n  title Plan\n  Task :a1, 2025-01-01, 3d", false, async () => fake.plugin),
+    );
+    expect(
+      await waitFor(() => container.querySelector('[data-slot="mermaid-diagram-scale"]') !== null),
+    ).toBe(true);
+    const scale = container.querySelector('[data-slot="mermaid-diagram-scale"]');
+    // jsdom cannot measure overflow; what it CAN prove is that the scale
+    // container no longer carries the max-width clamp that defeats
+    // useMaxWidth:false. Real horizontal scrolling is checked live.
+    expect(scale?.className).not.toContain("max-w-full");
+  }, 30000);
+
+  it("pins the readable gantt layout config", () => {
+    const config = buildMermaidConfig(false, () => "");
+    expect(config.gantt?.useMaxWidth).toBe(false);
+    expect(config.gantt?.barHeight).toBe(28);
+    expect(config.gantt?.leftPadding).toBe(110);
+    expect(config.gantt?.fontSize).toBe(13);
+  });
+
+  it("classifies the known Gantt crash but not unrelated errors", () => {
+    const ganttCrash = "Cannot read properties of undefined (reading 'type')";
+    expect(mermaidErrorHint(ganttCrash, "gantt\n  title x")).toContain("Gantt");
+    // Same message outside a gantt source: no Gantt hint.
+    expect(mermaidErrorHint(ganttCrash, "flowchart TD\n A-->B")).toBeNull();
+    expect(mermaidErrorHint("Parse error on line 3", "graph TD")).toContain("invalid");
+    expect(mermaidErrorHint("boom", "graph TD")).toBeNull();
   });
 
   it("drops unknown color values instead of passing them through", () => {
@@ -304,7 +360,8 @@ describe("mermaid renderer Phase 4 behavior", () => {
     try {
       await mount(renderer("graph TD; A-->B;", false, loadPlugin));
       expect(await waitFor(() => fake.configs.length >= 1)).toBe(true);
-      expect(fake.configs[0]?.theme).toBe("default");
+      expect(fake.configs[0]?.theme).toBe("base");
+      expect(fake.configs[0]?.darkMode).toBe(false);
       expect(fake.configs[0]?.securityLevel).toBe("strict");
       expect(fake.configs[0]?.suppressErrorRendering).toBe(true);
       expect(fake.configs[0]?.startOnLoad).toBe(false);
@@ -312,7 +369,8 @@ describe("mermaid renderer Phase 4 behavior", () => {
       await act(async () => {
         document.documentElement.classList.add("dark");
       });
-      expect(await waitFor(() => fake.configs.some((c) => c.theme === "dark"))).toBe(true);
+      // The theme is always "base"; the dark flip shows through darkMode.
+      expect(await waitFor(() => fake.configs.some((c) => c.darkMode === true))).toBe(true);
     } finally {
       document.documentElement.classList.remove("dark");
     }
