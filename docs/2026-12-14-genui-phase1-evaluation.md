@@ -49,6 +49,43 @@ prompt 6. No truncation or warning was observed in the fenced replies.
   so this evaluation could not test them; the settings-tabs prompt hit the only
   empty reply and should be re-run.
 
+## Multi-run pass (2026-12-16, first real evidence)
+
+3 runs x 10 prompts x 2 variants through `/api/chat` on `agnes-3.0-flash`,
+scored by the production parser (caps and known types). **Caveat: the original
+prompt texts were not retained (their temp folder was cleaned), so these
+prompts are RECONSTRUCTED from the table above** - same intents, not the same
+words. Variants: "tier1" = no genui flag (the compact always-on guidance,
+Direct's default since the two-tier change); "full" = `genui: true` (the whole
+catalog prompt).
+
+| Variant | Runs | Fence | Ready | Warnings | Unknown-type | Dropped |
+|---|---:|---:|---:|---:|---:|---:|
+| tier1 (compact) | 30 | 19 | 18 | 13 | 3 | 4 |
+| full (toggle on) | 30 | 28 | 28 | 0 | 0 | 7 |
+
+Per prompt (fence/3): tier1 failed entirely on prompts 3, 7, 8 and 10, was
+2/3 on 1, 2 and 5, and only prompt 8 stayed at 0/3; the 13 warnings and 3
+unknown types all came from prompt 4 (signup form). Full was 3/3 everywhere
+except 2 and 7 (2/3 each), with zero warnings and zero unknown types.
+
+Reading, honestly:
+
+- **The full catalog prompt is markedly more reliable with this model**:
+  93% vs 63% fence rate, and it eliminated every vocabulary warning. The
+  earlier "focused catalog" A/B asked a different question (catalog size);
+  this one compares the two tiers we now ship.
+- **Tier 1 is a floor, not a replacement.** It is what makes plain prompts
+  work at all without a toggle, but four of ten prompts produced no fence at
+  all in three runs - so the "Full GenUI catalog" toggle remains the reliable
+  path for rich requests, and the ADR should not claim Tier 1 alone suffices.
+- **No `GENUI_CUSTOM_RULES` change is justified by this**: the tier1 misses
+  are mostly "no fence at all", not wrong wording - the model chose not to
+  emit UI. That is the "UI is optional" instruction doing its job on vague
+  prompts; the fix is prompt content (more Tier-1), not rule tweaks.
+- Prompt 8 (settings tabs) failed in both single-run passes earlier and in
+  all three tier1 runs here, but passed 3/3 with the full prompt.
+
 ## Follow-up (tracked)
 
 1. Run the evaluation 3x per prompt (both prompt variants) and score the rubric.
