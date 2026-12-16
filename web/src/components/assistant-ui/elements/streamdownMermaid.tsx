@@ -13,8 +13,9 @@
  *    captured per render; `getMermaid(config)` is called inside the
  *    queued task; a rejected render resumes the queue (never poisons
  *    it); stale results are dropped by lineage guard;
- *  - near-viewport gating (IntersectionObserver, `MERMAID_VIEWPORT_MARGIN_PX`)
- *    so off-screen diagrams cost nothing until approached;
+ *  - near-viewport gating (IntersectionObserver rooted at the nearest
+ *    scroll container, `MERMAID_VIEWPORT_MARGIN_PX`) so off-screen diagrams
+ *    cost nothing until approached;
  *  - skeleton while the fence is incomplete (streaming) or loading;
  *    stale SVG retained when a theme-switch re-render fails;
  *  - theme/font via subscription (`.dark` class + palette attribute
@@ -67,6 +68,26 @@ import { THEME_ATTRIBUTE } from "@/features/appearance/theme-dom";
 
 /** How far ahead of the viewport a diagram may start rendering (px). */
 const MERMAID_VIEWPORT_MARGIN_PX = 600;
+
+/**
+ * Nearest vertically scrollable ancestor of `host`, or null (viewport root).
+ *
+ * The observer must root at the scroll container, not the viewport: inside
+ * the full-height transcript scroller, ancestor clipping empties the
+ * intersection for any diagram scrolled out of the visible box, so a
+ * viewport root's `rootMargin` never applies and such a diagram stays in
+ * the loading skeleton until actually visible. Rooting at the scroller
+ * makes the margin mean "within 600px of the visible area" as intended.
+ */
+function scrollAncestorOf(host: HTMLElement): HTMLElement | null {
+  let node: HTMLElement | null = host.parentElement;
+  while (node) {
+    const overflowY = getComputedStyle(node).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+    node = node.parentElement;
+  }
+  return null;
+}
 
 /** Wheel zoom sensitivity: scale factor per deltaY unit (exponential). */
 const WHEEL_ZOOM_SENSITIVITY = 0.0015;
@@ -276,7 +297,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
           observer.disconnect();
         }
       },
-      { rootMargin: `${MERMAID_VIEWPORT_MARGIN_PX}px` },
+      { root: scrollAncestorOf(host), rootMargin: `${MERMAID_VIEWPORT_MARGIN_PX}px` },
     );
     observer.observe(host);
     return () => observer.disconnect();
@@ -300,9 +321,12 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
     const captured = code;
     const capturedConfig = config;
     enqueueRender(async () => {
-      if (latestCodeRef.current !== captured) throw STALE_RENDER;
+      // A queued task whose owner already unmounted must NOT render: its
+      // result would be dropped anyway, while the (slow) engine call would
+      // hold the shared queue and leave every later diagram pending.
+      if (!alive || latestCodeRef.current !== captured) throw STALE_RENDER;
       const plugin = await loadPlugin();
-      if (latestCodeRef.current !== captured) throw STALE_RENDER;
+      if (!alive || latestCodeRef.current !== captured) throw STALE_RENDER;
       const instance = plugin.getMermaid(capturedConfig);
       const rendered = await instance.render(
         `tbai-mermaid-${attempt}-${++mermaidCounter}`,
