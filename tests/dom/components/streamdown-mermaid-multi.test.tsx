@@ -20,7 +20,10 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { clearMermaidSvgCache, MermaidRendererInner } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
+import {
+  clearMermaidSvgCache,
+  MermaidRendererInner,
+} from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
 
 const renders: string[] = [];
 
@@ -149,18 +152,16 @@ describe("mermaid multi-diagram message", () => {
     const fake = fakeMermaidPlugin();
     const loadPlugin: LoadMermaidPlugin = async () => fake.plugin;
     const { container } = await mount(
-      <>
-        {SOURCES.map((code) => (
-          <MermaidRendererInner
-            key={code}
-            code={code}
-            components={{ Pre: PlainPre, Code: PlainCode }}
-            isIncomplete={false}
-            loadPlugin={loadPlugin}
-            viewportNear={true}
-          />
-        ))}
-      </>,
+      SOURCES.map((code) => (
+        <MermaidRendererInner
+          key={code}
+          code={code}
+          components={{ Pre: PlainPre, Code: PlainCode }}
+          isIncomplete={false}
+          loadPlugin={loadPlugin}
+          viewportNear={true}
+        />
+      )),
     );
     await flush();
 
@@ -193,17 +194,15 @@ describe("mermaid multi-diagram message", () => {
     globalThis.IntersectionObserver = FakeIO as unknown as typeof IntersectionObserver;
     try {
       const { container } = await mount(
-        <>
-          {SOURCES.map((code) => (
-            <MermaidRendererInner
-              key={code}
-              code={code}
-              components={{ Pre: PlainPre, Code: PlainCode }}
-              isIncomplete={false}
-              loadPlugin={loadPlugin}
-            />
-          ))}
-        </>,
+        SOURCES.map((code) => (
+          <MermaidRendererInner
+            key={code}
+            code={code}
+            components={{ Pre: PlainPre, Code: PlainCode }}
+            isIncomplete={false}
+            loadPlugin={loadPlugin}
+          />
+        )),
       );
       await flush();
       // Out of viewport: nothing enqueued, all three in the skeleton.
