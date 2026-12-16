@@ -201,6 +201,32 @@ const STALE_RENDER = Symbol("stale-mermaid-render");
  */
 let colorProbe: HTMLElement | null = null;
 
+/** A 1x1 canvas used to convert any CSS color to sRGB channels. */
+let colorCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * Converts any valid CSS color to `rgba(r, g, b, a)` via a canvas pixel
+ * readback, or null when the engine rejects the value.
+ */
+function canvasRgba(computed: string): string | null {
+  if (typeof document === "undefined") return null;
+  colorCanvas ??= document.createElement("canvas");
+  colorCanvas.width = 1;
+  colorCanvas.height = 1;
+  const context = colorCanvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return null;
+  // An invalid color leaves fillStyle untouched: start from an improbable
+  // sentinel so a rejected value cannot be mistaken for a real color.
+  const sentinel = "rgba(1, 2, 3, 0.4)";
+  context.fillStyle = sentinel;
+  context.fillStyle = computed;
+  if (context.fillStyle === sentinel) return null;
+  context.clearRect(0, 0, 1, 1);
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+  return `rgba(${r ?? 0}, ${g ?? 0}, ${b ?? 0}, ${(a ?? 255) / 255})`;
+}
+
 /**
  * Normalizes a CSS color to a form mermaid's d3-color accepts. App tokens
  * are `oklch(...)`, which d3-color rejects ("Unsupported color format");
@@ -224,11 +250,14 @@ function normalizeColorValue(value: string): string {
   colorProbe.style.color = value;
   if (!colorProbe.style.color) return "";
   const computed = (getComputedStyle(colorProbe).color || colorProbe.style.color).trim();
+  // Chromium keeps oklch() (our tokens' format) in computed style, so when
+  // the value is not already rgb()/rgba() a 1x1 canvas readback asks the
+  // engine itself for the sRGB channels - no hand-written color math.
+  const rgba = /^rgba?\(/.test(computed) ? computed : canvasRgba(computed);
+  if (rgba === null) return "";
   // Opaque colors become #rrggbb (mermaid's color derivation is happiest with
-  // hex); translucent ones stay rgba() so alpha is never dropped. Anything
-  // that is not rgb()/rgba() - e.g. an unconverted oklch() - is dropped by the
-  // caller rather than poisoning a whole diagram.
-  const match = /^rgba?\(([^)]+)\)$/.exec(computed);
+  // hex); translucent ones stay rgba() so alpha is never dropped.
+  const match = /^rgba?\(([^)]+)\)$/.exec(rgba);
   if (!match) return "";
   const channels = (match[1] ?? "").split(/[,/\s]+/).filter((part) => part !== "");
   const [red, green, blue, alphaText] = channels;
