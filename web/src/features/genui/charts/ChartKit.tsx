@@ -78,7 +78,7 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
     };
   });
   return (
-    <div data-genui-chart={kind} className="m-1 w-full min-w-0">
+    <div data-genui-chart={kind} className="my-1 w-full min-w-0">
       {series ? <p className="text-muted-foreground mb-1 text-2xs">{series}</p> : null}
       <div
         role="img"

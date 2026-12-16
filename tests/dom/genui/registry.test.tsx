@@ -348,11 +348,9 @@ describe("GenUI registry", () => {
       // forwards from `responsive` + `style={{ width: "100%", height: h }}`
       // onto its .recharts-wrapper div (default height 220).
       const wrapper = chart?.querySelector(".recharts-wrapper");
-      expect(wrapper).not.toBeNull();
-      if (wrapper instanceof HTMLElement) {
-        expect(wrapper.style.width).toBe("100%");
-        expect(wrapper.style.height).toBe("220px");
-      }
+      expect(wrapper).toBeInstanceOf(HTMLElement);
+      expect((wrapper as HTMLElement).style.width).toBe("100%");
+      expect((wrapper as HTMLElement).style.height).toBe("220px");
     }, 30000);
   }
 
