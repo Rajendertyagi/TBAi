@@ -371,6 +371,25 @@ const GuardedLink: typeof ShadcnLink = (props) => {
   );
 };
 
+const ShadcnStack = shadcnComponents.Stack;
+/**
+ * Upstream Stack defaults `align` to "start" (`items-start`), so children of
+ * a vertical stack are shrink-to-fit: a charts Grid inside one collapsed and
+ * each chart drew into a sliver. A vertical stack with no explicit align
+ * therefore stretches (the plain flex-col default); an explicit align always
+ * wins and horizontal stacks are unchanged. Layout stays upstream's - this
+ * only supplies the missing align value.
+ */
+const StretchStack: typeof ShadcnStack = (props) => {
+  const stackProps = props.props as Record<string, unknown> | undefined;
+  const direction = stackProps?.direction;
+  const align = stackProps?.align;
+  if (direction === "horizontal" || (align !== undefined && align !== null)) {
+    return <ShadcnStack {...props} />;
+  }
+  return <ShadcnStack {...props} props={{ ...props.props, align: "stretch" }} />;
+};
+
 /** Readable stand-in for a component type the registry does not know. */
 export function GenUIFallback({ element, children }: ComponentRenderProps) {
   const props = (element.props ?? {}) as Record<string, unknown>;
@@ -392,6 +411,7 @@ export function GenUIFallback({ element, children }: ComponentRenderProps) {
 export const { registry } = defineRegistry(genUiCatalog, {
   components: {
     ...shadcnComponents,
+    Stack: StretchStack,
     Image: GuardedImage,
     Avatar: GuardedAvatar,
     Link: GuardedLink,

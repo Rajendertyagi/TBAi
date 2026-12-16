@@ -269,6 +269,68 @@ describe("GenUI registry", () => {
     return found;
   }
 
+  it("stretches a vertical Stack with no align by default", () => {
+    const stackOf = (props: Record<string, unknown>): string => {
+      const container = renderSpec({
+        root: "main",
+        elements: {
+          main: { type: "Stack", props, children: ["label"] },
+          label: { type: "Text", props: { text: "stretched" } },
+        },
+      });
+      const stack = [...container.querySelectorAll("div")].find((element) =>
+        element.className.includes("flex-col"),
+      );
+      return stack?.className ?? "";
+    };
+    // Explicit vertical, absent direction, and null align all mean "no align
+    // was chosen", so the upstream items-start default must not shrink them.
+    for (const props of [
+      { direction: "vertical" },
+      {},
+      { direction: "vertical", align: null },
+    ] as Array<Record<string, unknown>>) {
+      const className = stackOf(props);
+      expect(className).toContain("items-stretch");
+      expect(className).not.toContain("items-start");
+    }
+  });
+
+  it("keeps an explicit align on a vertical Stack", () => {
+    const container = renderSpec({
+      root: "main",
+      elements: {
+        main: {
+          type: "Stack",
+          props: { direction: "vertical", align: "start" },
+          children: ["label"],
+        },
+        label: { type: "Text", props: { text: "aligned start" } },
+      },
+    });
+    const stack = [...container.querySelectorAll("div")].find((element) =>
+      element.className.includes("flex-col"),
+    );
+    expect(stack?.className).toContain("items-start");
+    expect(stack?.className).not.toContain("items-stretch");
+  });
+
+  it("leaves a horizontal Stack unchanged", () => {
+    const container = renderSpec({
+      root: "main",
+      elements: {
+        main: { type: "Stack", props: { direction: "horizontal" }, children: ["label"] },
+        label: { type: "Text", props: { text: "row" } },
+      },
+    });
+    const stack = [...container.querySelectorAll("div")].find((element) =>
+      element.className.includes("flex-row"),
+    );
+    expect(stack?.className).toContain("flex-row");
+    expect(stack?.className).toContain("items-start");
+    expect(stack?.className).not.toContain("items-stretch");
+  });
+
   const chartData = [
     { label: "A", value: 1 },
     { label: "B", value: 2 },
@@ -276,7 +338,21 @@ describe("GenUI registry", () => {
   for (const kind of ["BarChart", "LineChart", "AreaChart", "PieChart"] as const) {
     it(`resolves a ${kind} chart through the nested lazy boundary`, async () => {
       const container = renderSpec(one(kind, { data: chartData }));
-      expect(await waitForSelector(container, `[data-genui-chart="${kind}"]`)).not.toBeNull();
+      const chart = await waitForSelector(container, `[data-genui-chart="${kind}"]`);
+      expect(chart).not.toBeNull();
+      expect(chart?.className).toContain("w-full");
+      expect(chart?.className).toContain("min-w-0");
+      // Fallback contract: happy-dom has no layout, so a CSS-sized
+      // (responsive) chart cannot be exercised geometrically here - its
+      // ResizeObserver reports 0. What can be asserted is the style Recharts
+      // forwards from `responsive` + `style={{ width: "100%", height: h }}`
+      // onto its .recharts-wrapper div (default height 220).
+      const wrapper = chart?.querySelector(".recharts-wrapper");
+      expect(wrapper).not.toBeNull();
+      if (wrapper instanceof HTMLElement) {
+        expect(wrapper.style.width).toBe("100%");
+        expect(wrapper.style.height).toBe("220px");
+      }
     }, 30000);
   }
 

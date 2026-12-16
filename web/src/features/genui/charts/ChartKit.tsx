@@ -18,7 +18,6 @@ import {
   LineChart,
   Pie as RPie,
   PieChart,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
@@ -79,62 +78,60 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
     };
   });
   return (
-    <div data-genui-chart={kind} className="m-1 min-w-0">
+    <div data-genui-chart={kind} className="m-1 w-full min-w-0">
       {series ? <p className="text-muted-foreground mb-1 text-2xs">{series}</p> : null}
       <div
         role="img"
         aria-label={`${kind} chart: ${rows.map((p) => `${p.label} ${p.value}`).join(", ")}`}
       >
-        <ResponsiveContainer width="100%" height={h}>
-          {kind === "BarChart" ? (
-            <BarChart data={rows}>
-              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" {...axis} />
-              <YAxis {...axis} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <RBar dataKey="value" name={name} fill="var(--primary)" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          ) : kind === "LineChart" ? (
-            <LineChart data={rows}>
-              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" {...axis} />
-              <YAxis {...axis} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <RLine
-                type="monotone"
-                dataKey="value"
-                name={name}
-                stroke="var(--primary)"
-                dot={false}
-              />
-            </LineChart>
-          ) : kind === "AreaChart" ? (
-            <AreaChart data={rows}>
-              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" {...axis} />
-              <YAxis {...axis} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <RArea
-                type="monotone"
-                dataKey="value"
-                name={name}
-                stroke="var(--primary)"
-                fill="var(--primary)"
-                fillOpacity={0.18}
-              />
-            </AreaChart>
-          ) : (
-            <PieChart>
-              <Tooltip contentStyle={tooltipStyle} />
-              <Legend formatter={(value: string) => value} />
-              <RPie data={rows} dataKey="value" nameKey="label" outerRadius="80%">
-                {pieSlices.map((slice) => (
-                  <Cell key={slice.key} fill={slice.fill} />
-                ))}
-              </RPie>
-            </PieChart>
-          )}
-        </ResponsiveContainer>
+        {kind === "BarChart" ? (
+          <BarChart data={rows} responsive style={{ width: "100%", height: h }}>
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+            <XAxis dataKey="label" {...axis} />
+            <YAxis {...axis} />
+            <Tooltip contentStyle={tooltipStyle} />
+            <RBar dataKey="value" name={name} fill="var(--primary)" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        ) : kind === "LineChart" ? (
+          <LineChart data={rows} responsive style={{ width: "100%", height: h }}>
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+            <XAxis dataKey="label" {...axis} />
+            <YAxis {...axis} />
+            <Tooltip contentStyle={tooltipStyle} />
+            <RLine
+              type="monotone"
+              dataKey="value"
+              name={name}
+              stroke="var(--primary)"
+              dot={false}
+            />
+          </LineChart>
+        ) : kind === "AreaChart" ? (
+          <AreaChart data={rows} responsive style={{ width: "100%", height: h }}>
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+            <XAxis dataKey="label" {...axis} />
+            <YAxis {...axis} />
+            <Tooltip contentStyle={tooltipStyle} />
+            <RArea
+              type="monotone"
+              dataKey="value"
+              name={name}
+              stroke="var(--primary)"
+              fill="var(--primary)"
+              fillOpacity={0.18}
+            />
+          </AreaChart>
+        ) : (
+          <PieChart responsive style={{ width: "100%", height: h }}>
+            <Tooltip contentStyle={tooltipStyle} />
+            <Legend formatter={(value: string) => value} />
+            <RPie data={rows} dataKey="value" nameKey="label" outerRadius="80%">
+              {pieSlices.map((slice) => (
+                <Cell key={slice.key} fill={slice.fill} />
+              ))}
+            </RPie>
+          </PieChart>
+        )}
       </div>
       {truncated ? (
         <p className="text-muted-foreground text-2xs">Some points were dropped for display.</p>
