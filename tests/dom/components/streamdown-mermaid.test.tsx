@@ -349,8 +349,15 @@ describe("buildMermaidConfig color normalization", () => {
   });
 
   it("emits every mapped theme variable when the tokens exist", () => {
-    const config = buildMermaidConfig(false, () => "rgb(10, 20, 30)");
-    const expected = [
+    // Distinct colors for the three state tokens, so a tint that ignored its
+    // hue would collide and fail below.
+    const colors: Record<string, string> = {
+      "--primary": "rgb(10, 20, 30)",
+      "--success": "rgb(40, 50, 60)",
+      "--destructive": "rgb(70, 80, 90)",
+    };
+    const config = buildMermaidConfig(false, (name) => colors[name] ?? "rgb(10, 20, 30)");
+    const solid = [
       "background",
       "mainBkg",
       "primaryColor",
@@ -365,20 +372,23 @@ describe("buildMermaidConfig color normalization", () => {
       "sectionBkgColor2",
       "gridColor",
       "todayLineColor",
-      "taskBkgColor",
       "taskBorderColor",
-      "activeTaskBkgColor",
-      "activeTaskBorderColor",
-      "doneTaskBkgColor",
-      "doneTaskBorderColor",
-      "critBkgColor",
-      "critBorderColor",
       "taskTextColor",
       "taskTextOutsideColor",
       "taskTextLightColor",
       "taskTextDarkColor",
     ];
-    for (const name of expected) expect(config.themeVariables?.[name]).toBe("#0a141e");
+    for (const name of solid) expect(config.themeVariables?.[name]).toBe("#0a141e");
+    // State borders carry each state's own hue.
+    expect(config.themeVariables?.activeTaskBorderColor).toBe("#0a141e");
+    expect(config.themeVariables?.doneTaskBorderColor).toBe("#28323c");
+    expect(config.themeVariables?.critBorderColor).toBe("#46505a");
+    // Bar fills are translucent tints of each state's own hue - never the
+    // flat card color, and never identical across states.
+    expect(config.themeVariables?.taskBkgColor).toBe("rgba(10, 20, 30, 0.16)");
+    expect(config.themeVariables?.activeTaskBkgColor).toBe("rgba(10, 20, 30, 0.34)");
+    expect(config.themeVariables?.doneTaskBkgColor).toBe("rgba(40, 50, 60, 0.34)");
+    expect(config.themeVariables?.critBkgColor).toBe("rgba(70, 80, 90, 0.34)");
   });
 
   it("classifies the known Gantt crash but not unrelated errors", () => {

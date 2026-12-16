@@ -736,6 +736,23 @@ pre,
   white-space: pre;
 }
 
+/* Mermaid diagram scroller: a wide Gantt keeps its natural width, so the
+   horizontal overflow must be visible. Styling the scrollbar opts out of the
+   auto-hiding overlay bar (Windows 11), leaving a persistent cue. */
+.aui-mermaid-diagram {
+  scrollbar-width: thin;
+}
+.aui-mermaid-diagram::-webkit-scrollbar {
+  height: 8px;
+}
+.aui-mermaid-diagram::-webkit-scrollbar-track {
+  background: transparent;
+}
+.aui-mermaid-diagram::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
 /* Dockview workspace theme � maps Dockview's --dv-* variables onto TBAi theme
    tokens. Because these tokens are redefined by :root, .dark and
    html[data-tbai-theme="..."], the workspace follows the app's light/dark mode

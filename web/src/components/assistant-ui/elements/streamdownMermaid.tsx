@@ -165,6 +165,17 @@ const ZOOM_OUT_FACTOR = 0.8;
 const DIAGRAM_DOWNLOAD_FILENAME = "diagram.svg";
 
 /**
+ * Turns an opaque `#rrggbb` into `rgba(r, g, b, alpha)`; null for anything
+ * else (translucent input is left as it came).
+ */
+function tintColor(hex: string, alpha: number): string | null {
+  const match = /^#([0-9a-f]{6})$/.exec(hex);
+  if (!match) return null;
+  const value = Number.parseInt(match[1] ?? "", 16);
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
+}
+
+/**
  * One-line summary for a deterministic engine failure, or null when the raw
  * message is all we have. The Gantt crash (mermaid#8123/#8188) is a mermaid
  * bug on metadata-shifted task lines - the hint names the two real triggers.
@@ -286,7 +297,10 @@ export function buildMermaidConfig(
   // carried by the semantic BORDER colors. Colorful fills may be promoted
   // later only together with a paired text color, decided by measured
   // contrast in the live app.
-  const mappings: Array<[string, string]> = [
+  // The third tuple value tints an opaque token to a translucent fill
+  // (semantic hue over the section band) so the ONE foreground text color
+  // stays readable while the states remain visually distinct.
+  const mappings: Array<[string, string, number?]> = [
     ["background", "--background"],
     ["mainBkg", "--card"],
     ["primaryColor", "--muted"],
@@ -301,24 +315,26 @@ export function buildMermaidConfig(
     ["sectionBkgColor2", "--card"],
     ["gridColor", "--border"],
     ["todayLineColor", "--link"],
-    ["taskBkgColor", "--muted"],
+    ["taskBkgColor", "--primary", 0.16],
     ["taskBorderColor", "--border"],
-    ["activeTaskBkgColor", "--muted"],
+    ["activeTaskBkgColor", "--primary", 0.34],
     ["activeTaskBorderColor", "--primary"],
-    ["doneTaskBkgColor", "--muted"],
+    ["doneTaskBkgColor", "--success", 0.34],
     ["doneTaskBorderColor", "--success"],
-    ["critBkgColor", "--muted"],
+    ["critBkgColor", "--destructive", 0.34],
     ["critBorderColor", "--destructive"],
     ["taskTextColor", "--foreground"],
     ["taskTextOutsideColor", "--foreground"],
     ["taskTextLightColor", "--foreground"],
     ["taskTextDarkColor", "--foreground"],
   ];
-  for (const [key, varName] of mappings) {
+  for (const [key, varName, tintAlpha] of mappings) {
     const raw = readVar(varName).trim();
     if (!raw) continue;
     const normalized = normalizeColorValue(raw).trim();
-    if (normalized) themeVariables[key] = normalized;
+    if (!normalized) continue;
+    themeVariables[key] =
+      tintAlpha === undefined ? normalized : (tintColor(normalized, tintAlpha) ?? normalized);
   }
   // Base-theme derivation flag, carried in both places. It must be a real
   // boolean: mermaid checks it for truthiness, so the string "false" would
