@@ -10,6 +10,7 @@ import { act, type FC } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   buildMermaidConfig,
+  clearMermaidSvgCache,
   MermaidRendererInner,
 } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
 import { MERMAID_MAX_CHARS, MERMAID_MAX_EDGES } from "@web/config/markdown.ts";
@@ -23,6 +24,9 @@ interface Deferred<T> {
   reject: (cause: unknown) => void;
 }
 
+/** Every deferred ever created here, so afterEach can drain the queue. */
+const liveDeferreds: Array<Deferred<unknown>> = [];
+
 function deferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
   let reject!: (cause: unknown) => void;
@@ -30,7 +34,9 @@ function deferred<T>(): Deferred<T> {
     resolve = res;
     reject = rej;
   });
-  return { promise, resolve, reject };
+  const entry = { promise, resolve, reject };
+  liveDeferreds.push(entry as Deferred<unknown>);
+  return entry;
 }
 
 /** Fake mermaid plugin: records render sources, hands out deferreds. */
@@ -61,11 +67,20 @@ interface Mounted {
 
 const mounted: Mounted[] = [];
 
-afterEach(() => {
+afterEach(async () => {
+  // The SVG cache and the render queue are module state shared across tests
+  // (and across files in one bun process): unmount, then settle every
+  // deferred so no in-flight render keeps the queue blocked for the next
+  // file, and drop the cache.
+  clearMermaidSvgCache();
   for (const entry of mounted.splice(0)) {
     act(() => entry.root.unmount());
     entry.container.remove();
   }
+  for (const entry of liveDeferreds.splice(0)) {
+    entry.resolve(undefined);
+  }
+  await flush();
 });
 
 async function flush(): Promise<void> {

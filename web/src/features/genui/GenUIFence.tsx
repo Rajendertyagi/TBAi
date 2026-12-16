@@ -170,6 +170,7 @@ function useFrameThrottled(value: string, flush = false): string {
 }
 
 import { pruneEmptyShells } from "./pruneShells";
+import { stripDanglingChildren } from "./stripDanglingChildren";
 import { confineSubmitBindings } from "./confineSubmitBindings";
 import { applyRepeatBudget } from "./repeatBudget";
 import { shouldRunSettlePass } from "./settleDecision";
@@ -249,6 +250,16 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
     [budgeted],
   );
   const renderSpec = confined?.spec ?? budgeted?.spec ?? spec;
+  /**
+   * The spec handed to the renderer. While streaming, empty shells are
+   * pruned; once settled, dangling child ids are stripped (a parent can
+   * stream before its children, so that is never done mid-stream).
+   */
+  const displaySpec = useMemo(() => {
+    const base = renderSpec ?? spec;
+    if (base === null) return null;
+    return isIncomplete ? pruneEmptyShells(base) : stripDanglingChildren(base);
+  }, [renderSpec, spec, isIncomplete]);
 
   // The fence identity is only unique within a message, and the LRU is
   // process-wide: namespace it with host, conversation and message. The host id
@@ -876,7 +887,7 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
                 directives={standardDirectives}
               >
                 <Renderer
-                  spec={isIncomplete ? pruneEmptyShells(renderSpec ?? spec) : (renderSpec ?? spec)}
+                  spec={displaySpec}
                   registry={registry}
                   loading={isIncomplete}
                   fallback={GenUIFallback}

@@ -12,7 +12,13 @@
  *  - renders are serialized through a promise queue with the config
  *    captured per render; `getMermaid(config)` is called inside the
  *    queued task; a rejected render resumes the queue (never poisons
- *    it); stale results are dropped by lineage guard;
+ *    it); stale results are dropped by lineage guard, and queued tasks of
+ *    unmounted diagrams are skipped before touching the engine;
+ *  - one render is bounded by MERMAID_RENDER_TIMEOUT_MS: the timeout never
+ *    preempts the engine call (mermaid has no abort), it only rejects the
+ *    queue task so a hung render cannot wedge every later diagram;
+ *  - a bounded LRU of rendered SVGs (theme snapshot + source) paints a
+ *    remounted diagram on the first frame without re-entering the queue;
  *  - near-viewport gating (IntersectionObserver rooted at the nearest
  *    scroll container, `MERMAID_VIEWPORT_MARGIN_PX`) so off-screen diagrams
  *    cost nothing until approached;
@@ -70,6 +76,61 @@ import { THEME_ATTRIBUTE } from "@/features/appearance/theme-dom";
 const MERMAID_VIEWPORT_MARGIN_PX = 600;
 
 /**
+ * Ceiling for one engine render. The queue is serial, so a hung render would
+ * otherwise wedge every later diagram forever. The timeout never preempts the
+ * engine call itself (mermaid has no abort) - it only rejects the queue task,
+ * releasing the next diagram and showing the error + Retry state.
+ */
+export const MERMAID_RENDER_TIMEOUT_MS = 15_000;
+
+/** How many rendered SVGs the module keeps for instant remounts. */
+const MERMAID_SVG_CACHE_MAX = 50;
+
+/**
+ * LRU of rendered SVGs, keyed by theme snapshot + source.
+ *
+ * The key mirrors the inputs that shape a diagram - the same ones
+ * `subscribeThemeAndFont` observes and `buildMermaidConfig` reads (dark class,
+ * palette attribute, interface font id) plus the mermaid source - so a
+ * virtualized remount paints on frame 1 instead of flashing the skeleton and
+ * re-entering the shared queue.
+ */
+const svgCache = new Map<string, string>();
+
+function svgCacheKey(snapshot: string, code: string): string {
+  return `${snapshot}\0${code}`;
+}
+
+/** Pure read, for render-phase callers (an LRU promotion is a mutation). */
+function svgCachePeek(key: string): string | undefined {
+  return svgCache.get(key);
+}
+
+function svgCacheGet(key: string): string | undefined {
+  const hit = svgCache.get(key);
+  if (hit !== undefined) {
+    svgCache.delete(key);
+    svgCache.set(key, hit);
+  }
+  return hit;
+}
+
+function svgCacheSet(key: string, svg: string): void {
+  svgCache.delete(key);
+  svgCache.set(key, svg);
+  while (svgCache.size > MERMAID_SVG_CACHE_MAX) {
+    const oldest = svgCache.keys().next().value;
+    if (oldest === undefined) break;
+    svgCache.delete(oldest);
+  }
+}
+
+/** @internal Test-only: drops every cached SVG (module state outlives tests). */
+export function clearMermaidSvgCache(): void {
+  svgCache.clear();
+}
+
+/**
  * Nearest vertically scrollable ancestor of `host`, or null (viewport root).
  *
  * The observer must root at the scroll container, not the viewport: inside
@@ -79,9 +140,13 @@ const MERMAID_VIEWPORT_MARGIN_PX = 600;
  * the loading skeleton until actually visible. Rooting at the scroller
  * makes the margin mean "within 600px of the visible area" as intended.
  */
-function scrollAncestorOf(host: HTMLElement): HTMLElement | null {
+export function scrollAncestorOf(host: HTMLElement): HTMLElement | null {
   let node: HTMLElement | null = host.parentElement;
-  while (node) {
+  // Stop before the document's own boxes: `<body>`/`<html>` are not the
+  // "nearest scroll container" even when they scroll, and passing them as an
+  // IntersectionObserver root is inconsistent across document-scrolling
+  // modes. `null` means the viewport root, which is the intended fallback.
+  while (node && node !== document.body && node !== document.documentElement) {
     const overflowY = getComputedStyle(node).overflowY;
     if (overflowY === "auto" || overflowY === "scroll") return node;
     node = node.parentElement;
@@ -208,16 +273,17 @@ function themeSnapshot(): string {
   return `${dark}|${palette}|${readTypography().interfaceFontFamily}`;
 }
 
-function useMermaidConfig(): MermaidConfig {
+function useMermaidConfig(): { config: MermaidConfig; snapshot: string } {
   const snapshot = useSyncExternalStore(subscribeThemeAndFont, themeSnapshot, () => "light||inter");
 
-  return useMemo(() => {
+  const config = useMemo(() => {
     const readVar = (name: string) =>
       typeof document === "undefined"
         ? ""
         : getComputedStyle(document.documentElement).getPropertyValue(name);
     return buildMermaidConfig(snapshot.startsWith("dark"), readVar);
   }, [snapshot]);
+  return { config, snapshot };
 }
 
 /**
@@ -246,6 +312,8 @@ interface MermaidInnerProps {
   readonly loadPlugin?: (() => Promise<DiagramPlugin>) | undefined;
   /** Test seam: force near-viewport state (undefined = IO-driven). */
   readonly viewportNear?: boolean | undefined;
+  /** Test seam: shorten the per-render timeout (defaults to the real one). */
+  readonly renderTimeoutMs?: number | undefined;
 }
 
 /**
@@ -259,9 +327,14 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   isIncomplete,
   loadPlugin = loadMermaidPlugin,
   viewportNear,
+  renderTimeoutMs = MERMAID_RENDER_TIMEOUT_MS,
 }) => {
-  const config = useMermaidConfig();
-  const [svg, setSvg] = useState<string | null>(null);
+  const { config, snapshot } = useMermaidConfig();
+  // A cached SVG paints on the first frame: no skeleton flash, no height
+  // jump, no re-entry into the shared queue on a virtualized remount.
+  const [svg, setSvg] = useState<string | null>(
+    () => svgCachePeek(svgCacheKey(snapshot, code)) ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [staleError, setStaleError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -304,6 +377,21 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   }, [viewportNear]);
 
   useEffect(() => {
+    const cacheKey = svgCacheKey(snapshot, code);
+    // A cache hit (same theme + source) paints at once and wins over the
+    // source-change clear below - otherwise a remount would flicker through
+    // an empty state before showing the cached diagram.
+    const cachedSvg = isIncomplete || !near || oversized ? undefined : svgCacheGet(cacheKey);
+    if (cachedSvg !== undefined) {
+      if (svgRef.current !== cachedSvg) {
+        svgRef.current = cachedSvg;
+        svgSourceRef.current = code;
+        setSvg(cachedSvg);
+        setError(null);
+        setStaleError(false);
+      }
+      return;
+    }
     // Source changed: the retained SVG depicts the OLD source — clear it
     // immediately so a stale diagram cannot linger for new source.
     // (Theme-switch re-renders keep the same source and retain it.)
@@ -328,16 +416,34 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
       const plugin = await loadPlugin();
       if (!alive || latestCodeRef.current !== captured) throw STALE_RENDER;
       const instance = plugin.getMermaid(capturedConfig);
-      const rendered = await instance.render(
+      const renderPromise = instance.render(
         `tbai-mermaid-${attempt}-${++mermaidCounter}`,
         captured,
       );
-      return rendered.svg;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const rendered = await Promise.race([
+          renderPromise,
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("Diagram render timed out")),
+              renderTimeoutMs,
+            );
+          }),
+        ]);
+        return rendered.svg;
+      } finally {
+        clearTimeout(timer);
+        // On timeout the engine call keeps running unobserved; neutralize it
+        // so a later rejection cannot surface as an unhandled rejection.
+        void renderPromise.catch(() => undefined);
+      }
     })
       .then((nextSvg) => {
         if (!alive || latestCodeRef.current !== captured) return;
         svgRef.current = nextSvg;
         svgSourceRef.current = captured;
+        svgCacheSet(cacheKey, nextSvg);
         setSvg(nextSvg);
         setError(null);
         setStaleError(false);
@@ -355,7 +461,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
     return () => {
       alive = false;
     };
-  }, [code, attempt, isIncomplete, near, config, loadPlugin, oversized]);
+  }, [code, attempt, isIncomplete, near, config, snapshot, loadPlugin, oversized, renderTimeoutMs]);
 
   if (oversized) {
     // No Retry: retrying cannot change the size. The source is disclosed so
