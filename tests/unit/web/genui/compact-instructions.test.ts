@@ -17,6 +17,24 @@ import {
 
 const CHART_NAMES = ["BarChart", "LineChart", "AreaChart", "PieChart"] as const;
 
+/**
+ * `Component.prop` offenders for props named `on`/`onPress` in a definition
+ * map. `normalizeBindings` deletes `props.on`/`props.onPress` unconditionally
+ * (misplaced bindings never survive in props), so a catalog component
+ * declaring either name would silently lose that prop's data.
+ */
+function reservedPropOffenders(
+  definitions: Record<string, { readonly props?: unknown }>,
+): string[] {
+  const offenders: string[] = [];
+  for (const [name, definition] of Object.entries(definitions)) {
+    for (const propName of propNamesOf(definition)) {
+      if (propName === "on" || propName === "onPress") offenders.push(`${name}.${propName}`);
+    }
+  }
+  return offenders;
+}
+
 /** The `- ` component lines of the compact guidance. */
 function componentLines(): string[] {
   return GENUI_COMPACT_INSTRUCTIONS.split("\n").filter((line) => line.startsWith("- "));
@@ -179,6 +197,22 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
       expect(GENUI_ACTION_NAMES).toContain(action);
       expect(GENUI_COMPACT_INSTRUCTIONS).toContain(action);
     }
+  });
+
+  it("declares no prop named on or onPress in any catalog component (P2-6 guard)", () => {
+    // normalizeBindings deletes props.on/props.onPress unconditionally, so a
+    // future upstream prop of either name would collide and lose its data.
+    expect(reservedPropOffenders(genUiComponentDefinitions)).toEqual([]);
+  });
+
+  it("the on/onPress guard discriminates: a synthetic on/onPress prop is caught", () => {
+    const synthetic = {
+      Synthetic: { props: { shape: { on: {}, onPress: {}, label: {} } } },
+    };
+    // propNamesOf surfaces the reserved names (the guard's input), and the
+    // same offender scan used for the real catalog flags exactly those two.
+    expect(propNamesOf(synthetic.Synthetic)).toEqual(["on", "onPress", "label"]);
+    expect(reservedPropOffenders(synthetic)).toEqual(["Synthetic.on", "Synthetic.onPress"]);
   });
 
   it("names the fence language and points at the full reference", () => {

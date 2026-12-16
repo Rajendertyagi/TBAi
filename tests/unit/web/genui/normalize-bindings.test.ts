@@ -99,6 +99,24 @@ describe("hostile shapes never throw", () => {
     expect(codes(warnings)).toContain("binding-conflict");
   });
 
+  it("pins the depth-cap boundary at exactly 8 (folds) vs 9 (conflicts)", () => {
+    let atCap: unknown = "setState";
+    for (let depth = 0; depth < 8; depth += 1) atCap = [atCap];
+    const folded = normalizeBindings({ main: element({ on: { press: atCap } }) });
+    let expectedFolded: unknown = { action: "setState" };
+    for (let depth = 0; depth < 8; depth += 1) expectedFolded = [expectedFolded];
+    expect(raw(folded.elements.main?.on?.press)).toEqual(expectedFolded);
+    expect(countCode(folded.warnings, "binding-conflict")).toBe(0);
+    expect(countCode(folded.warnings, "binding-normalized")).toBe(1);
+
+    let overCap: unknown = "setState";
+    for (let depth = 0; depth < 9; depth += 1) overCap = [overCap];
+    const conflicted = normalizeBindings({ main: element({ on: { press: overCap } }) });
+    expect(raw(conflicted.elements.main?.on?.press)).toEqual(overCap);
+    expect(countCode(conflicted.warnings, "binding-conflict")).toBe(1);
+    expect(countCode(conflicted.warnings, "binding-normalized")).toBe(0);
+  });
+
   it("survives a null element and non-record props", () => {
     const input = {
       main: null,

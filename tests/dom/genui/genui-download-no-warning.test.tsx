@@ -10,7 +10,8 @@
  * document.body clean here, so these cases are order-independent.
  *  - an oversized payload errors first and never warns about the MIME type;
  *  - a supported mimeType downloads without warning;
- *  - an absent mimeType downloads as plain text without warning.
+ *  - an absent mimeType downloads as plain text without warning;
+ *  - an explicit-null mimeType downloads as plain text without warning.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
@@ -271,6 +272,27 @@ describe("GenUI downloadFile no-warning cases (Phase 4)", () => {
       // Negative guard: the warning must stay absent, not merely lose the
       // race to the blob. Poll briefly after the download proceeded (the
       // warning, if any, fires before the blob is created).
+      expect(
+        await waitFor(() => document.body.textContent?.includes(MIME_WARNING) ?? false, 1000),
+      ).toBe(false);
+      expect(document.body.textContent).not.toContain(MIME_WARNING);
+    } finally {
+      download.restore();
+    }
+  }, 180000);
+
+  it("downloadFile with an explicit-null MIME type downloads as plain text without warning", async () => {
+    const download = stubDownload();
+    try {
+      const entry = await mountButton("Download", "downloadFile", {
+        filename: "notes.txt",
+        content: "hello",
+        mimeType: null,
+      });
+      await clickButton(entry, "Download");
+      expect(await waitFor(() => download.blobs.length === 1)).toBe(true);
+      expect(download.blobs[0]?.type.startsWith("text/plain")).toBe(true);
+      expect(download.clicks).toBe(1);
       expect(
         await waitFor(() => document.body.textContent?.includes(MIME_WARNING) ?? false, 1000),
       ).toBe(false);

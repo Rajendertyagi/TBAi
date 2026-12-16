@@ -463,8 +463,9 @@ function objectShapeOf(def: Record<string, unknown>): Record<string, unknown> | 
  * stay short: primitives at any depth, objects/arrays only two levels down.
  * Each rendered type is at most {@link COMPACT_TYPE_MAX_CHARS} characters,
  * suffix-inclusive: the inner text is truncated first and the suffix (`?`,
- * `[]`, `}`) always survives. A non-atomic inner type is parenthesized
- * before `?`/`[]`, e.g. `(string | string[])?`, and a truncated parenthesized
+ * `[]`, `}`) always survives. A top-level union inner type is parenthesized
+ * before `?`/`[]`, e.g. `(string | string[])?` (objects/arrays need no
+ * parens: their own delimiters bind the suffix), and a truncated parenthesized
  * union keeps its closing paren inside the budget.
  *
  * @param schema Any value; only Zod-like objects render.
