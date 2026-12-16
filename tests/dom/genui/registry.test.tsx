@@ -290,6 +290,14 @@ describe("GenUI registry", () => {
     expect(container.textContent).toContain("Some points were dropped");
   }, 30000);
 
+  it("falls back to the series key when its label is empty", async () => {
+    const container = renderSpec(
+      one("BarChart", { data: chartData, series: [{ key: "messages", label: "" }] }),
+    );
+    expect(await waitForSelector(container, '[data-genui-chart="BarChart"]')).not.toBeNull();
+    expect(container.textContent).toContain("messages");
+  }, 30000);
+
   it("renders a readable message for invalid chart data", () => {
     const container = renderSpec(
       one("BarChart", { data: [{ label: "A", value: "not-a-number" }] }),

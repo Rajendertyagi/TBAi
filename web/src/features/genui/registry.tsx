@@ -247,8 +247,8 @@ function ChartBlock({
     const first: unknown = props.series[0];
     if (first === null || typeof first !== "object") return null;
     const entry = first as Record<string, unknown>;
-    const label = entry.label ?? entry.key;
-    return typeof label === "string" && label !== "" ? label : null;
+    if (typeof entry.label === "string" && entry.label !== "") return entry.label;
+    return typeof entry.key === "string" && entry.key !== "" ? entry.key : null;
   })();
   return (
     <ChartBoundary>
