@@ -300,17 +300,25 @@ describe("buildMermaidConfig color normalization", () => {
     );
     // Alpha is preserved, never dropped to an opaque hex.
     expect(translucent.themeVariables?.background).toBe("rgba(255, 0, 0, 0.5)");
+    const zero = buildMermaidConfig(false, (name) =>
+      name === "--background" ? "rgba(255, 0, 0, 0)" : "",
+    );
+    // Alpha 0 stays translucent - never collapsed to opaque black.
+    expect(zero.themeVariables?.background).not.toBe("#000000");
+    const zeroValue = String(zero.themeVariables?.background ?? "");
+    expect(zeroValue === "" || /^rgba\(/.test(zeroValue)).toBe(true);
   });
 
-  it("uses the base theme with darkMode in both places", () => {
+  it("uses the base theme with a BOOLEAN darkMode in both places", () => {
     const light = buildMermaidConfig(false, () => "");
     expect(light.theme).toBe("base");
     expect(light.darkMode).toBe(false);
-    expect(light.themeVariables?.darkMode).toBe("false");
+    // Mermaid checks truthiness: the string "false" would read as dark mode.
+    expect(light.themeVariables?.darkMode).toBe(false);
     const dark = buildMermaidConfig(true, () => "");
     expect(dark.theme).toBe("base");
     expect(dark.darkMode).toBe(true);
-    expect(dark.themeVariables?.darkMode).toBe("true");
+    expect(dark.themeVariables?.darkMode).toBe(true);
   });
 
   it("does not clamp the inline SVG width (wide Gantt must scroll)", async () => {
@@ -332,8 +340,45 @@ describe("buildMermaidConfig color normalization", () => {
     const config = buildMermaidConfig(false, () => "");
     expect(config.gantt?.useMaxWidth).toBe(false);
     expect(config.gantt?.barHeight).toBe(28);
+    expect(config.gantt?.barGap).toBe(6);
+    expect(config.gantt?.topPadding).toBe(50);
     expect(config.gantt?.leftPadding).toBe(110);
     expect(config.gantt?.fontSize).toBe(13);
+    expect(config.gantt?.sectionFontSize).toBe(13);
+    expect(config.gantt?.titleTopMargin).toBe(20);
+  });
+
+  it("emits every mapped theme variable when the tokens exist", () => {
+    const config = buildMermaidConfig(false, () => "rgb(10, 20, 30)");
+    const expected = [
+      "background",
+      "mainBkg",
+      "primaryColor",
+      "secondaryColor",
+      "tertiaryColor",
+      "primaryTextColor",
+      "textColor",
+      "primaryBorderColor",
+      "lineColor",
+      "sectionBkgColor",
+      "altSectionBkgColor",
+      "sectionBkgColor2",
+      "gridColor",
+      "todayLineColor",
+      "taskBkgColor",
+      "taskBorderColor",
+      "activeTaskBkgColor",
+      "activeTaskBorderColor",
+      "doneTaskBkgColor",
+      "doneTaskBorderColor",
+      "critBkgColor",
+      "critBorderColor",
+      "taskTextColor",
+      "taskTextOutsideColor",
+      "taskTextLightColor",
+      "taskTextDarkColor",
+    ];
+    for (const name of expected) expect(config.themeVariables?.[name]).toBe("#0a141e");
   });
 
   it("classifies the known Gantt crash but not unrelated errors", () => {

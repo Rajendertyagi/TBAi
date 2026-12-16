@@ -276,7 +276,7 @@ export function buildMermaidConfig(
   effectiveDark: boolean,
   readVar: (name: string) => string,
 ): MermaidConfig {
-  const themeVariables: Record<string, string> = {};
+  const themeVariables: Record<string, unknown> = {};
   // `base` is the one theme that reliably honors themeVariables; the mapping
   // below therefore drives EVERY diagram, not just Gantt.
   //
@@ -320,9 +320,10 @@ export function buildMermaidConfig(
     const normalized = normalizeColorValue(raw).trim();
     if (normalized) themeVariables[key] = normalized;
   }
-  // Base-theme derivation flag; `themeVariables` is untyped in MermaidConfig,
-  // so it is also carried there for the derivation engine.
-  themeVariables.darkMode = effectiveDark ? "true" : "false";
+  // Base-theme derivation flag, carried in both places. It must be a real
+  // boolean: mermaid checks it for truthiness, so the string "false" would
+  // read as dark mode.
+  themeVariables.darkMode = effectiveDark;
   return {
     startOnLoad: false,
     securityLevel: "strict",
