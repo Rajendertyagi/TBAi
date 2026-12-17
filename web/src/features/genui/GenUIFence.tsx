@@ -873,6 +873,16 @@ export function GenUIFence({ code, isIncomplete, identity }: GenUIFenceProps) {
       {toolbar}
       {canRenderUi ? (
         <div className="border-border/50 min-w-0 rounded-b-lg border p-3">
+          {confined !== null && confined.warnings.length > 0 ? (
+            <div data-genui-submit-notice role="alert" className="text-destructive mb-2 text-2xs">
+              <p>Blocked actions that could run without a button press:</p>
+              <ul className="list-disc ps-4">
+                {confined.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <GenUIErrorBoundary source={code}>
             <SubmittedContext.Provider
               value={{

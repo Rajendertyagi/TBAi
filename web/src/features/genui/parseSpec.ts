@@ -8,9 +8,11 @@
  * SpecStream compiler, one JSON object (flat `{root, elements}`, nested tree via
  * `nestedToFlat`, or bare `{elements}` with the first key as root).
  *
- * State is the `empty | ready | invalid` union. A failure NEVER erases the last
- * good spec, and non-append text (edit, reset, reconnect replay) resets the
- * compiler and replays from zero so patches apply exactly once.
+ * State is the `empty | ready | invalid` union. Within one stream a failure
+ * never erases the last good spec. A non-append source is a NEW stream (a prefix
+ * extension - reconnect replay - is the only continuation): it resets the
+ * compiler and the last-good tree, then replays from zero so patches apply
+ * exactly once and an invalid edit cannot render the previous stream's elements.
  *
  * JSONL has no comment syntax (§7.5): blank lines are ignored, `//`/`#` lines
  * are not invented as comments. A bad line is silently dropped by the official
@@ -406,13 +408,15 @@ export function createSpecParser(options: SpecParserOptions): SpecParser {
     const delta = appendOnly ? source.slice(lastSource.length) : source;
     lastSource = source;
     // A non-prefix source is a NEW stream, not a replay: its parse must not
-    // MERGE the previous source's elements (prefix extensions - reconnect
-    // replays - stay continuations). `lastGood` itself is kept so a failure
-    // still has something to fall back to.
+    // MERGE or FALL BACK TO the previous source's tree (prefix extensions -
+    // reconnect replays - stay continuations). Dropping `lastGood` with the
+    // compiler is what keeps an invalid edit from rendering stale elements.
     sameStream = appendOnly;
     if (!appendOnly) {
       compiler = null;
       mode = null;
+      lastGood = null;
+      lastGoodElements = null;
     }
     if (mode === null) {
       // A first delta may end before the colon of `{"op":` - latching "json"

@@ -243,6 +243,24 @@ describe("GenUI fence through MarkdownText", () => {
     expect(entry.container.querySelector("[data-genui-raw]")).toBeNull();
   }, 180000);
 
+  it("renders the raw error view, not a crash, for an invalid spec with no last good", async () => {
+    const entry = await mount(<Scene text={SPEC_TEXT} />);
+    expect(
+      await waitFor(() => (entry.container.textContent ?? "").includes("Body from the spec")),
+    ).toBe(true);
+    // A whole different source - not a prefix extension - that no longer parses.
+    // The parser drops its last-good tree (the unit suite owns that rule), so
+    // the fence must degrade to Raw with the error instead of rendering stale UI.
+    const edited = ["```spec", '{"root":"main","elements":', "```"].join("\n");
+    await rerender(entry, <Scene text={edited} />);
+    expect(
+      await waitFor(() => entry.container.querySelector("[data-genui-raw]") !== null, 15000),
+    ).toBe(true);
+    expect(entry.container.querySelector("[data-genui-error]")).toBeNull();
+    // No element of the previous stream is still mounted.
+    expect(entry.container.textContent).not.toContain("Body from the spec");
+  }, 180000);
+
   it("degrades an oversized spec to the raw view", async () => {
     const huge = `{"op":"add","path":"/pad","value":"${"x".repeat(130_000)}"}`;
     const entry = await mount(<Scene text={`\`\`\`spec\n${huge}\n\`\`\``} />);

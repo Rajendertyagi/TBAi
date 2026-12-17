@@ -100,13 +100,45 @@ describe("incremental streaming", () => {
     }
   });
 
-  it("keeps the last good spec on a later failure", () => {
+  it("keeps the last good spec on a later failure of the same stream", () => {
     const p = parser();
-    const good = p.push(`${rootPatch}\n${mainPatch}`);
+    const goodSource = `${rootPatch}\n${mainPatch}`;
+    const good = p.push(goodSource);
     expect(good.status).toBe("ready");
-    const broken = p.push("{not json");
+    // A CONTINUATION (prefix extension) that fails: last-good is kept.
+    const broken = p.push(`${goodSource}\n{"op":"merge","path":"/root","value":"x"}`);
     expect(broken.status).toBe("invalid");
     if (broken.status === "invalid") expect(broken.lastGood?.root).toBe("main");
+  });
+
+  it("does not fall back to the previous stream after an invalid non-append edit", () => {
+    const p = parser();
+    expect(p.push(`${rootPatch}\n${mainPatch}`).status).toBe("ready");
+    // An edit that is not a prefix extension is a NEW stream: its failure must
+    // not resurrect the previous stream's tree.
+    const broken = p.push('{"root":"main","elements":');
+    expect(broken.status).toBe("invalid");
+    if (broken.status === "invalid") {
+      expect(broken.lastGood).toBeNull();
+    }
+  });
+
+  it("keeps continuity across a prefix-extension reconnect", () => {
+    const p = parser();
+    const first = `${rootPatch}\n${mainPatch}`;
+    expect(p.push(first).status).toBe("ready");
+    // A reconnect replay is a prefix extension: still the same stream.
+    const replayed = `${first}\n{"op":"add","path":"/elements/extra","value":{"type":"Text","props":{}}}`;
+    const ready = p.push(replayed);
+    expect(ready.status).toBe("ready");
+    if (ready.status === "ready") {
+      expect(ready.spec.elements.main).toBeDefined();
+      expect(ready.spec.elements.extra).toBeDefined();
+    }
+    // A later failure of the SAME stream still keeps the last good tree.
+    const broken = p.push(`${replayed}\n{"op":"merge","path":"/root","value":"x"}`);
+    expect(broken.status).toBe("invalid");
+    if (broken.status === "invalid") expect(broken.lastGood?.elements.main).toBeDefined();
   });
 
   it("recognizes a patch line whose first member is not op", () => {
@@ -201,7 +233,9 @@ describe("incremental streaming", () => {
     );
     expect(unknown.status).toBe("invalid");
     if (unknown.status === "invalid") {
-      expect(unknown.lastGood?.root).toBe("main");
+      // The replaced source is a NEW stream: no previous tree is offered as a
+      // fallback (only a prefix extension keeps last-good).
+      expect(unknown.lastGood).toBeNull();
     }
   });
 
@@ -552,12 +586,11 @@ it("rejects a non-string or missing patch operation", () => {
 
 it("names an unknown patch operation instead of silently counting it", () => {
   const p = parser();
-  expect(
-    p.push(
-      '{"op":"add","path":"/root","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}',
-    ).status,
-  ).toBe("ready");
-  const state = p.push('{"op":"merge","path":"/root","value":"other"}');
+  const seed =
+    '{"op":"add","path":"/root","value":"main"}\n{"op":"add","path":"/elements/main","value":{"type":"Card","props":{},"children":[]}}';
+  expect(p.push(seed).status).toBe("ready");
+  // Appended to the same stream, so the last good UI is still kept.
+  const state = p.push(`${seed}\n{"op":"merge","path":"/root","value":"other"}`);
   expect(state.status).toBe("invalid");
   if (state.status === "invalid") {
     expect(state.errors.some((error) => error.message.includes("Unknown patch operation"))).toBe(
