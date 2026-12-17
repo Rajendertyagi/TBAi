@@ -628,9 +628,9 @@ it("a remounted row still attributes a failed send and retries once", async () =
     await draw(false, true);
     // Scroll back: the persisted record attributes the failure.
     await draw(true, true);
-    expect(
-      await waitFor(() => container.textContent?.includes("The send failed") ?? false),
-    ).toBe(true);
+    expect(await waitFor(() => container.textContent?.includes("The send failed") ?? false)).toBe(
+      true,
+    );
 
     // Exactly one retry.
     await act(async () => {

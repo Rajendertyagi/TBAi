@@ -56,4 +56,3 @@ describe("no double-encoded utf-8", () => {
     expect(offenders).toEqual([]);
   });
 });
-

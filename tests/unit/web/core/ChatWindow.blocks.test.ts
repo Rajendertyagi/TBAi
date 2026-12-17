@@ -88,8 +88,12 @@ describe("assistant message — block structure", () => {
   it("only shows the indicator while the thread is actually running", () => {
     // The library's own condition is per-MESSAGE, so a message left marked
     // `running` (an errored turn that produced no text) would pulse forever
-    // beside a live composer. Gate on the thread/session work signal the
-    // composer trusts (OpenCode-aware `threadHasActiveWork`).
-    expect(source).toMatch(/case "indicator":\s*return threadHasActiveWork \?/);
+    // beside a live composer. The gate now lives in `ThreadThinkingIndicator`
+    // (moved there by the thread-subscription-scope refactor), which reads the
+    // thread/session work signal the composer trusts. Assert the gate at its
+    // current owner, not the old inline `case "indicator"` site.
+    expect(source).toMatch(
+      /export function ThreadThinkingIndicator\(\)[\s\S]*?deriveThreadHasActiveWork\(threadIsRunning, threadExtras\) \?/,
+    );
   });
 });

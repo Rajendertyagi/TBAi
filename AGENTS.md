@@ -46,6 +46,23 @@ lifting. Chat must remain provider-agnostic.
    unnecessary agent frameworks/abstractions. Add a dependency only with a clear
    reason, recorded in `docs/decisions.md`.
 
+## Correctness invariants
+
+Adapted from OpenChamber's agent guide (2026-12-11). These hold in every change,
+new or existing:
+
+- **Prefer authoritative state over heuristics.** If the server or store says the
+  truth, read it instead of inferring it.
+- **Derive live activity from live channels, not persisted history.** A row in
+  SQLite is not proof that something is running now.
+- **Scope temporary fallbacks narrowly and clear them when authoritative state
+  arrives.** A fallback that outlives its reason is a bug.
+- **Never let a fetch failure masquerade as authoritative empty success.** A
+  failed read is an error state, not "nothing there".
+- **Make partial results, rollback, cleanup and stale-data behavior explicit.**
+- **One failed entity must not erase or block unrelated complete entities.**
+  A broken conversation, panel or server does not take the others down.
+
 ## Dependency / context integrity (learned 2026-09-15)
 
 Before adding, upgrading, downgrading, pinning, or directly importing any
@@ -427,6 +444,10 @@ signal that the owner is wrong.
   test.
 - **Never touch another contributor's uncommitted work.** Run `git status` and
   `git log` first; do this class of work in its own worktree.
+- **Never `git stash` in this checkout.** Several agent sessions work in the same
+  tree at once; a stash takes every session's uncommitted work and can make the
+  pop fail. To compare against a clean tree, use a detached worktree
+  (`git worktree add --detach <tmp> HEAD`), never a stash.
 - Report real numbers: exit codes, pass/fail/skip counts, and what you skipped.
 
 ### 7. Exceptions
@@ -735,6 +756,12 @@ several of them are traps that have already been fallen into in this repository:
 11. **Report exact commands and real results**, including every skip and every
     unresolved failure.
 12. **Compilation, or a passing test count, is not completion.**
+13. **A correction becomes a check.** When the owner or a reviewer corrects how
+    code is written, the same change adds the guard that catches it next time - a
+    lint rule, a source guard or a behavioral test - with the reason in the
+    guard's message. A line in a document is only for what no check can decide.
+    Never silence a rule, weaken a severity or launder a type to make a check
+    pass.
 
 Two further traps, both specific to this repository's tooling:
 
