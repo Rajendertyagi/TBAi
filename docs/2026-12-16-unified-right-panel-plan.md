@@ -1,5 +1,7 @@
 # Unified Right-Hand Panel Plan (`Preview` + `Browser` Tabs)
 
+> **SUPERSEDED 2026-12-17.** The authoritative plan is `docs/TBAi-project-aware-workspace-plan-2026-12-16.md`. This document is kept as historical evidence; do not implement from it.
+
 **Status:** Draft for review (fresh primary-source design — does not rely on older `docs/` plans)  
 **Target branch:** `ui-foundation-upgrade`  
 **Applies to:** Standalone Web UI (`http://localhost:3015` on Bun) **and** Tauri 2 Desktop (Windows WebView2), across **both** Direct Chat and OpenCode Chat.
@@ -14,10 +16,11 @@
 2. **Strict Project Awareness — Zero Context Mix**:
    - Every panel state (Preview artifacts, console logs, Browser session, Chrome profile/cookies/localStorage, URL, open tabs, Point & Fix target, and agent MCP/CLI session binding) is **strictly partitioned by `ProjectScopeKey`**.
    - Switching from Project A → Project B (or Global chat) immediately switches both Preview and Browser to Project B's isolated state and session. Cookies, URLs, preview artifacts, console logs, and agent browser commands **never** bleed across projects.
-3. **Functional-First, Lean, Durable**:
-   - Minimal security overhead (only what prevents preview code from breaking TBAi).
-   - Zero Sandpack (too heavy/laggy), zero Tauri `unstable` multi-webview (`Window::add_child` fails in Web UI and has Windows WebView2 z-order/deadlock issues).
-   - Hoisted outside `VirtualizedTranscript` and `DockviewWorkspace` scroll containers so virtualized list scrolling never unmounts/reloads the `<iframe>` or drops the Browser WebSocket (avoids Cherry Studio `#18552`).
+3. **Simple, Lean, Durable (No Security Overhead)**:
+   - Local single-user app: no egress proxy, no URL-allowlist bureaucracy, no Dyad reverse proxy, no bolt.diy port orchestrator.
+   - Keep only the 3 functional invariants that prevent breakage: (a) per-project `--session` + `--profile` so Chrome never collides (`agent-browser#896`) or mixes cookies, (b) Bun WS proxy so `agent-browser`'s `origin.rs` never returns `403`, and (c) `<iframe srcDoc>` sandbox without `allow-same-origin` so preview code never breaks TBAi's DOM.
+   - Zero Sandpack, zero Tauri `unstable` multi-webview (`Window::add_child`).
+   - Mounted as an `AppShell` sibling outside `DockviewWorkspace` and `VirtualizedTranscript` so chat scrolling or tab switching never reloads the `<iframe>` or drops the Browser WebSocket (avoids Cherry Studio `#18552`).
 
 ---
 
@@ -67,8 +70,12 @@ The right-hand panel header always displays:
 - **Placement (`web/src/app/layout/AppShell.tsx`)**:
   - Render `<RightPanel />` as a flex sibling right after `<main>` inside the main horizontal row (`ActivityBar | Sidebar | main | RightPanel`), sharing the exact resize-handle pattern used by `Sidebar`.
   - Never inside `DockviewWorkspace` or `VirtualizedTranscript`.
-- **Layout state (`web/src/features/desktop/state/desktopLayout.ts`)**:
+- **Layout & Sizing (`web/src/features/desktop/state/desktopLayout.ts`)**:
   - Add `rightPanelVisible: boolean` (default `false`), `rightPanelTab: "preview" | "browser"` (default `"preview"`), and device-local `rightPanelWidth: number` (default `520`, clamped `[340, 1100]`, persisted locally alongside `sidebarWidth`).
+  - **Conversation width floor**: enforce `>= 400px` for chat; when the window is too narrow to fit `Sidebar + 400px chat + 340px panel`, float `<RightPanel />` over chat instead of crushing it.
+  - **Orphan cleanup**: deleting a folder or conversation prunes its `byScope[scopeKey]` entries and closes/removes its browser profile.
+- **Auto-focus (OpenHands pattern, minimal)**:
+  - Expose a single tiny active-scope focus hook/tool (`focusPanel({ tab: "preview" | "browser" })`) so when the active project's agent opens a URL or produces a preview, the panel can focus it automatically—ignoring background projects so they never hijack the screen.
 - **Tauri + Web parity (`src-tauri/tauri.conf.json`)**:
   - Add `ws://127.0.0.1:* ws://localhost:*` to `connect-src` and `frame-src 'self' blob: data:` so both `Preview` (`srcDoc`) and `Browser` (WS proxy) work identically in Web UI and Tauri Desktop.
 
