@@ -4,17 +4,34 @@
  * dropped; error card + Retry) and Phase 4 behavior (theme subscription
  * re-render, near-viewport gating, stale-SVG retention).
  * The plugin loader is injected (`loadPlugin` seam) — no real mermaid.
+ *
+ * Also pins the STRICT invalid-syntax policy (the engine sees the original
+ * source exactly once; nothing rewrites it) and the error card's
+ * user-initiated "Fix with AI" action (prompt content, gating, one send).
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { act, type FC } from "react";
+import { act, useLayoutEffect, type FC } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  AssistantRuntimeProvider,
+  ThreadPrimitive,
+  useAui,
+  useExternalStoreRuntime,
+  type AppendMessage,
+  type ThreadMessageLike,
+} from "@assistant-ui/react";
+import {
   buildMermaidConfig,
+  buildMermaidFixAppendInput,
+  buildMermaidFixPrompt,
   clearMermaidSvgCache,
   MERMAID_GANTT_USE_WIDTH_PX,
   mermaidErrorHint,
   MermaidRendererInner,
+  StreamdownMermaidRenderer,
+  useMermaidFixAction,
 } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
+import { useAvailabilityStore } from "@web/features/availability/availabilityStore.ts";
 import { MERMAID_MAX_CHARS, MERMAID_MAX_EDGES } from "@web/config/markdown.ts";
 
 const PlainPre: FC<Record<string, unknown>> = (props) => <pre {...props} />;
@@ -107,11 +124,18 @@ type LoadMermaidPlugin = NonNullable<
   React.ComponentProps<typeof MermaidRendererInner>["loadPlugin"]
 >;
 
+/** Error-card action seams (everything a standalone render may configure). */
+interface RendererFixOptions {
+  onFixWithAi?: (prompt: string) => boolean;
+  fixDisabled?: boolean;
+}
+
 function renderer(
   code: string,
   isIncomplete: boolean,
   loadPlugin: LoadMermaidPlugin,
   viewportNear = true,
+  fix: RendererFixOptions = {},
 ) {
   return (
     <MermaidRendererInner
@@ -120,6 +144,8 @@ function renderer(
       isIncomplete={isIncomplete}
       loadPlugin={loadPlugin}
       viewportNear={viewportNear}
+      onFixWithAi={fix.onFixWithAi}
+      fixDisabled={fix.fixDisabled}
     />
   );
 }
@@ -784,4 +810,319 @@ describe("mermaid fullscreen overlay", () => {
     expect(scroller.scrollLeft).not.toBe(zoomedPosition);
     expect(scroller.scrollLeft).toBe(0);
   });
+});
+
+describe("buildMermaidFixPrompt", () => {
+  const SOURCE = "gantt\n  title Plan\n  Task :a1, 2025-01-01, 3d";
+  const ERROR = "Cannot read properties of undefined (reading 'type')";
+
+  it("includes the engine error, the hint and the source verbatim", () => {
+    const hint = "Task names cannot contain ':'.";
+    const prompt = buildMermaidFixPrompt(SOURCE, ERROR, hint);
+    expect(prompt).toContain(ERROR);
+    expect(prompt).toContain(`Hint: ${hint}`);
+    // The source sits verbatim inside a mermaid fence - never rewritten.
+    expect(prompt).toContain(`\`\`\`mermaid\n${SOURCE}\n\`\`\``);
+    expect(prompt).toContain("corrected");
+    expect(prompt).toContain("valid Mermaid syntax");
+  });
+
+  it("omits the hint line when there is no hint", () => {
+    const prompt = buildMermaidFixPrompt(SOURCE, ERROR, null);
+    expect(prompt).not.toContain("Hint:");
+    expect(prompt).toContain(ERROR);
+    expect(prompt).toContain(SOURCE);
+  });
+
+  it("adds no blank line inside the fence when the source ends with a newline", () => {
+    const prompt = buildMermaidFixPrompt("graph TD;\n", ERROR, null);
+    expect(prompt).toContain("```mermaid\ngraph TD;\n```");
+  });
+});
+
+describe("mermaid error card fix action", () => {
+  // A deterministic Gantt crash: the source stays untouched, the card explains.
+  const GANTT_SOURCE =
+    "gantt\n  title Broken\n  Task :a1, 2025-01-01, 3d\n  Task :b1, 2025-01-02, 2d, %";
+  const GANTT_CRASH = "Cannot read properties of undefined (reading 'type')";
+
+  function buttonByText(container: HTMLElement, text: string): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll("button")).find(
+      (element) => element.textContent === text,
+    );
+  }
+
+  /** Mounts the card in its error state: the engine rejects with `crash`. */
+  async function mountErrorCard(fix: RendererFixOptions = {}, crash = GANTT_CRASH) {
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const entry = await mount(renderer(GANTT_SOURCE, false, loadPlugin, true, fix));
+    await flush();
+    expect(fake.calls).toEqual([GANTT_SOURCE]);
+    fake.pending.get(GANTT_SOURCE)?.reject(new Error(crash));
+    await flush();
+    expect(entry.container.querySelector(".aui-mermaid-error")).not.toBeNull();
+    return { ...entry, fake };
+  }
+
+  it("renders Fix with AI only when the fix action is provided", async () => {
+    const without = await mountErrorCard();
+    expect(buttonByText(without.container, "Fix with AI")).toBeUndefined();
+    await unmount(without);
+
+    const sent: string[] = [];
+    const withFix = await mountErrorCard({
+      onFixWithAi: (prompt) => {
+        sent.push(prompt);
+        return true;
+      },
+    });
+    const button = buttonByText(withFix.container, "Fix with AI");
+    expect(button).toBeDefined();
+    expect(button?.disabled).toBe(false);
+  }, 30000);
+
+  it("respects fixDisabled", async () => {
+    const { container } = await mountErrorCard({ onFixWithAi: () => true, fixDisabled: true });
+    expect(buttonByText(container, "Fix with AI")?.disabled).toBe(true);
+  }, 30000);
+
+  it("sends the exact prompt once and disables until the error changes", async () => {
+    const sent: string[] = [];
+    const { container, fake } = await mountErrorCard({
+      onFixWithAi: (prompt) => {
+        sent.push(prompt);
+        return true;
+      },
+    });
+    const expected = buildMermaidFixPrompt(
+      GANTT_SOURCE,
+      GANTT_CRASH,
+      mermaidErrorHint(GANTT_CRASH, GANTT_SOURCE),
+    );
+
+    await act(async () => {
+      buttonByText(container, "Fix with AI")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(sent).toEqual([expected]);
+    expect(buttonByText(container, "Fix with AI")?.disabled).toBe(true);
+
+    // A second click cannot double-send.
+    await act(async () => {
+      buttonByText(container, "Fix with AI")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(sent).toHaveLength(1);
+
+    // Retry that fails with a DIFFERENT error re-enables the action: the
+    // dispatched flag belongs to the error it was sent for.
+    await act(async () => {
+      buttonByText(container, "Retry")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush();
+    fake.pending.get(GANTT_SOURCE)?.reject(new Error("second parse failure"));
+    await flush();
+    expect(buttonByText(container, "Fix with AI")?.disabled).toBe(false);
+  }, 30000);
+
+  it("cannot double-send two clicks dispatched in the same tick", async () => {
+    const sent: string[] = [];
+    const { container } = await mountErrorCard({
+      onFixWithAi: (prompt) => {
+        sent.push(prompt);
+        return true;
+      },
+    });
+    await act(async () => {
+      // Both dispatches happen before React commits the disabled state.
+      const button = buttonByText(container, "Fix with AI");
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(sent).toHaveLength(1);
+  }, 30000);
+
+  it("re-enables after a refused send (no dead end)", async () => {
+    const sent: string[] = [];
+    const { container } = await mountErrorCard({
+      onFixWithAi: (prompt) => {
+        sent.push(prompt);
+        return false;
+      },
+    });
+    await act(async () => {
+      buttonByText(container, "Fix with AI")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    // The action reported failure: the marker is cleared, so a retry is possible.
+    expect(buttonByText(container, "Fix with AI")?.disabled).toBe(false);
+    await act(async () => {
+      buttonByText(container, "Fix with AI")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    expect(sent).toHaveLength(2);
+  }, 30000);
+
+  it("keeps invalid Gantt source byte-identical (STRICT, no rewriting)", async () => {
+    const { container, fake } = await mountErrorCard();
+    const card = container.querySelector(".aui-mermaid-error");
+    expect(card?.textContent).toContain(GANTT_CRASH);
+    expect(card?.textContent).toContain("Gantt");
+    // The displayed source is byte-identical to what the model authored.
+    expect(container.querySelector(".aui-mermaid-error details code")?.textContent).toBe(
+      GANTT_SOURCE,
+    );
+    // The engine saw the original source exactly once: there is no retry
+    // with sanitized/escaped text.
+    expect(fake.calls).toEqual([GANTT_SOURCE]);
+  }, 30000);
+});
+
+describe("StreamdownMermaidRenderer runtime wiring", () => {
+  it("renders outside an AssistantRuntimeProvider (optional thread scope)", async () => {
+    const { container } = await mount(
+      <StreamdownMermaidRenderer code="graph TD; A-->B;" isIncomplete language="mermaid" />,
+    );
+    await flush();
+    // The `optional` thread scope resolves to undefined instead of throwing,
+    // so the fix action is simply omitted and the skeleton still renders.
+    expect(container.querySelector('[data-testid="streamdown-mermaid-loading"]')).not.toBeNull();
+  }, 30000);
+});
+
+describe("buildMermaidFixAppendInput", () => {
+  it("returns the exact append payload", () => {
+    const runConfig = { custom: { temperature: 0.2 } };
+    expect(buildMermaidFixAppendInput("fix it", runConfig)).toEqual({
+      role: "user",
+      content: [{ type: "text", text: "fix it" }],
+      runConfig,
+      startRun: true,
+    });
+  });
+});
+
+describe("useMermaidFixAction", () => {
+  let appended: AppendMessage[] = [];
+
+  interface FixProbeHandle {
+    action: ReturnType<typeof useMermaidFixAction> | null;
+    aui: ReturnType<typeof useAui> | null;
+  }
+
+  function FixProbe({ probe }: { probe: FixProbeHandle }) {
+    const action = useMermaidFixAction();
+    const aui = useAui();
+    useLayoutEffect(() => {
+      probe.action = action;
+      probe.aui = aui;
+    });
+    return null;
+  }
+
+  function FixScene({ probe, isRunning = false }: { probe: FixProbeHandle; isRunning?: boolean }) {
+    const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+      messages: [],
+      isRunning,
+      convertMessage: (message) => message,
+      onNew: async (message) => {
+        appended.push(message);
+      },
+    });
+    return (
+      <AssistantRuntimeProvider runtime={runtime}>
+        <ThreadPrimitive.Root>
+          <FixProbe probe={probe} />
+        </ThreadPrimitive.Root>
+      </AssistantRuntimeProvider>
+    );
+  }
+
+  async function mountFixScene(isRunning = false) {
+    const probe: FixProbeHandle = { action: null, aui: null };
+    const entry = await mount(<FixScene probe={probe} isRunning={isRunning} />);
+    return { ...entry, probe };
+  }
+
+  afterEach(() => {
+    appended = [];
+    // The probe may still be mounted when this runs (afterEach order): the
+    // store update must flush inside act like any other state change.
+    act(() => useAvailabilityStore.setState({ status: "unknown" }));
+  });
+
+  it("appends ONE user text message carrying startRun and the composer run config", async () => {
+    const { probe } = await mountFixScene();
+    const runConfig = { custom: { temperature: 0.2 } };
+    act(() => probe.aui?.composer.setRunConfig(runConfig));
+
+    let result: boolean | undefined;
+    await act(async () => {
+      result = probe.action?.onFixWithAi?.("fix the diagram");
+    });
+
+    expect(result).toBe(true);
+    expect(appended).toHaveLength(1);
+    const message = appended[0] as AppendMessage;
+    expect(message.role).toBe("user");
+    expect(message.content).toEqual([{ type: "text", text: "fix the diagram" }]);
+    expect(message.startRun).toBe(true);
+    expect(message.runConfig).toEqual(runConfig);
+  }, 30000);
+
+  it("appends nothing while the thread is running", async () => {
+    const { probe } = await mountFixScene(true);
+    let result: boolean | undefined;
+    await act(async () => {
+      result = probe.action?.onFixWithAi?.("fix");
+    });
+    expect(result).toBe(false);
+    expect(appended).toHaveLength(0);
+  }, 30000);
+
+  it("appends nothing while offline", async () => {
+    const { probe } = await mountFixScene();
+    act(() => useAvailabilityStore.setState({ status: "offline" }));
+    let result: boolean | undefined;
+    await act(async () => {
+      result = probe.action?.onFixWithAi?.("fix");
+    });
+    expect(result).toBe(false);
+    expect(appended).toHaveLength(0);
+  }, 30000);
+
+  it("re-reads thread and availability state at click time, not render values", async () => {
+    const { root, probe } = await mountFixScene();
+    const staleRunning = probe.action?.onFixWithAi;
+    expect(staleRunning).toBeDefined();
+
+    // The thread starts running AFTER this handler rendered: the live read
+    // must block, a render-captured value would not.
+    await act(async () => {
+      root.render(<FixScene probe={probe} isRunning />);
+    });
+    let result: boolean | undefined;
+    await act(async () => {
+      result = staleRunning?.("fix");
+    });
+    expect(result).toBe(false);
+    expect(appended).toHaveLength(0);
+
+    // Same for availability: offline after the handler rendered.
+    await act(async () => {
+      root.render(<FixScene probe={probe} />);
+    });
+    const staleOnline = probe.action?.onFixWithAi;
+    act(() => useAvailabilityStore.setState({ status: "offline" }));
+    await act(async () => {
+      result = staleOnline?.("fix");
+    });
+    expect(result).toBe(false);
+    expect(appended).toHaveLength(0);
+  }, 30000);
 });

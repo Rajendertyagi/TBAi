@@ -34,7 +34,12 @@
  *    reset / download SVG / copy source / expand) plus the fullscreen
  *    overlay with wheel zoom around the pointer (non-passive listener)
  *    and drag pan. The SVG download serializes the engine output as an
- *    `image/svg+xml` blob.
+ *    `image/svg+xml` blob;
+ *  - STRICT invalid-syntax policy: the engine sees the source exactly as
+ *    authored (no silent regex rewriting, ever); the error card shows a
+ *    hint + the raw error, Retry, and a user-initiated "Fix with AI" that
+ *    sends the broken source to the model as a new message and never
+ *    mutates this fence's source.
  */
 
 import {
@@ -51,6 +56,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon, CopyIcon, Download, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { useAui, useAuiState, type RunConfig } from "@assistant-ui/react";
 import type { DiagramPlugin, MermaidConfig } from "@streamdown/mermaid";
 import {
   defaultComponents as streamdownDefaultComponents,
@@ -69,6 +75,8 @@ import {
   type ZoomState,
 } from "@/components/assistant-ui/elements/mermaidZoomMath";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { useAvailabilityStore } from "@/features/availability/availabilityStore";
+import { logger } from "@/lib/logger";
 import { readTypography, subscribeInterfaceFont } from "@/features/appearance/typography";
 import { THEME_ATTRIBUTE } from "@/features/appearance/theme-dom";
 
@@ -217,6 +225,47 @@ export function mermaidErrorHint(message: string, source: string): string | null
     return "This diagram uses invalid Mermaid syntax.";
   }
   return null;
+}
+
+/**
+ * Builds the user prompt behind the error card's "Fix with AI" action.
+ *
+ * Pure and STRICT: the broken source is embedded VERBATIM in a mermaid fence
+ * (never escaped, trimmed or regex-rewritten) together with the exact engine
+ * error and, when one was classified, the human hint. The model is asked for
+ * one corrected fenced block; it arrives as a separate message, so this
+ * fence's source is never mutated.
+ */
+export function buildMermaidFixPrompt(code: string, error: string, hint: string | null): string {
+  // The closing fence goes on its own line without adding a blank line to a
+  // source that already ends with a newline - the fence body stays verbatim.
+  const fenced = `\`\`\`mermaid\n${code}${code.endsWith("\n") ? "" : "\n"}\`\`\``;
+  const lines = ["This Mermaid diagram failed to render.", "", `Error: ${error}`];
+  if (hint !== null) lines.push(`Hint: ${hint}`);
+  lines.push(
+    "",
+    "Broken source:",
+    "",
+    fenced,
+    "",
+    "Return one corrected code block (a single ```mermaid fence) using valid Mermaid syntax. Keep the diagram's intent; fix only what is invalid.",
+  );
+  return lines.join("\n");
+}
+
+/**
+ * The append payload for the fix action: one ordinary user text message that
+ * starts a run with the composer's current run config (the same shape GenUI's
+ * form submit uses). Pure, so the exact payload - including `startRun` and
+ * `runConfig` - is unit-testable.
+ */
+export function buildMermaidFixAppendInput(prompt: string, runConfig: RunConfig) {
+  return {
+    role: "user" as const,
+    content: [{ type: "text" as const, text: prompt }],
+    runConfig,
+    startRun: true as const,
+  };
 }
 
 /** Serializes engine renders; a rejection never poisons the queue. */
@@ -467,6 +516,10 @@ interface MermaidInnerProps {
   readonly viewportNear?: boolean | undefined;
   /** Test seam: shorten the per-render timeout (defaults to the real one). */
   readonly renderTimeoutMs?: number | undefined;
+  /** User-initiated fix action for the error card (omitted outside a runtime). */
+  readonly onFixWithAi?: ((prompt: string) => boolean) | undefined;
+  /** Disables the fix action while the thread cannot accept a message. */
+  readonly fixDisabled?: boolean | undefined;
 }
 
 /**
@@ -481,6 +534,8 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   loadPlugin = loadMermaidPlugin,
   viewportNear,
   renderTimeoutMs = MERMAID_RENDER_TIMEOUT_MS,
+  onFixWithAi,
+  fixDisabled = false,
 }) => {
   const { config, snapshot } = useMermaidConfig();
   // A cached SVG paints on the first frame: no skeleton flash, no height
@@ -491,6 +546,13 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [staleError, setStaleError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The error a fix click was already dispatched for: keying the flag by the
+  // error message resets it whenever the error changes, and it can never leak
+  // into a later, different failure (or a retry of this one).
+  const [fixSentFor, setFixSentFor] = useState<string | null>(null);
+  // Synchronous twin of fixSentFor: a second dispatch in the same tick, before
+  // React commits the state update, is stopped by this ref.
+  const fixSentRef = useRef<string | null>(null);
   const [nearFromObserver, setNearFromObserver] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   // Seeded from the cache-backed initial state: a cached remount may skip the
@@ -660,6 +722,8 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
     // A deterministic engine crash gets a human summary; the raw message stays
     // one line below (and unclassified errors keep the current single line).
     const hint = mermaidErrorHint(error, code);
+    // One click per error: the flag belongs to the message it was sent for.
+    const fixSent = fixSentFor === error;
     return (
       <div
         ref={hostRef}
@@ -677,6 +741,30 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
         >
           Retry
         </button>
+        {onFixWithAi ? (
+          <button
+            type="button"
+            className="mt-2 ml-3 text-sm underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={fixDisabled || fixSent}
+            onClick={() => {
+              // Same-tick guard first: the disabled attribute only applies
+              // after the state below commits.
+              if (fixSentRef.current === error) return;
+              fixSentRef.current = error;
+              const sent = onFixWithAi(buildMermaidFixPrompt(code, error, hint));
+              if (!sent) {
+                // Refused or failed: clear the marker so the user can retry
+                // instead of hitting a dead end.
+                fixSentRef.current = null;
+                setFixSentFor(null);
+                return;
+              }
+              setFixSentFor(error);
+            }}
+          >
+            Fix with AI
+          </button>
+        ) : null}
         <details className="mt-2">
           <summary className="text-muted-foreground cursor-pointer text-xs">Source</summary>
           <Pre>
@@ -1123,6 +1211,54 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
   );
 };
 
+/** What the error card needs from the runtime: the action and its disabled state. */
+export interface MermaidFixAction {
+  readonly onFixWithAi: ((prompt: string) => boolean) | undefined;
+  readonly fixDisabled: boolean;
+}
+
+/**
+ * Wires the error card's "Fix with AI" action to the ACTIVE runtime, so it
+ * behaves identically in Direct Chat and OpenCode Chat - no engine-specific
+ * branch.
+ *
+ * `s.optional.thread` is the documented non-throwing seam, so it is safe
+ * during render (it resolves to undefined outside a runtime provider, and the
+ * action is then omitted). The non-optional accessors - `aui.thread()`,
+ * `aui.thread.getState()`, `aui.composer.getState()` - are confined to the
+ * click handler, which re-reads the gates LIVE instead of trusting the values
+ * captured by its render.
+ */
+export function useMermaidFixAction(): MermaidFixAction {
+  const aui = useAui();
+  const hasThread = useAuiState((s) => s.optional.thread !== undefined);
+  const threadRunning = useAuiState((s) => s.optional.thread?.isRunning ?? false);
+  const threadSendDisabled = useAuiState((s) => s.optional.thread?.isSendDisabled ?? false);
+  const offline = useAvailabilityStore((state) => state.status === "offline");
+
+  if (!hasThread) return { onFixWithAi: undefined, fixDisabled: false };
+
+  const onFixWithAi = (prompt: string): boolean => {
+    try {
+      const liveThread = aui.thread.getState();
+      if (liveThread.isRunning || liveThread.isSendDisabled) return false;
+      if (useAvailabilityStore.getState().status === "offline") return false;
+      aui.thread().append(buildMermaidFixAppendInput(prompt, aui.composer.getState().runConfig));
+      return true;
+    } catch (cause) {
+      // A disposed runtime must never crash the fence; the prompt text is
+      // never logged.
+      logger.warn("chat", "mermaid_fix_with_ai_failed", {
+        errorType: cause instanceof Error ? cause.name : typeof cause,
+        errorMessage: cause instanceof Error ? cause.message : String(cause),
+      });
+      return false;
+    }
+  };
+
+  return { onFixWithAi, fixDisabled: threadRunning || threadSendDisabled || offline };
+}
+
 /**
  * The `plugins.renderers` entry for mermaid.
  *
@@ -1133,8 +1269,17 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
  * the prop is equivalent to calling the hook here - and keeps this module free
  * of a second subscription.
  */
-export const StreamdownMermaidRenderer: FC<CustomRendererProps> = ({ code, isIncomplete }) => (
-  <MermaidRendererInner code={code} components={NATIVE_CODE_PARTS} isIncomplete={isIncomplete} />
-);
+export const StreamdownMermaidRenderer: FC<CustomRendererProps> = ({ code, isIncomplete }) => {
+  const { onFixWithAi, fixDisabled } = useMermaidFixAction();
+  return (
+    <MermaidRendererInner
+      code={code}
+      components={NATIVE_CODE_PARTS}
+      isIncomplete={isIncomplete}
+      onFixWithAi={onFixWithAi}
+      fixDisabled={fixDisabled}
+    />
+  );
+};
 
 StreamdownMermaidRenderer.displayName = "StreamdownMermaidRenderer";
