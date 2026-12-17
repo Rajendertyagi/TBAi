@@ -5,6 +5,7 @@ import path from "node:path";
 describe("OpenCode session import frontend integration guards", () => {
   let dialogSource = "";
   let sidebarSource = "";
+  let navigatorSource = "";
   let apiSource = "";
 
   beforeAll(async () => {
@@ -12,6 +13,9 @@ describe("OpenCode session import frontend integration guards", () => {
       path.join(REPO_ROOT, "web/src/features/opencode/OpenCodeImportDialog.tsx"),
     ).text();
     sidebarSource = await Bun.file(path.join(REPO_ROOT, "web/src/components/Sidebar.tsx")).text();
+    navigatorSource = await Bun.file(
+      path.join(REPO_ROOT, "web/src/features/sidebar/components/ThreadNavigator.tsx"),
+    ).text();
     apiSource = await Bun.file(
       path.join(REPO_ROOT, "web/src/features/opencode/opencodeImportApi.ts"),
     ).text();
@@ -92,9 +96,10 @@ describe("OpenCode session import frontend integration guards", () => {
     });
 
     it("provides 'Import from OpenCode' option in the Chats section menu", () => {
-      expect(sidebarSource).toContain(
-        "<DropdownMenuItem onSelect={() => setImportOpenCodeOpen(true)}",
-      );
+      // The section menus moved with the thread list into ThreadNavigator;
+      // Sidebar still owns the dialog and wires the callback that opens it.
+      expect(navigatorSource).toContain("onSelect={onImportOpenCode}");
+      expect(sidebarSource).toContain("onImportOpenCode={() => setImportOpenCodeOpen(true)}");
     });
   });
 

@@ -40,6 +40,21 @@ export const SIDEBAR_DEFAULT_WIDTH = 224;
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 480;
 
+/** Default / bounds for the right workbench width (px). */
+export const RIGHT_PANEL_DEFAULT_WIDTH = 420;
+export const RIGHT_PANEL_MIN_WIDTH = 340;
+export const RIGHT_PANEL_MAX_WIDTH = 1100;
+
+/** Keyboard resize step for the workbench separator (px). */
+export const RIGHT_PANEL_RESIZE_STEP = 16;
+
+/**
+ * The chat column's floor. When the window cannot fit the navigator and the
+ * workbench without squeezing chat below this, the workbench floats over the
+ * chat instead of shrinking it further.
+ */
+export const CHAT_FLOOR_WIDTH = 400;
+
 /**
  * Expanded width of the left chrome overlay while the conversation search
  * input is open (toggle button + input + clear button + padding). Consumed

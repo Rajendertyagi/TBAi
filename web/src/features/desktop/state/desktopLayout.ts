@@ -5,6 +5,9 @@ import {
   clamp,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
+  RIGHT_PANEL_DEFAULT_WIDTH,
+  RIGHT_PANEL_MAX_WIDTH,
+  RIGHT_PANEL_MIN_WIDTH,
 } from "../../../lib/window-chrome";
 import {
   sidebarConfig,
@@ -23,17 +26,32 @@ function patchDesktop(desktop: Record<string, unknown>): void {
     .catch(() => {});
 }
 
+/** The workbench views the right panel can show. Preview and Browser are scaffolds in P1. */
+export type RightPanelTab = "preview" | "browser";
+
+/** Type guard for persisted payloads and UI input. */
+export function isRightPanelTab(value: unknown): value is RightPanelTab {
+  return value === "preview" || value === "browser";
+}
+
 /**
  * Desktop chrome layout + sidebar view preferences.
  * SQLite is authoritative for shared portable desktop fields; this store holds
- * current UI state and patches SQLite on user changes. Only `sidebarWidth` is
- * persisted locally (device-specific). Before hydration, defaults are used.
+ * current UI state and patches SQLite on user changes. `sidebarWidth` and the
+ * right workbench's visibility/tab/width are persisted locally
+ * (device-specific). Before hydration, defaults are used.
  */
 interface DesktopLayoutState {
   sidebarVisible: boolean;
   statusBarVisible: boolean;
   /** Local/device-only (persisted). */
   sidebarWidth: number;
+  /** Right workbench visibility (device-local). UI-only: never touches chat state. */
+  rightPanelVisible: boolean;
+  /** Last workbench view (device-local; per-scope state arrives with P2). */
+  rightPanelTab: RightPanelTab;
+  /** Right workbench width in px (device-local, clamped to the token bounds). */
+  rightPanelWidth: number;
   chatWidth: ChatWidth;
   sidebarSort: SidebarSortMode;
   sectionOrder: readonly SidebarSectionId[];
@@ -50,6 +68,10 @@ interface DesktopLayoutState {
   setSidebar: (v: boolean) => void;
   setStatusBar: (v: boolean) => void;
   setSidebarWidth: (w: number) => void;
+  toggleRightPanel: () => void;
+  setRightPanelVisible: (v: boolean) => void;
+  setRightPanelTab: (tab: RightPanelTab) => void;
+  setRightPanelWidth: (w: number) => void;
   setChatWidth: (w: ChatWidth) => void;
   setSidebarSort: (sort: SidebarSortMode) => void;
   moveSection: (id: SidebarSectionId, delta: number) => void;
@@ -65,9 +87,12 @@ interface DesktopLayoutState {
 
 interface PersistedLayoutLocal {
   sidebarWidth: number;
+  rightPanelVisible: boolean;
+  rightPanelTab: RightPanelTab;
+  rightPanelWidth: number;
 }
 
-const STORE_VERSION = 2;
+const STORE_VERSION = 3;
 
 let searchSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -84,6 +109,10 @@ function defaultState(): Omit<
   | "setSidebar"
   | "setStatusBar"
   | "setSidebarWidth"
+  | "toggleRightPanel"
+  | "setRightPanelVisible"
+  | "setRightPanelTab"
+  | "setRightPanelWidth"
   | "setChatWidth"
   | "setSidebarSort"
   | "moveSection"
@@ -100,6 +129,11 @@ function defaultState(): Omit<
     sidebarVisible: true,
     statusBarVisible: true,
     sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+    // The workbench is part of the default three-area layout; hiding it is a
+    // user action, restored per device.
+    rightPanelVisible: true,
+    rightPanelTab: "preview",
+    rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     chatWidth: DEFAULT_CHAT_WIDTH,
     sidebarSort: sidebarConfig.defaultSort,
     sectionOrder: sidebarConfig.defaultSectionOrder,
@@ -113,9 +147,19 @@ function defaultState(): Omit<
   };
 }
 
-export function migratePersisted(persisted: unknown): { sidebarWidth: number } {
+/**
+ * Validate a persisted device-local layout payload.
+ * Each field falls back independently, so one corrupt value cannot reset the
+ * others; the workbench width is clamped to the shared token bounds.
+ */
+export function migratePersisted(persisted: unknown): PersistedLayoutLocal {
   if (typeof persisted !== "object" || persisted === null) {
-    return { sidebarWidth: SIDEBAR_DEFAULT_WIDTH };
+    return {
+      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+      rightPanelVisible: true,
+      rightPanelTab: "preview",
+      rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
+    };
   }
   const p = persisted as Record<string, unknown>;
   return {
@@ -123,6 +167,12 @@ export function migratePersisted(persisted: unknown): { sidebarWidth: number } {
       typeof p.sidebarWidth === "number" && Number.isFinite(p.sidebarWidth)
         ? clamp(p.sidebarWidth, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
         : SIDEBAR_DEFAULT_WIDTH,
+    rightPanelVisible: typeof p.rightPanelVisible === "boolean" ? p.rightPanelVisible : true,
+    rightPanelTab: isRightPanelTab(p.rightPanelTab) ? p.rightPanelTab : "preview",
+    rightPanelWidth:
+      typeof p.rightPanelWidth === "number" && Number.isFinite(p.rightPanelWidth)
+        ? clamp(p.rightPanelWidth, RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH)
+        : RIGHT_PANEL_DEFAULT_WIDTH,
   };
 }
 
@@ -151,6 +201,11 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
         patchDesktop({ statusBarVisible: v });
       },
       setSidebarWidth: (w) => set({ sidebarWidth: clamp(w, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH) }),
+      toggleRightPanel: () => set((s) => ({ rightPanelVisible: !s.rightPanelVisible })),
+      setRightPanelVisible: (v) => set({ rightPanelVisible: v }),
+      setRightPanelTab: (tab) => set({ rightPanelTab: tab }),
+      setRightPanelWidth: (w) =>
+        set({ rightPanelWidth: clamp(w, RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH) }),
       setChatWidth: (w) => {
         set({ chatWidth: w });
         patchDesktop({ chatWidth: w });
@@ -211,13 +266,17 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
       name: "tbai:desktopLayout",
       version: STORE_VERSION,
       migrate: (persisted) => migratePersisted(persisted),
-      // Only sidebarWidth is local/device-specific.
+      // Device-local only: the sidebar and workbench geometry. Everything else
+      // in this store is SQLite-authoritative shared preference.
       partialize: (s) => ({
         sidebarWidth: s.sidebarWidth,
+        rightPanelVisible: s.rightPanelVisible,
+        rightPanelTab: s.rightPanelTab,
+        rightPanelWidth: s.rightPanelWidth,
       }),
       merge: (persisted, current) => {
         const local = migratePersisted(persisted);
-        return { ...current, sidebarWidth: local.sidebarWidth };
+        return { ...current, ...local };
       },
     },
   ),

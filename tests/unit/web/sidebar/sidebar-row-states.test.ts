@@ -18,7 +18,7 @@ const STYLESHEET = "web/src/styles/globals.css";
 const ROW = "web/src/features/sidebar/components/SidebarThreadRow.tsx";
 const FOLDER_ROWS = "web/src/features/sidebar/components/FolderConversationRow.tsx";
 const FOLDER_HEADER = "web/src/features/sidebar/components/FolderHeader.tsx";
-const SIDEBAR = "web/src/components/Sidebar.tsx";
+const THREAD_NAVIGATOR = "web/src/features/sidebar/components/ThreadNavigator.tsx";
 const HOOK = "web/src/features/sidebar/hooks/useConversationsList.ts";
 
 let css: string;
@@ -32,7 +32,7 @@ function utilityBody(source: string, name: string): string | null {
 
 beforeAll(async () => {
   css = await Bun.file(path.join(REPO_ROOT, STYLESHEET)).text();
-  for (const file of [ROW, FOLDER_ROWS, FOLDER_HEADER, SIDEBAR, HOOK]) {
+  for (const file of [ROW, FOLDER_ROWS, FOLDER_HEADER, THREAD_NAVIGATOR, HOOK]) {
     sources.set(file, await Bun.file(path.join(REPO_ROOT, file)).text());
   }
 });
@@ -100,8 +100,8 @@ describe("the section badge shows the filtered total, not the loaded page", () =
     expect(stripComments(sources.get(HOOK) ?? "")).toContain("data.total");
   });
 
-  it("the sidebar feeds both section counts from their real source", () => {
-    const code = stripComments(sources.get(SIDEBAR) ?? "");
+  it("the thread navigator feeds both section counts from their real source", () => {
+    const code = stripComments(sources.get(THREAD_NAVIGATOR) ?? "");
     expect(code).toContain("chats.total");
     expect(code).toContain("folderCount");
   });

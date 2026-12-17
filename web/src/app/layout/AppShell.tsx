@@ -18,6 +18,8 @@ import { isTauri } from "../../lib/platform";
 import { syncChromeVars } from "../../lib/chrome-vars";
 import { chatColumnWidth } from "../../config/chat";
 import { useDesktopLayout } from "../../features/desktop/state/desktopLayout";
+import { RightPanel } from "../../features/right-panel/RightPanel";
+import { useRightPanelShortcut } from "../../features/right-panel/state/useRightPanelShortcut";
 import { useAvailabilityStore } from "../../features/availability/availabilityStore";
 import { registerAvailabilityRecovery } from "../../features/availability/recovery";
 import { registerTabReconciliation } from "../../features/chat/state/tabReconciliation";
@@ -65,8 +67,13 @@ export function AppShell() {
   const sidebarVisible = useDesktopLayout((s) => s.sidebarVisible);
   const statusBarVisible = useDesktopLayout((s) => s.statusBarVisible);
   const sidebarWidth = useDesktopLayout((s) => s.sidebarWidth);
+  const rightPanelWidth = useDesktopLayout((s) => s.rightPanelWidth);
   const chatWidth = useDesktopLayout((s) => s.chatWidth);
   const searchOpen = useDesktopLayout((s) => s.searchOpen);
+
+  // Ctrl/Cmd+Shift+B. Lives here, not in RightPanel, because the panel
+  // unmounts when hidden and the shortcut must still be able to bring it back.
+  useRightPanelShortcut();
 
   const localActiveKey = useChatTabsStore((s) => s.localActiveKey);
   const sharedTabs = usePreferencesStore((s) => s.snapshot?.sharedTabs);
@@ -86,11 +93,12 @@ export function AppShell() {
   useEffect(() => {
     syncChromeVars({
       sidebarWidth,
+      rightPanelWidth,
       chatColumnWidth: chatColumnWidth(chatWidth),
       searchOpen,
       captionStrip,
     });
-  }, [sidebarWidth, chatWidth, searchOpen, captionStrip]);
+  }, [sidebarWidth, rightPanelWidth, chatWidth, searchOpen, captionStrip]);
 
   // Global backend availability (Phase 3): exactly one readiness poller for
   // the whole app lifetime, plus the single coordinated recovery listener.
@@ -191,6 +199,9 @@ export function AppShell() {
             </div>
           </PageContextMenu>
         </main>
+        {/* Hoisted workbench: a sibling of <main>, outside Dockview and the
+            virtualized transcript, so chat scrolling never remounts it. */}
+        <RightPanel />
       </div>
 
       {statusBarVisible && <StatusBar />}

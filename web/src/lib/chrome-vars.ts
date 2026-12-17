@@ -15,6 +15,7 @@ import {
  *
  * Variables owned here:
  * - `--sidebar-width` — resizable conversation sidebar.
+ * - `--right-panel-width` — resizable right workbench pane.
  * - `--left-chrome-width` — left overlay (toggle + search) + the in-strip
  *   spacer that clears it when the sidebar is hidden.
  * - `--right-chrome-reserve` — right overlay cluster + caption buttons.
@@ -27,6 +28,7 @@ import {
  */
 export interface ChromeVars {
   sidebarWidth: number;
+  rightPanelWidth: number;
   chatColumnWidth: number;
   searchOpen: boolean;
   /** Frameless Windows caption-button strip (Tauri only). */
@@ -36,6 +38,7 @@ export interface ChromeVars {
 export function syncChromeVars(vars: ChromeVars): void {
   const root = document.documentElement.style;
   root.setProperty("--sidebar-width", `${vars.sidebarWidth}px`);
+  root.setProperty("--right-panel-width", `${vars.rightPanelWidth}px`);
   root.setProperty("--chat-column-width", `${vars.chatColumnWidth}px`);
   root.setProperty("--left-chrome-width", `${leftChromeWidth(vars.searchOpen)}px`);
   root.setProperty("--right-chrome-reserve", `${rightChromeReserve(vars.captionStrip)}px`);

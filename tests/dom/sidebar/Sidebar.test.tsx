@@ -4,6 +4,7 @@ import path from "node:path";
 
 describe("Sidebar architectural guard (Step 1B)", () => {
   let sidebarSource = "";
+  let navigatorSource = "";
   let rowSource = "";
   let viewMenuSource = "";
   let folderRowSource = "";
@@ -11,6 +12,9 @@ describe("Sidebar architectural guard (Step 1B)", () => {
 
   beforeAll(async () => {
     sidebarSource = await Bun.file(path.join(REPO_ROOT, "web/src/components/Sidebar.tsx")).text();
+    navigatorSource = await Bun.file(
+      path.join(REPO_ROOT, "web/src/features/sidebar/components/ThreadNavigator.tsx"),
+    ).text();
     rowSource = await Bun.file(
       path.join(REPO_ROOT, "web/src/features/sidebar/components/SidebarThreadRow.tsx"),
     ).text();
@@ -64,7 +68,11 @@ describe("Sidebar architectural guard (Step 1B)", () => {
     expect(syncSource).not.toContain("reloadThreadList");
   });
 
-  it("Sidebar uses useConversationsList for thread state", () => {
-    expect(sidebarSource).toContain("useConversationsList");
+  it("the thread list uses useConversationsList for thread state", () => {
+    // The list moved into ThreadNavigator (the single left thread surface);
+    // Sidebar composes it rather than owning a second list.
+    expect(sidebarSource).toContain("ThreadNavigator");
+    expect(navigatorSource).toContain("useConversationsList");
+    expect(sidebarSource).not.toContain("useConversationsList");
   });
 });

@@ -11,10 +11,12 @@ import {
   type ChatWidth,
 } from "@web/config/chat";
 import { migratePersisted } from "@web/features/desktop/state/desktopLayout";
+import { RIGHT_PANEL_DEFAULT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from "@web/lib/window-chrome";
 
 /**
  * Guards for the chat-width preference and local desktop layout persistence.
- * Shared desktop fields are SQLite-authoritative; only sidebarWidth persists locally.
+ * Shared desktop fields are SQLite-authoritative; only the sidebar and
+ * workbench geometry (widths, visibility, active tab) persists locally.
  */
 
 describe("chat width settings", () => {
@@ -43,28 +45,50 @@ describe("chat width settings", () => {
   });
 });
 
-describe("migratePersisted carries only local sidebarWidth", () => {
-  it("defaults when payload has no sidebarWidth", () => {
+describe("migratePersisted carries only the device-local layout fields", () => {
+  it("defaults when payload has none of them", () => {
     const migrated = migratePersisted({
       sidebarVisible: false,
       chatWidth: "wide",
       sidebarSort: "created",
     });
-    expect(migrated).toEqual({ sidebarWidth: 224 });
+    expect(migrated).toEqual({
+      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+      rightPanelVisible: true,
+      rightPanelTab: "preview",
+      rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
+    });
   });
 
-  it("preserves a valid persisted sidebarWidth", () => {
-    expect(migratePersisted({ sidebarWidth: 300 }).sidebarWidth).toBe(300);
+  it("preserves valid persisted values", () => {
+    const migrated = migratePersisted({
+      sidebarWidth: 300,
+      rightPanelVisible: false,
+      rightPanelTab: "browser",
+      rightPanelWidth: 600,
+    });
+    expect(migrated.sidebarWidth).toBe(300);
+    expect(migrated.rightPanelVisible).toBe(false);
+    expect(migrated.rightPanelTab).toBe("browser");
+    expect(migrated.rightPanelWidth).toBe(600);
   });
 
-  it("clamps invalid sidebarWidth", () => {
+  it("clamps invalid widths", () => {
     expect(migratePersisted({ sidebarWidth: 99999 }).sidebarWidth).toBeLessThanOrEqual(480);
     expect(migratePersisted({ sidebarWidth: -1 }).sidebarWidth).toBeGreaterThanOrEqual(180);
+    expect(migratePersisted({ rightPanelWidth: 99999 }).rightPanelWidth).toBe(1100);
+    expect(migratePersisted({ rightPanelWidth: -1 }).rightPanelWidth).toBe(340);
+  });
+
+  it("rejects an unknown right-panel tab and a non-boolean visibility", () => {
+    expect(migratePersisted({ rightPanelTab: "files" }).rightPanelTab).toBe("preview");
+    expect(migratePersisted({ rightPanelVisible: "yes" }).rightPanelVisible).toBe(true);
   });
 
   it("survives a corrupt payload", () => {
     for (const bad of [null, undefined, "nope", 42]) {
       expect(migratePersisted(bad).sidebarWidth).toBe(224);
+      expect(migratePersisted(bad).rightPanelWidth).toBe(RIGHT_PANEL_DEFAULT_WIDTH);
     }
   });
 });

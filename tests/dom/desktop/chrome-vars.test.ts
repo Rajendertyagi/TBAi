@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "bun:test";
 import { CHAT_WIDTH_ORDER, chatColumnWidth } from "@web/config/chat";
 import { syncChromeVars } from "@web/lib/chrome-vars";
-import { SIDEBAR_DEFAULT_WIDTH } from "@web/lib/window-chrome";
+import { RIGHT_PANEL_DEFAULT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from "@web/lib/window-chrome";
 
 /**
  * `syncChromeVars` is the ONLY module that turns geometry tokens into CSS
@@ -26,6 +26,7 @@ describe("syncChromeVars publishes the chat column width", () => {
     it(`writes ${chatWidth} as ${chatColumnWidth(chatWidth)}px`, () => {
       syncChromeVars({
         sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+        rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
         chatColumnWidth: chatColumnWidth(chatWidth),
         searchOpen: false,
         captionStrip: false,
@@ -39,11 +40,13 @@ describe("syncChromeVars publishes the chat column width", () => {
     // would collapse to zero-width geometry.
     syncChromeVars({
       sidebarWidth: 304,
+      rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
       chatColumnWidth: 640,
       searchOpen: true,
       captionStrip: true,
     });
     expect(read("--sidebar-width")).toBe("304px");
+    expect(read("--right-panel-width")).toBe(`${RIGHT_PANEL_DEFAULT_WIDTH}px`);
     expect(read("--left-chrome-width")).not.toBe("");
     expect(read("--right-chrome-reserve")).not.toBe("");
     expect(read("--title-bar-height")).not.toBe("");
@@ -54,12 +57,14 @@ describe("syncChromeVars publishes the chat column width", () => {
   it("overwrites a previous value instead of appending", () => {
     syncChromeVars({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+      rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
       chatColumnWidth: chatColumnWidth("wide"),
       searchOpen: false,
       captionStrip: false,
     });
     syncChromeVars({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+      rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
       chatColumnWidth: chatColumnWidth("narrow"),
       searchOpen: false,
       captionStrip: false,
