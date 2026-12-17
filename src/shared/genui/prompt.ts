@@ -23,6 +23,7 @@ import {
 export const GENUI_CUSTOM_RULES: readonly string[] = [
   "Use the available catalog components; do not invent component names.",
   "For charts, use BarChart, LineChart, AreaChart, or PieChart with data: [{label, value}] — never invent Chart or Rechart.",
+  "Gantt diagrams: task names must not contain ':', omit '%' progress fields, and 'after' takes a single task id.",
   "Use a UI block when it materially improves the answer; otherwise answer with prose only.",
   "Keep explanatory prose outside the spec fence.",
   `For a UI block, stream valid JSONL patches inside one ${"```"}${GENUI_FENCE_LANGUAGES[0]} fence.`,
@@ -173,6 +174,7 @@ export const GENUI_COMPACT_INSTRUCTIONS: string = [
   ...compactComponentLines(COMPACT_COMPONENT_NAMES, COMPACT_DESCRIPTION_MAX_CHARS),
   `Actions (bind to Button.on.press only): ${GENUI_ACTION_NAMES.map(actionSignature).join(", ")} - e.g. "on": {"press": {"action": "showToast", "params": {"message": "hi"}}}.`,
   'Bindings: {"$bindState": "/path"} on inputs, {"$state": "/path"} to read; directives are prop expressions, e.g. {"$format": "currency", "value": {"$state": "/total"}}.',
+  "Gantt diagrams: task names must not contain ':', omit '%' progress fields, and 'after' takes a single task id.",
   "Never invent component names. For anything beyond this list (Tabs, Dialog, Drawer, Slider, ...), use the full GenUI reference (OpenCode skill or Direct Full catalog).",
 ].join("\n");
 

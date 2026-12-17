@@ -354,6 +354,70 @@ describe("GenUI registry", () => {
     }, 30000);
   }
 
+  it("colors Pie sectors and legend icons per data entry, in PALETTE order", async () => {
+    const container = renderSpec(one("PieChart", { data: chartData }));
+    await waitForSelector(container, '[data-genui-chart="PieChart"]');
+    // Recharts animates sectors in, so poll until every sector exists.
+    // happy-dom does render them (unlike a CSS-layout-only surface): the
+    // exact fill attributes are observable and are the contract asserted.
+    const deadline = Date.now() + 20000;
+    let sectorPaths: Element[] = [];
+    while (Date.now() < deadline && sectorPaths.length < chartData.length) {
+      sectorPaths = [...container.querySelectorAll(".recharts-pie-sector path")];
+      if (sectorPaths.length < chartData.length) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+      }
+    }
+    // ChartKit's PALETTE, in order: a data-level `fill` per entry is the only
+    // source that colors both the sectors and the legend icons (the
+    // deprecated Cell path colors sectors but not through the entry).
+    const PALETTE = [
+      "var(--primary)",
+      "var(--success)",
+      "var(--warning)",
+      "var(--destructive)",
+      "var(--link)",
+      "var(--muted-foreground)",
+    ];
+    const expected = chartData.map((_, index) => PALETTE[index]);
+    expect(sectorPaths.map((path) => path.getAttribute("fill"))).toEqual(expected);
+    const legendIcons = [...container.querySelectorAll(".recharts-legend-icon")];
+    expect(legendIcons.map((icon) => icon.getAttribute("fill"))).toEqual(expected);
+  }, 30000);
+
+  it("keeps the Pie legend in data order (no alphabetical item sort)", async () => {
+    // Labels deliberately anti-alphabetical (with one duplicate): the default
+    // Legend itemSorter:'value' reorders by label while <Pie> keeps data
+    // order, so legend icons would stop matching their own sectors.
+    const data = [
+      { label: "Zeta", value: 3 },
+      { label: "Alpha", value: 2 },
+      { label: "Zeta", value: 1 },
+    ];
+    const container = renderSpec(one("PieChart", { data }));
+    await waitForSelector(container, '[data-genui-chart="PieChart"]');
+    const deadline = Date.now() + 20000;
+    let sectors: Element[] = [];
+    let legendIcons: Element[] = [];
+    while (
+      Date.now() < deadline &&
+      (sectors.length < data.length || legendIcons.length < data.length)
+    ) {
+      sectors = [...container.querySelectorAll(".recharts-pie-sector path")];
+      legendIcons = [...container.querySelectorAll(".recharts-legend-icon")];
+      if (sectors.length < data.length || legendIcons.length < data.length) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+      }
+    }
+    const sectorFills = sectors.map((path) => path.getAttribute("fill"));
+    expect(sectorFills).toEqual(["var(--primary)", "var(--success)", "var(--warning)"]);
+    expect(legendIcons.map((icon) => icon.getAttribute("fill"))).toEqual(sectorFills);
+  }, 30000);
+
   it("notes truncated chart data", async () => {
     const many = Array.from({ length: 205 }, (_, index) => ({
       label: `p${index}`,

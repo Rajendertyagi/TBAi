@@ -87,6 +87,13 @@ export const MERMAID_RENDER_TIMEOUT_MS = 15_000;
 const MERMAID_SVG_CACHE_MAX = 50;
 
 /**
+ * Pinned Gantt drawing width (px). Without it the Gantt renderer measures
+ * `document.body.offsetWidth` and overflows narrow chat columns; with it the
+ * SVG keeps a stable natural width and the host scroller handles overflow.
+ */
+export const MERMAID_GANTT_USE_WIDTH_PX = 800;
+
+/**
  * LRU of rendered SVGs, keyed by theme snapshot + source.
  *
  * The key mirrors the inputs that shape a diagram - the same ones
@@ -176,12 +183,34 @@ function tintColor(hex: string, alpha: number): string | null {
 }
 
 /**
+ * Whether the mermaid source's first meaningful line starts with `gantt`,
+ * skipping YAML frontmatter and leading `%%` comment/init lines.
+ */
+function leadsWithGantt(source: string): boolean {
+  const lines = source.split("\n").map((line) => line.trim());
+  let index = lines.findIndex((line) => line !== "");
+  if (index >= 0 && lines[index] === "---") {
+    // The closing delimiter is a line that is EXACTLY `---`: a `---` inside a
+    // YAML value, or at the start of a longer line, is not one.
+    const end = lines.indexOf("---", index + 1);
+    index = end >= 0 ? end + 1 : lines.length;
+  }
+  for (; index >= 0 && index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (line === "" || line.startsWith("%%")) continue;
+    return /^gantt\b/.test(line);
+  }
+  return false;
+}
+
+/**
  * One-line summary for a deterministic engine failure, or null when the raw
  * message is all we have. The Gantt crash (mermaid#8123/#8188) is a mermaid
  * bug on metadata-shifted task lines - the hint names the two real triggers.
+ * Both engine wordings of the same crash are recognized (V8 and JSC/WebKit).
  */
 export function mermaidErrorHint(message: string, source: string): string | null {
-  if (/reading 'type'/.test(message) && source.trimStart().startsWith("gantt")) {
+  if (/(?:reading 'type'|startTime\.type)/i.test(message) && leadsWithGantt(source)) {
     return "This Gantt chart uses unsupported Mermaid syntax. Task names cannot contain ':', and extra comma fields such as '%' are not supported.";
   }
   if (/parse|syntax|expecting|invalid/i.test(message)) {
@@ -291,12 +320,13 @@ export function buildMermaidConfig(
   // `base` is the one theme that reliably honors themeVariables; the mapping
   // below therefore drives EVERY diagram, not just Gantt.
   //
-  // Gantt bars deliberately use ONE contrast-safe pairing: muted fills with
-  // foreground text (mermaid's per-state text variables are undocumented, so
-  // the readable pairing is fixed rather than guessed), while the state is
-  // carried by the semantic BORDER colors. Colorful fills may be promoted
-  // later only together with a paired text color, decided by measured
-  // contrast in the live app.
+  // Gantt bars deliberately use ONE contrast-safe scheme: translucent
+  // state-hued fills with foreground text (mermaid's per-state text variables
+  // are undocumented, so the readable pairing is fixed rather than guessed),
+  // while each state's hue is carried by BOTH its fill tint and its border.
+  // The active state uses --link, not --primary: --primary is achromatic on
+  // the default dark theme, so active tasks were indistinguishable from
+  // default ones.
   // The third tuple value tints an opaque token to a translucent fill
   // (semantic hue over the section band) so the ONE foreground text color
   // stays readable while the states remain visually distinct.
@@ -317,8 +347,8 @@ export function buildMermaidConfig(
     ["todayLineColor", "--link"],
     ["taskBkgColor", "--primary", 0.16],
     ["taskBorderColor", "--border"],
-    ["activeTaskBkgColor", "--primary", 0.34],
-    ["activeTaskBorderColor", "--primary"],
+    ["activeTaskBkgColor", "--link", 0.34],
+    ["activeTaskBorderColor", "--link"],
     ["doneTaskBkgColor", "--success", 0.34],
     ["doneTaskBorderColor", "--success"],
     ["critBkgColor", "--destructive", 0.34],
@@ -355,6 +385,7 @@ export function buildMermaidConfig(
     // width so the host scroller (not a hard shrink) handles wide charts.
     gantt: {
       useMaxWidth: false,
+      useWidth: MERMAID_GANTT_USE_WIDTH_PX,
       barHeight: 28,
       barGap: 6,
       topPadding: 50,
@@ -462,8 +493,12 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   const [attempt, setAttempt] = useState(0);
   const [nearFromObserver, setNearFromObserver] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
-  const svgRef = useRef<string | null>(null);
-  const svgSourceRef = useRef<string | null>(null);
+  // Seeded from the cache-backed initial state: a cached remount may skip the
+  // cache-sync effect entirely (off-screen), and refs that started at null
+  // would then neither clear a stale diagram on a code change nor retain it
+  // when a theme re-render fails.
+  const svgRef = useRef<string | null>(svg);
+  const svgSourceRef = useRef<string | null>(svg ? code : null);
   const latestCodeRef = useRef(code);
   // Layout effect (not render): a discarded concurrent render must not
   // poison the lineage guard with source that never committed.
@@ -689,15 +724,6 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
   contentSizeRef.current = contentSize;
   const { isCopied, copyToClipboard } = useCopyToClipboard();
 
-  const zoomSvg = useMemo(
-    () =>
-      svg
-        .replace(/id="([^"]+)"/g, 'id="$1-zoom"')
-        .replace(/url\(#([^)]+)\)/g, "url(#$1-zoom)")
-        .replace(/(href|xlink:href)="#([^"]+)"/g, '$1="#$2-zoom"'),
-    [svg],
-  );
-
   const handleClose = useCallback(() => {
     setIsOpen(false);
     setTransform({ x: 0, y: 0, scale: 1 });
@@ -870,6 +896,12 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
   // changes, keep the visual centre fixed instead of letting the diagram
   // drift left (grow) or right (shrink).
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Height pinned while the overlay is open, so swapping the inline svg out
+  // does not collapse the card and jump the transcript.
+  const [openHeight, setOpenHeight] = useState<number | null>(null);
+  // Inline scroll position captured when the overlay opened, with the scale it
+  // was measured at (see the restore effect below).
+  const savedInlineRef = useRef<{ left: number; scale: number } | null>(null);
   const previousScaleRef = useRef(transform.scale);
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -882,6 +914,32 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
       transform.scale / previous,
     );
   }, [transform.scale]);
+
+  const handleOpen = useCallback(() => {
+    const scroller = scrollRef.current;
+    savedInlineRef.current = {
+      left: scroller?.scrollLeft ?? 0,
+      scale: transformRef.current.scale,
+    };
+    // A non-positive measurement is not a pin: height 0 would collapse the card.
+    const height = scroller?.offsetHeight ?? 0;
+    setOpenHeight(height > 0 ? height : null);
+    setIsOpen(true);
+  }, []);
+
+  // Restores the inline scroll position on close, but ONLY when the diagram
+  // was at scale 1 when it opened: a zoomed open resets the scale on close,
+  // and the centering effect above must own scrollLeft then instead of being
+  // overwritten by a position measured at the old scale. Clears either way.
+  // Declared AFTER the centering effect so it runs second in the same commit.
+  useLayoutEffect(() => {
+    if (isOpen) return;
+    const saved = savedInlineRef.current;
+    if (saved === null) return;
+    savedInlineRef.current = null;
+    setOpenHeight(null);
+    if (saved.scale === 1 && scrollRef.current) scrollRef.current.scrollLeft = saved.left;
+  }, [isOpen]);
 
   return (
     <div
@@ -945,7 +1003,7 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
             type="button"
             data-slot="mermaid-zoom-trigger"
             aria-label="Expand diagram"
-            onClick={() => setIsOpen(true)}
+            onClick={handleOpen}
             className="aui-mermaid-zoom-trigger hover:text-foreground cursor-pointer rounded-sm p-1.5"
           >
             <Maximize2 className="size-4" />
@@ -956,17 +1014,20 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
         ref={scrollRef}
         data-slot="mermaid-diagram"
         className="aui-mermaid-diagram bg-muted/30 border-border/50 overflow-x-auto rounded-b-xl border border-t-0 p-2"
+        style={isOpen ? { height: openHeight ?? undefined } : undefined}
       >
-        <div
-          data-slot="mermaid-diagram-scale"
-          // No max-width clamp: a natural-width SVG (gantt useMaxWidth false)
-          // must stay wide and scroll in the host instead of shrinking to an
-          // unreadable size. Default diagrams already emit width: 100%.
-          className="[&_svg]:mx-auto [&_svg]:h-auto"
-          style={{ width: `${transform.scale * 100}%` }}
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
+        {!isOpen && (
+          <div
+            data-slot="mermaid-diagram-scale"
+            // No max-width clamp: a natural-width SVG (gantt useMaxWidth false)
+            // must stay wide and scroll in the host instead of shrinking to an
+            // unreadable size. Default diagrams already emit width: 100%.
+            className="[&_svg]:mx-auto [&_svg]:h-auto"
+            style={{ width: `${transform.scale * 100}%` }}
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
+        )}
       </div>
       {isOpen &&
         createPortal(
@@ -996,8 +1057,8 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
                   data-slot="mermaid-zoom-content"
                   className="aui-mermaid-zoom-content mx-auto [&_svg]:h-auto [&_svg]:w-full"
                   style={contentWidthPx !== undefined ? { width: contentWidthPx } : undefined}
-                  // biome-ignore lint/security/noDangerouslySetInnerHtml: same strict-engine SVG as the inline diagram above; id-suffixed copy for the overlay viewport.
-                  dangerouslySetInnerHTML={{ __html: zoomSvg }}
+                  // biome-ignore lint/security/noDangerouslySetInnerHtml: same strict-engine SVG as the inline diagram above, rendered with its original ids so mermaid's own theme CSS keeps matching.
+                  dangerouslySetInnerHTML={{ __html: svg }}
                 />
               </div>
             </div>

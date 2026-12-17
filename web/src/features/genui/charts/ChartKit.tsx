@@ -12,7 +12,6 @@ import {
   Bar as RBar,
   BarChart,
   CartesianGrid,
-  Cell,
   Legend,
   Line as RLine,
   LineChart,
@@ -66,17 +65,6 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
   const rows = [...data];
   const name = series ?? "value";
   const h = chartHeight(height);
-  // Pie labels are not unique, so keys are made unique by occurrence order
-  // (first "A" stays "A", the next becomes "A-1") before rendering.
-  const labelCounts = new Map<string, number>();
-  const pieSlices = rows.map((point, index) => {
-    const occurrence = labelCounts.get(point.label) ?? 0;
-    labelCounts.set(point.label, occurrence + 1);
-    return {
-      key: occurrence === 0 ? point.label : `${point.label}-${occurrence}`,
-      fill: PALETTE[index % PALETTE.length],
-    };
-  });
   return (
     <div data-genui-chart={kind} className="my-1 w-full min-w-0">
       {series ? <p className="text-muted-foreground mb-1 text-2xs">{series}</p> : null}
@@ -124,12 +112,20 @@ export default function ChartView({ kind, data, series, height, truncated }: Cha
         ) : (
           <PieChart responsive style={{ width: "100%", height: h }}>
             <Tooltip contentStyle={tooltipStyle} />
-            <Legend formatter={(value: string) => value} />
-            <RPie data={rows} dataKey="value" nameKey="label" outerRadius="80%">
-              {pieSlices.map((slice) => (
-                <Cell key={slice.key} fill={slice.fill} />
-              ))}
-            </RPie>
+            {/* Data order: the default itemSorter:'value' alphabetizes the legend
+                by label while <Pie> draws sectors in data order. */}
+            <Legend itemSorter={null} formatter={(value: string) => value} />
+            <RPie
+              // A per-entry `fill` is the official v3 API: it colors the
+              // sectors AND the legend icons from the same data entries.
+              data={rows.map((point, index) => ({
+                ...point,
+                fill: PALETTE[index % PALETTE.length],
+              }))}
+              dataKey="value"
+              nameKey="label"
+              outerRadius="80%"
+            />
           </PieChart>
         )}
       </div>

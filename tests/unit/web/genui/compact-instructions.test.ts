@@ -223,6 +223,16 @@ describe("GENUI_COMPACT_INSTRUCTIONS", () => {
     expect(GENUI_COMPACT_INSTRUCTIONS).not.toContain("references/catalog.md");
   });
 
+  it("carries the Gantt guardrail (the mermaid crash triggers)", () => {
+    // Content pin, not just a length pin: a reword that keeps the byte budget
+    // but drops the rule must fail. ':' in task names, '%' progress fields and
+    // multi-id 'after' lists are the mermaid#8123/#8188 crash triggers.
+    expect(GENUI_COMPACT_INSTRUCTIONS).toContain("Gantt diagrams");
+    expect(GENUI_COMPACT_INSTRUCTIONS).toContain("must not contain ':'");
+    expect(GENUI_COMPACT_INSTRUCTIONS).toContain("'%'");
+    expect(GENUI_COMPACT_INSTRUCTIONS).toContain("single task id");
+  });
+
   it("names every compact component exactly once across its lines", () => {
     for (const name of COMPACT_COMPONENT_NAMES) {
       expect(GENUI_COMPACT_INSTRUCTIONS).toContain(name);

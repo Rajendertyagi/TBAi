@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   buildMermaidConfig,
   clearMermaidSvgCache,
+  MERMAID_GANTT_USE_WIDTH_PX,
   mermaidErrorHint,
   MermaidRendererInner,
 } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
@@ -106,16 +107,43 @@ type LoadMermaidPlugin = NonNullable<
   React.ComponentProps<typeof MermaidRendererInner>["loadPlugin"]
 >;
 
-function renderer(code: string, isIncomplete: boolean, loadPlugin: LoadMermaidPlugin) {
+function renderer(
+  code: string,
+  isIncomplete: boolean,
+  loadPlugin: LoadMermaidPlugin,
+  viewportNear = true,
+) {
   return (
     <MermaidRendererInner
       code={code}
       components={{ Pre: PlainPre, Code: PlainCode }}
       isIncomplete={isIncomplete}
       loadPlugin={loadPlugin}
-      viewportNear={true}
+      viewportNear={viewportNear}
     />
   );
+}
+
+/** Unmounts one mount now, so a later remount can be tested in the same test. */
+async function unmount(entry: Mounted): Promise<void> {
+  const index = mounted.indexOf(entry);
+  if (index >= 0) mounted.splice(index, 1);
+  await act(async () => entry.root.unmount());
+  entry.container.remove();
+}
+
+/** Immediate fake that resolves every render to one fixed svg document. */
+function staticPlugin(svg: string) {
+  const plugin = {
+    name: "mermaid" as const,
+    type: "diagram" as const,
+    language: "mermaid",
+    getMermaid: () => ({
+      initialize: () => {},
+      render: async () => ({ svg }),
+    }),
+  };
+  return { plugin };
 }
 
 describe("mermaid renderer streaming guards", () => {
@@ -339,6 +367,10 @@ describe("buildMermaidConfig color normalization", () => {
   it("pins the readable gantt layout config", () => {
     const config = buildMermaidConfig(false, () => "");
     expect(config.gantt?.useMaxWidth).toBe(false);
+    // Pinned width: without it the gantt renderer measures the document body
+    // and overflows narrow chat columns instead of scrolling.
+    expect(MERMAID_GANTT_USE_WIDTH_PX).toBe(800);
+    expect(config.gantt?.useWidth).toBe(MERMAID_GANTT_USE_WIDTH_PX);
     expect(config.gantt?.barHeight).toBe(28);
     expect(config.gantt?.barGap).toBe(6);
     expect(config.gantt?.topPadding).toBe(50);
@@ -349,12 +381,13 @@ describe("buildMermaidConfig color normalization", () => {
   });
 
   it("emits every mapped theme variable when the tokens exist", () => {
-    // Distinct colors for the three state tokens, so a tint that ignored its
+    // Distinct colors for the four state tokens, so a tint that ignored its
     // hue would collide and fail below.
     const colors: Record<string, string> = {
       "--primary": "rgb(10, 20, 30)",
       "--success": "rgb(40, 50, 60)",
       "--destructive": "rgb(70, 80, 90)",
+      "--link": "rgb(90, 100, 110)",
     };
     const config = buildMermaidConfig(false, (name) => colors[name] ?? "rgb(10, 20, 30)");
     const solid = [
@@ -371,7 +404,6 @@ describe("buildMermaidConfig color normalization", () => {
       "altSectionBkgColor",
       "sectionBkgColor2",
       "gridColor",
-      "todayLineColor",
       "taskBorderColor",
       "taskTextColor",
       "taskTextOutsideColor",
@@ -379,14 +411,17 @@ describe("buildMermaidConfig color normalization", () => {
       "taskTextDarkColor",
     ];
     for (const name of solid) expect(config.themeVariables?.[name]).toBe("#0a141e");
+    // --link drives the "active" Gantt hue (today line + running task) so the
+    // active bar cannot collapse into the achromatic default one.
+    expect(config.themeVariables?.todayLineColor).toBe("#5a646e");
     // State borders carry each state's own hue.
-    expect(config.themeVariables?.activeTaskBorderColor).toBe("#0a141e");
+    expect(config.themeVariables?.activeTaskBorderColor).toBe("#5a646e");
     expect(config.themeVariables?.doneTaskBorderColor).toBe("#28323c");
     expect(config.themeVariables?.critBorderColor).toBe("#46505a");
     // Bar fills are translucent tints of each state's own hue - never the
     // flat card color, and never identical across states.
     expect(config.themeVariables?.taskBkgColor).toBe("rgba(10, 20, 30, 0.16)");
-    expect(config.themeVariables?.activeTaskBkgColor).toBe("rgba(10, 20, 30, 0.34)");
+    expect(config.themeVariables?.activeTaskBkgColor).toBe("rgba(90, 100, 110, 0.34)");
     expect(config.themeVariables?.doneTaskBkgColor).toBe("rgba(40, 50, 60, 0.34)");
     expect(config.themeVariables?.critBkgColor).toBe("rgba(70, 80, 90, 0.34)");
   });
@@ -398,6 +433,30 @@ describe("buildMermaidConfig color normalization", () => {
     expect(mermaidErrorHint(ganttCrash, "flowchart TD\n A-->B")).toBeNull();
     expect(mermaidErrorHint("Parse error on line 3", "graph TD")).toContain("invalid");
     expect(mermaidErrorHint("boom", "graph TD")).toBeNull();
+  });
+
+  it("detects gantt after frontmatter or %% lines, with V8 and JSC crash wordings", () => {
+    const v8Crash = "Cannot read properties of undefined (reading 'type')";
+    const jscCrash = "undefined is not an object (evaluating 'startTime.type')";
+    const frontmatterGantt =
+      "---\ntitle: Plan\n---\ngantt\n  title Plan\n  Task :a1, 2025-01-01, 3d";
+    expect(mermaidErrorHint(v8Crash, frontmatterGantt)).toContain("Gantt");
+    const initGantt = '%%{init: {"theme": "base"}}%%\ngantt\n  Task :a1, 2025-01-01, 3d';
+    expect(mermaidErrorHint(jscCrash, initGantt)).toContain("Gantt");
+    // The same crash wording outside a gantt source stays unclassified.
+    expect(mermaidErrorHint(v8Crash, "flowchart TD\n A-->B")).toBeNull();
+    // A plain parse error on gantt keeps the generic hint.
+    expect(mermaidErrorHint("Parse error on line 3", "gantt\n  title x")).toContain("invalid");
+  });
+
+  it("strips frontmatter by its closing delimiter line, not the first '---' substring", () => {
+    const v8Crash = "Cannot read properties of undefined (reading 'type')";
+    const ganttBody = "gantt\n  Task :a1, 2025-01-01, 3d";
+    // A YAML value can contain '---' itself.
+    expect(mermaidErrorHint(v8Crash, `---\ntitle: A --- B\n---\n${ganttBody}`)).toContain("Gantt");
+    // A YAML line can START with '---' without being the closing delimiter:
+    // the first-substring scan truncated here, the line-exact scan does not.
+    expect(mermaidErrorHint(v8Crash, `---\ntitle: A\n--- B\n---\n${ganttBody}`)).toContain("Gantt");
   });
 
   it("drops unknown color values instead of passing them through", () => {
@@ -519,6 +578,74 @@ describe("mermaid renderer Phase 4 behavior", () => {
     }
   }, 30000);
 
+  it("a cached remount off-screen clears the svg when the code changes", async () => {
+    const fake = fakeMermaidPlugin();
+    const loadPlugin = async () => fake.plugin;
+    const first = await mount(renderer("graph A", false, loadPlugin));
+    await flush();
+    fake.pending.get("graph A")?.resolve({ svg: "<svg>A</svg>" });
+    await flush();
+    expect(first.container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
+    await unmount(first);
+
+    // Cached remount: the first frame already shows A without a render.
+    const { root, container } = await mount(renderer("graph A", false, loadPlugin, false));
+    await flush();
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')?.innerHTML).toContain(
+      "<svg>A</svg>",
+    );
+    expect(fake.calls).toEqual(["graph A"]);
+
+    // Off-screen (near=false), the code change still clears A: the seeded
+    // refs know what the cached first paint displays.
+    await act(async () => {
+      root.render(renderer("graph B", false, loadPlugin, false));
+    });
+    await flush();
+    // The skeleton now shows B and A's svg is gone (compact assertions keep a
+    // failure readable - a raw element dump serializes megabytes of fiber).
+    expect(
+      container.querySelector('[data-testid="streamdown-mermaid-loading"]')?.textContent,
+    ).toContain("graph B");
+    expect(container.querySelector('[data-slot="mermaid-diagram"]')?.innerHTML ?? "").not.toContain(
+      "<svg>A</svg>",
+    );
+  }, 30000);
+
+  it("a cached remount retains the diagram when the theme re-render fails", async () => {
+    const fake = immediatePlugin({ failAfterFirst: true });
+    const loadPlugin = async () => fake.plugin;
+    try {
+      const first = await mount(renderer("graph TD; A-->B;", false, loadPlugin));
+      expect(
+        await waitFor(
+          () => first.container.querySelector('[data-slot="mermaid-diagram"]') !== null,
+        ),
+      ).toBe(true);
+      await unmount(first);
+
+      const { root, container } = await mount(
+        renderer("graph TD; A-->B;", false, loadPlugin, false),
+      );
+      await flush();
+      expect(container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
+
+      await act(async () => {
+        document.documentElement.classList.add("dark");
+        root.render(renderer("graph TD; A-->B;", false, loadPlugin, true));
+      });
+      expect(await waitFor(() => fake.renderCount() >= 2)).toBe(true);
+      await flush();
+
+      // The cached svg is retained (the seeded ref knows it is on screen).
+      expect(container.querySelector('[data-slot="mermaid-diagram"]')).not.toBeNull();
+      expect(container.querySelector(".aui-mermaid-error")).toBeNull();
+      expect(container.textContent).toContain("could not be updated");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  }, 30000);
+
   it("exposes inline zoom, reset, download and expand controls", async () => {
     const fake = immediatePlugin();
     const loadPlugin = async () => fake.plugin;
@@ -577,4 +704,84 @@ describe("mermaid renderer Phase 4 behavior", () => {
     expect(blobs).toHaveLength(1);
     expect(blobs[0]?.type).toBe("image/svg+xml;charset=utf-8");
   }, 30000);
+});
+
+describe("mermaid fullscreen overlay", () => {
+  // Mermaid's own theme CSS selects by id, so the overlay must show the
+  // ORIGINAL svg (ids intact), never a renamed copy.
+  const DIAGRAM_SVG =
+    '<svg id="diag1"><style>#diag1 .node{fill:red}</style><g class="node"/></svg>';
+
+  const button = (target: ParentNode, label: string) =>
+    target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+  async function mountDiagram(): Promise<Mounted> {
+    const fake = staticPlugin(DIAGRAM_SVG);
+    const entry = await mount(renderer("graph TD; A-->B;", false, async () => fake.plugin));
+    expect(
+      await waitFor(() => entry.container.querySelector('[data-slot="mermaid-diagram"]') !== null),
+    ).toBe(true);
+    return entry;
+  }
+
+  it("moves the single themed svg node into the overlay and back", async () => {
+    const { container } = await mountDiagram();
+    const scroller = container.querySelector<HTMLElement>('[data-slot="mermaid-diagram"]');
+    expect(scroller).not.toBeNull();
+    // happy-dom has no layout; pin a real measurement so the height pin is
+    // asserted by VALUE, not merely by attribute presence.
+    Object.defineProperty(scroller, "offsetHeight", { configurable: true, value: 500 });
+    act(() => button(container, "Expand diagram")?.click());
+
+    // Exactly ONE copy of the diagram exists, in the overlay content.
+    expect(document.querySelectorAll("#diag1")).toHaveLength(1);
+    expect(document.querySelector('[data-slot="mermaid-zoom-content"] #diag1')).not.toBeNull();
+    expect(document.querySelector("#diag1-zoom")).toBeNull();
+    // The inline holder is empty while open, but its wrapper stays mounted
+    // with the scroller height pinned to the pre-open measurement.
+    expect(container.querySelector('[data-slot="mermaid-diagram-scale"] svg')).toBeNull();
+    expect(scroller?.style.height).toBe("500px");
+
+    act(() => button(document.body, "Close")?.click());
+    // Back inline: still exactly one copy, and the pin is gone.
+    expect(document.querySelectorAll("#diag1")).toHaveLength(1);
+    expect(container.querySelector('[data-slot="mermaid-diagram-scale"] #diag1')).not.toBeNull();
+    expect(scroller?.style.height).toBe("");
+  });
+
+  it("restores the inline scroll position on close only at scale 1", async () => {
+    const { container } = await mountDiagram();
+    const scroller = container.querySelector<HTMLElement>('[data-slot="mermaid-diagram"]');
+    expect(scroller).not.toBeNull();
+    if (!scroller) return;
+    // A known viewport width makes the centering math deterministic: happy-dom
+    // has no layout and reports 0, where centeredScrollLeft no-ops and hides
+    // the real invariant.
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 100 });
+    scroller.scrollLeft = 123;
+
+    act(() => button(container, "Expand diagram")?.click());
+    // An unmeasurable (0) offsetHeight is NOT a pin: the card must never be
+    // collapsed to height 0px.
+    expect(scroller.style.height).toBe("");
+    // The inline holder unmounts while open and resets the scroll position.
+    scroller.scrollLeft = 0;
+    act(() => button(document.body, "Close")?.click());
+    expect(scroller.scrollLeft).toBe(123);
+
+    // Zoomed inline: the captured scale is not 1, so close must NOT restore
+    // the saved position - the centering effect owns scrollLeft on the reset.
+    act(() => button(container, "Zoom in")?.click());
+    // Centered at 125% from 123: round((123 + 50) * 1.25 - 50).
+    const zoomedPosition = scroller.scrollLeft;
+    expect(zoomedPosition).toBe(166);
+    act(() => button(container, "Expand diagram")?.click());
+    scroller.scrollLeft = 7;
+    act(() => button(document.body, "Close")?.click());
+    // Centered back from 7 at 80%: round((7 + 50) * 0.8 - 50) clamps to 0.
+    // Without the captured-scale gate the restore would overwrite that with
+    // the pre-open position (166) measured at the old scale.
+    expect(scroller.scrollLeft).not.toBe(zoomedPosition);
+    expect(scroller.scrollLeft).toBe(0);
+  });
 });

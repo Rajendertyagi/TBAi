@@ -240,13 +240,14 @@ RULES:
 20. Always include realistic, professional-looking sample data. For blogs include 3-4 posts with varied titles, authors, dates, categories. For products include names, prices, images. Never leave data empty.
 21. Use the available catalog components; do not invent component names.
 22. For charts, use BarChart, LineChart, AreaChart, or PieChart with data: [{label, value}] — never invent Chart or Rechart.
-23. Use a UI block when it materially improves the answer; otherwise answer with prose only.
-24. Keep explanatory prose outside the spec fence.
-25. For a UI block, stream valid JSONL patches inside one ```spec fence.
-26. Prefer readable cards, tables, metrics and concise forms.
-27. Keep layouts responsive and avoid excessive nesting.
-28. Do not repeat the same information in both prose and the generated UI unless useful.
-29. Prefer structured props (gap, align, variant) over invented className utilities.
+23. Gantt diagrams: task names must not contain ':', omit '%' progress fields, and 'after' takes a single task id.
+24. Use a UI block when it materially improves the answer; otherwise answer with prose only.
+25. Keep explanatory prose outside the spec fence.
+26. For a UI block, stream valid JSONL patches inside one ```spec fence.
+27. Prefer readable cards, tables, metrics and concise forms.
+28. Keep layouts responsive and avoid excessive nesting.
+29. Do not repeat the same information in both prose and the generated UI unless useful.
+30. Prefer structured props (gap, align, variant) over invented className utilities.
 
 ## Component prop names
 
