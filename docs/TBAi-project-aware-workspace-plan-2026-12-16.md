@@ -83,7 +83,7 @@ The drawing is conceptual, not a pixel specification. At narrow widths the workb
 | GenUI | Existing json-render catalog and Streamdown `spec` fence | Arbitrary React/HTML execution inside the chat DOM |
 | Project preview process | New backend-owned process supervisor, after approval | An untracked `run_command` child process |
 
-**Dockview parameters contain identity only.** They may contain a validated `workspaceRef` and stable panel ID. They must not contain absolute filesystem paths, provider secrets, browser cookies, message content, process objects, React elements, or runtime instances.
+**Dockview and right-panel parameters contain identity only.** Dockview keeps its chat identity (`tabKey`, `contentType`); the right-panel store holds its own validated `workspaceRef` and tab ids. Neither may contain absolute filesystem paths, provider secrets, browser cookies, message content, process objects, React elements, or runtime instances.
 
 ### 2.3 Context model
 
@@ -119,8 +119,8 @@ A `WorkspaceRef` used as a workbench/browser scope is only ever produced by one 
 | Decision | Recommendation | Reason |
 |---|---|---|
 | Default layout | Left project/thread navigator + center chat + right workbench | Matches the requested workflow and common IDE/agent UX |
-| Layout manager | One existing Dockview instance for center and right | TBAi already ships and uses Dockview; avoid a second geometry engine |
-| Workbench tabs | Dockview content tabs: Preview + Browser first; Files/Viewer, Editor, Terminal later | Same workspace tab model as the main application |
+| Layout manager | Dockview for the center chat only; the right workbench is a hoisted sibling pane in AppShell | TBAi already ships and uses Dockview; avoid a second geometry engine |
+| Workbench tabs | Right-panel tabs (not Dockview panels): Preview + Browser first; Files/Viewer, Editor, Terminal later | Keeps the workbench outside Dockview and the transcript; one tab model per surface |
 | Browser tabs | Agent Browser's actual page tabs and native IDs (canonical stored ref chosen per P0/decision 10) | The visible tabs and AI actions must address the same real pages |
 | Browser session | Per project scope: a unique `--session` AND a unique `--profile` per project; per conversation for simple chats | Prevents Chrome DevToolsActivePort collisions and cookie mix between projects (agent-browser#896) |
 | Existing personal browser profile | Never imported or shared by default | Avoid silently exposing personal cookies/history to an agent |
@@ -170,7 +170,7 @@ All source claims below were checked against `ui-foundation-upgrade` at `8f778aa
 - The current browser tools are registered in `src/tools/index.ts` as `browser` (read/navigation) and `browser_action` (interactive, approval-gated). They currently lack a per-thread `contextSchema` and do not consume a `WorkspaceRef`.
 - `web/src/tools/browser/ui.tsx` displays text/tool cards. Screenshot path and MIME type are still rendered as text; no live viewport exists.
 - The root and web `package.json` do not currently declare Agent Browser, and `src/services/browser.ts` resolves the fixed binary name `agent-browser` from PATH. On this machine `agent-browser 0.45.1` is installed at `C:\Users\RTPC\.bun\bin\agent-browser.exe`. Its installation, version pin (0.45.1 as the current evidence), Chrome installation and portable-app lifecycle need a deliberate design (§6 P0 item 6).
-- The current schema supports open/snapshot/get/screenshot/extract and click/fill/press/act, but not the whole browser-panel lifecycle such as native tab listing/creation/selection/closing, stream status, or human pointer/keyboard input. The local 0.45.1 CLI already provides `tab list|new|close|keep`, selection by `tab <t<N>|label|target>`, a session-scoped `stream` (enable/disable/status, latest-first frames, ack/push pacing, `maxFps`, input scaled by the frame's `metadata.deviceWidth`/`metadata.deviceHeight`) and encrypted `state` save/load (`AGENT_BROWSER_ENCRYPTION_KEY`, AES-256-GCM); the exact WebSocket frame payload must still be captured from the installed binary in the P0 spike.
+- The current schema supports open/snapshot/get/screenshot/extract and click/fill/press/act, but not the whole browser-panel lifecycle such as native tab listing/creation/selection/closing, stream status, or human pointer/keyboard input. The local 0.45.1 CLI already provides `tab list|new|close|keep`, selection by `tab <t<N>|label|target>`, a session-scoped `stream` (enable/disable/status, latest-first frames, ack/push pacing, `maxFps`, input scaled by the frame's `metadata.deviceWidth`/`metadata.deviceHeight`) and encrypted `state` save/load (`AGENT_BROWSER_ENCRYPTION_KEY`, AES-256-GCM); The encrypted `state` save/load is a CLI capability TBAi does not use - decision 5 uses per-scope `--profile` only.
 
 ### 3.5 GenUI and preview baseline
 
@@ -321,7 +321,7 @@ AppShell
 
 The default layout is center chat + right workbench. Dockview owns chat geometry (groups, tabs, splits, serialization) only. The `RightPanel` is a flex sibling of `<main>` using the same resize-handle pattern as the `Sidebar`, and it is never mounted inside Dockview or the virtualized transcript. The left navigator remains the stable way to find projects and conversations.
 
-**Right-panel chrome.** The header shows a scope pill (folder color dot + project name, or Global), the Preview | Browser tab switcher (a live dot when the active scope's Browser is connected) and a collapse button. Width is persisted device-locally and clamped to [340, 1100] px (`desktopLayout` owns visibility + width; `rightPanelStore` owns the per-scope active tab and artifact selection). Shortcut: `Ctrl+Shift+B` toggles the panel.
+**Right-panel chrome.** The header shows a scope pill (folder color dot + project name, or Global), the Preview | Browser tab switcher (a live dot when the active scope's Browser is connected) and a collapse button. Width is persisted device-locally and clamped to [340, 1100] px (`desktopLayout` owns visibility + width; `rightPanelStore` owns the per-scope active tab and artifact selection). Shortcut: `Ctrl+Shift+B` toggles the panel. Hide/unhide is UI-only: hiding collapses the panel so chat gets the full width and pauses Browser frame streaming, but it never stops a browser daemon or discards Preview state - stopping the browser is a separate, explicit Browser-toolbar action (§5.6).
 
 **Right-panel sizing.** The chat keeps a **>= 400 px floor**; when the window cannot fit both, the workbench floats over the chat instead of squeezing it below the floor.
 
@@ -333,7 +333,7 @@ The right workbench is a **hoisted sibling pane** (`web/src/features/right-panel
 
 The workbench has its own feature-owned model:
 
-- `web/src/features/right-panel/state/rightPanelStore.ts` (Zustand, UI state only): per-scope active tab (`preview` | `browser`) and artifact selection; panel visibility and width live in `desktopLayout.ts` beside `sidebarWidth`.
+- `web/src/features/right-panel/state/rightPanelStore.ts` (Zustand, UI state only): per-scope active tab (`preview` | `browser`) and artifact selection, where a selected artifact carries a stable source ref (conversationId + messageId + block/part id) so it stays bound to the message that produced it even when another chat in the same project becomes active; panel visibility and width live in `desktopLayout.ts` beside `sidebarWidth`.
 - Any stable per-item ids the store needs are its own (`workbench:<uuid>`), never Dockview panel ids: they never enter Dockview params, `chatTabs`, or the chat URL.
 - Persistence is versioned and device-local; unknown or stale scopes/artifacts are pruned on load; a corrupt entry falls back to a usable chat with the panel closed.
 
@@ -342,7 +342,7 @@ Requirements:
 - When workbench content becomes active, do not write into `chatTabs.localActiveKey`, do not change the URL to a chat route, and do not dispose the active chat runtime.
 - Closing the Browser tab is not closing the project, the browser profile or the chat.
 - Browser daemon/session ownership must never depend on React mount/unmount of the panel.
-- Use one `openWorkbenchContent()` service for manual adds and automatic opens from chat/file/URL actions: reuse-by-identity, explicit new-instance override, and visible focus feedback.
+- Use one `openWorkbenchContent()` service for manual adds and automatic opens from chat/file/URL actions: reuse-by-identity, explicit new-instance override, and visible focus feedback. Clicking a URL or artifact link in a chat message auto-opens/focuses the RightPanel on the matching tab (`Browser` or `Preview`) in the originating chat's resolved `WorkspaceRef`, with an explicit external-open escape hatch (`Ctrl+Click` or an external-open action).
 - Add one tiny active-scope `focusPanel(scopeKey, tab: "preview" | "browser")` hook: it focuses or opens the panel only when `scopeKey` is the ACTIVE scope. The active project's agent can therefore surface its Preview or Browser output, while a background project's agent can never hijack the user's screen. Inactive or unknown scopes are ignored (logged by stable id only).
 - Tab switching is a small feature-owned tab list inside the pane - not a second layout engine and not a second Dockview.
 
@@ -356,7 +356,7 @@ Keep persistence domains separate:
 - **Right-panel UI state:** feature-owned and keyed by `WorkspaceRef`; store the active tab, artifact selection, explorer expansion, open file identities and safe display metadata. Do not store process objects or absolute paths.
 - **Browser page tabs/session:** Agent Browser owns the actual pages, IDs and browser state. TBAi may store the project-to-session mapping and active page ID; it must re-query the engine after restart and reconcile missing tabs.
 - **Conversation state:** assistant-ui/SQLite and OpenCode remain the only owners. Do not put messages or composer drafts into Dockview serialization.
-- **Secrets/browser state:** encrypted server-side; never localStorage, Dockview params, URL query params or renderer-visible state.
+- **Secrets/credentials:** remain server-side encrypted under the existing credential-store rules. **Browser profile state:** lives only in the per-scope profile directory (OS-account protected); never in localStorage, Dockview params, URL query params or renderer-visible state.
 
 A failed or corrupt right-panel store entry must fall back to a usable chat with the panel closed, not an empty application.
 
@@ -370,7 +370,7 @@ The left navigator should use the existing folder and conversation records first
 - Selecting a project sets the active project context for new workbench content. Selecting one of that project's chats opens the chat, but must not rewrite other pinned workbench tabs.
 - An explicit workbench scope selector can pin/follow the active project. New tabs created from a chat use that chat's resolved scope ref (§2.3.1).
 - If a registered project is unavailable/unmounted, show an unavailable state and retry path; never silently fall back to a different project's directory.
-- Closing/unregistering a project from the visible navigator must not silently delete conversation history, browser state or project files. Project deletion and browser-profile cleanup require a separate explicit destructive action. **Orphan scope cleanup:** when a folder or conversation is deleted (the explicit destructive action), its browser session is closed and its profile directory removed; an unowned scope is detached, never silently reattached to another project.
+- Closing/unregistering a project from the visible navigator must not silently delete conversation history, browser state or project files. Project deletion and browser-profile cleanup require a separate explicit destructive action. **Orphan scope cleanup:** deleting ONE conversation removes only a simple chat's own browser profile - a project conversation must never close or delete the session its sibling conversations share. A project's browser session/profile is removed only when the project itself is explicitly deleted and its lifecycle cleanup completes. An unowned scope is detached, never silently reattached to another project.
 
 ### 5.5 Backend workspace APIs
 
@@ -400,6 +400,8 @@ Security requirements:
 
 Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManager` service (name provisional) that maps a `WorkspaceRef` to a managed Agent Browser session and provides a typed API. **Engine (DECIDED 2026-12-17): Chromium only** - Chrome for Testing through Agent Browser. Obscura, Lightpanda, Playwright MCP and Browser Use are not adopted; do not introduce a second browser engine.
 
+**Direct and OpenCode reach the browser differently (designed, not assumed).** Direct Chat uses TBAi's native AI SDK tools (`browser`, `browser_action` in `src/tools/index.ts`) with a `contextSchema` carrying the conversation id. OpenCode does NOT consume that native assembly: it is a separate runtime, and TBAi runs ONE managed OpenCode server process with many sessions inside it - so `AGENT_BROWSER_SESSION` in the server's process environment cannot select a different browser session per conversation. The OpenCode route is a TBAi-provisioned OpenCode plugin whose custom tool handler receives the current OpenCode `sessionID`; the backend maps that session to the TBAi conversation, resolves its `WorkspaceRef`, and calls the same `BrowserSessionManager`. This must be proven against the pinned OpenCode version in P0 before P1/P2 assume it.
+
 **Session scope**
 
 - Every chat resolves its scope through `resolveWorkspaceScopeRef` (§2.3.1): a project chat yields `project(folderId)` and shares that project's browser session; a simple chat yields `conversation(conversationId)` and gets a private session.
@@ -407,10 +409,11 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 - Each project scope also gets its OWN Chrome profile directory (`--profile <dataDir>/browser-profiles/<hash>`): sessions must never share a profile, or Chrome's `DevToolsActivePort` file collides and one daemon steals the other's tabs (agent-browser#896).
 - The install namespace (`AGENT_BROWSER_NAMESPACE`) remains per TBAi data directory; `AGENT_BROWSER_SESSION` becomes per workspace scope.
 - The app must not auto-connect to or import the user's normal Chrome profile. An explicit “share external browser login/profile” feature would require a separate security decision and is out of scope.
-- Browser state restore must be encrypted using an application-managed 256-bit secret kept server-side through TBAi's existing encrypted-secret mechanism. Agent Browser supports AES-256-GCM encryption of saved cookies/localStorage using `AGENT_BROWSER_ENCRYPTION_KEY`; test cold restart, wrong key and corrupted state. Do not place the key in the frontend or logs.
-- Decide whether cookies persist across TBAi restarts in P0. If restore is disabled for the selected security posture, the UI must clearly show that sessions are temporary and logins will need to be repeated.
+- Persistence is one Chrome profile directory per workspace scope (`--profile`, above): it stores cookies, IndexedDB, service workers, cache and logins across TBAi restarts, protected by the OS user account like any Chrome profile. TBAi does not use `--restore`/`AGENT_BROWSER_ENCRYPTION_KEY` and does not claim the profile is encrypted by TBAi; the P0 check is cold restart + profile reuse, not key handling.
 
-**Daemon hygiene (bounded resources).** At most **4** live browser daemons: an LRU cap closes the least recently used background project's daemon when a fifth opens (its `--profile` stays on disk, so logins survive when it is reopened). An **idle reaper** closes daemons after 20 minutes without user input or agent commands, and a **shutdown hook** (`browserSessionManager.shutdownAll()` in the process shutdown path) leaves zero orphan agent-browser/Chrome processes on exit. The last-used clock updates on any user or agent browser command; eviction/reaping closes the daemon only (the profile stays), and reopening recreates the session with the same name + profile and restores state per the decided posture. Idle ownership: `BrowserSessionManager` is the policy owner (20 min), and the Agent Browser idle timeout is set to the same value as a backstop (not `0`), so a crashed TBAi cannot leak daemons; P0 records which fires first. TBAi enforces its own LRU eviction before opening a fifth session - `AGENT_BROWSER_MAX_SESSIONS` is only a safety backstop (its native behavior refuses, never evicts).
+**Daemon hygiene (bounded resources).** At most **4** live browser daemons: an LRU cap closes the least recently used background project's daemon when a fifth opens (its `--profile` stays on disk, so logins survive when it is reopened). An **idle reaper** closes daemons after 20 minutes without user input or agent commands, and a **shutdown hook** (`browserSessionManager.shutdownAll()` in the process shutdown path) leaves zero orphan agent-browser/Chrome processes on exit. The last-used clock updates on any user or agent browser command, INCLUDING human mouse/keyboard/touch input forwarded through the Canvas (that input goes over the WebSocket, not through the CLI), so an actively used browser is never reaped; eviction/reaping closes the daemon only (the profile stays), and reopening recreates the session with the same name + profile and restores state per the decided posture. Idle ownership: `BrowserSessionManager` is the policy owner (20 min), and the Agent Browser idle timeout is set to the same value as a backstop (not `0`), so a crashed TBAi cannot leak daemons; P0 records which fires first. TBAi enforces its own LRU eviction before opening a fifth session - `AGENT_BROWSER_MAX_SESSIONS` is only a safety backstop (its native behavior refuses, never evicts).
+
+**Visibility vs browser lifecycle (separate controls).** Hiding the panel is UI-only (§5.1). Browser lifecycle is explicit: closing an individual native page tab (`x`) never stops the daemon (closing the last tab shows a clean empty/new-tab state); **Stop Browser** in the toolbar terminates the active scope's agent-browser/Chromium daemon immediately, frees its RAM, and preserves the `--profile` on disk - the tab then shows a Stopped state with one-click Start and URL entry. The toolbar owns: Back, Forward, Reload (plus hard reload bypassing cache), the URL bar, `+` New Tab, Open in External Browser, Take Control / Stop AI while an agent action is active, and a scoped Clear Project Cookies/Cache action that affects only that scope's profile, never another project's.
 
 **Integration sequencing (DECIDED 2026-12-17).** No full Agent Browser integration overhaul happens before the workspace foundation: the workspace shell (P1-P2) lands first, and the Browser phase hardens the EXISTING integration rather than redesigning it. The three known gaps are explicit requirements, not new projects: (a) session isolation - browser tools carry conversation context and a per-scope session/profile (above); (b) portable installation - the managed CLI + Chrome contract (P0 item 6); (c) lifecycle and screenshots - workspace-owned daemon lifecycle (above) and screenshot tool results rendered as bounded images, not bare file paths.
 
@@ -418,7 +421,7 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 
 `--allowed-domains` is documented as incompatible with `--restore`, `--profile` and `--state`, and it is not an OS firewall. TBAi therefore takes the simple local model and does not build an egress proxy or a URL-allowlist system:
 
-1. **Persistent encrypted per-project sessions:** restore is encrypted with a TBAi-managed key; the controls are TBAi URL policy (http/https only, no `file:`), typed commands only, the existing approval gate for interactive actions, content-boundary markers, bounded output and redaction.
+1. **Persistent per-project sessions:** one Chrome profile per scope (cookies and logins survive restarts); the controls are TBAi URL policy (http/https only, no `file:`), typed commands only, the existing approval gate for interactive actions, content-boundary markers, bounded output and redaction.
 2. **No egress proxy and no strict `--allowed-domains` confinement.** State plainly - in the plan, the Browser settings and the docs - that these controls are not a network egress firewall.
 3. The loopback stream port stays private to the backend relay (never exposed to the renderer or the network).
 
@@ -504,11 +507,12 @@ Every phase ends with a repository/code/test review before the next starts. No p
 1. Reconfirm remote branch/HEAD and inspect the current parent diff. Record the baseline from BOTH sources: local first (`git status`/`git log`, `bun run typecheck`, `bun run build`, `bun run verify` with exact exit codes and counts, plus the workspace-relevant E2E specs named explicitly once they exist), then GitHub Actions as corroborating evidence only. A CI link is not the baseline by itself.
 2. Classify every red gate (local or CI) as code regression / environment / fixture issue, each with an owner and evidence, or record it as an approved exception. Do not mix unrelated baseline fixes into the workspace branch.
 3. Use the installed Dockview version to prove one instance restores the center chat group, preserves a live Direct/OpenCode host, and keeps chat focus/geometry untouched while a hoisted sibling RightPanel (outside Dockview) resizes and floats.
-4. Prove the backend can obtain the correct Agent Browser stream status/port for a named session, connect upstream using a server-side WebSocket client, and serve a safe TBAi-owned loopback WebSocket relay for both web and packaged Tauri origins - including the relay authorization contract in §5.6 (capability token, Origin allowlist, no upstream port in the renderer) with its negative tests.
+4. Prove the backend can obtain the correct Agent Browser stream status/port for a named session, connect upstream using a server-side WebSocket client, and serve a safe TBAi-owned loopback WebSocket relay for both web and packaged Tauri origins - including the relay authorization contract in §5.6 (capability token, Origin allowlist, no upstream port in the renderer) with its negative tests. The downstream relay uses `Bun.serve`'s `fetch(req, server)` upgrade + `websocket` handlers in the single server listener; a plain Hono route cannot upgrade.
 5. Test Agent Browser page tabs, stream status, pointer/keyboard input, reconnect, tab selection and resize; record BOTH the auto-started stream behavior of 0.45.1 and the `stream status` / `stream enable --port` fallback; capture the actual WS frame payload from the installed binary; decide the canonical tab ref (`t<N>` vs CDP target id) and prove it reconciles across a daemon restart. Confirm the UI sees the same tab state that typed CLI commands use.
 6. Test install/update/uninstall/doctor behavior for the supported TBAi targets; identify how the native Rust CLI and Chrome for Testing are installed/located in both dev and packaged app modes. The engine is DECIDED (Chromium only, §5.6) - the contract covers the CLI + Chrome install, not an engine comparison. Decide pinned package vs managed optional install vs bundled platform resource, and write the install contract: pinned version (0.45.1 as current evidence), managed install location, PATH fallback policy, doctor surface, Windows dev/packaged resolution. Acceptance: a packaged Tauri build locates and starts agent-browser without global PATH mutation, and a missing binary yields an actionable in-app diagnostic.
-7. Test encrypted restore with the per-project profile and confirm the documented `--allowed-domains` incompatibility. The posture is DECIDED (§5.6): persistent encrypted sessions, no egress proxy, no domain allowlist - this item verifies mechanics, it does not re-open the decision.
+7. Test profile persistence across a cold restart and confirm the documented `--allowed-domains` incompatibility. The posture is DECIDED (§5.6): persistent per-project profiles, no egress proxy, no domain allowlist - this item verifies mechanics, it does not re-open the decision.
 8. Confirm project-scoped preview process feasibility with an approved command, loopback-only port, process ownership and deterministic stop/restart. No actual project runner ships in this phase.
+9. Prove the OpenCode browser path against the pinned OpenCode version: a TBAi-provisioned plugin tool whose handler receives the OpenCode sessionID, maps it to a TBAi conversation, resolves its scope and drives the same BrowserSessionManager. Record the exact plugin API surface and failure modes. Do not assume the Direct native tool assembly covers OpenCode.
 
 **Acceptance:** written P0 evidence with commands, output, platform coverage, exact failures, package versions and security trade-offs. The Dockview and WebSocket spikes must be discriminating tests, not screenshots or source-text guards alone.
 
@@ -523,14 +527,15 @@ Every phase ends with a repository/code/test review before the next starts. No p
 - Refactor AppShell into a persistent left navigator + Dockview center chat + a hoisted `RightPanel` sibling (outside Dockview and the transcript) with a resize handle, persisted width [340, 1100] px, >= 400 px chat floor, float-over when narrow, scope pill, Preview | Browser tabs and the `Ctrl+Shift+B` toggle.
 - Update `src-tauri/tauri.conf.json` CSP for the new surfaces: `connect-src` gains `ws://127.0.0.1:* ws://localhost:*`; `frame-src 'self' blob: data:` for the Preview iframe. Keep every existing origin. `connect-src` covers only the backend relay (Agent Browser page traffic uses the browser's own network stack), and `frame-src` behavior for `srcdoc` is confirmed by the WebView2 smoke test - adjust the policy only with that evidence.
 - P1 ships the `RightPanel` shell with scaffold state only; P2 owns the canonical persisted per-scope model (pruning/fallback rules).
+- Panel Hide/Unhide is UI-only: the top-bar toggle, the panel collapse button and `Ctrl+Shift+B` collapse the panel (full-width chat) and pause Browser WS frame streaming without killing a daemon or losing Preview state.
 - Make chat thread navigation project-grouped in the left area. Preserve all existing chat row actions and Direct/OpenCode distinction.
 - Keep existing Direct/OpenCode hosts and live state semantics intact.
 - Migrate every required `TabStrip` action and keep the global strip until the parity matrix is green. Matrix (behavior -> new owner -> proof): ordering/reorder -> Dockview group tabs + left thread list -> DOM/E2E; close/batch-close -> Dockview tab context menu -> E2E; copy-link -> tab context menu or command palette -> E2E; detached recovery -> left thread list status -> E2E; keyboard navigation/reordering -> Dockview + left list -> accessibility test; new draft -> left "New Chat" -> E2E; scroll-to-active -> Dockview focus sync -> E2E. Removing the global strip before every row is proven is forbidden.
 - Add responsive collapse/drawer behavior for widths that cannot support three columns. Do not raise minimum window dimensions without an explicit UX decision.
 
-**Tests:** shell DOM contract, keyboard/accessibility navigation, focus, narrow-width behavior, no duplicate thread surface, E2E for switching chats while streams and drafts stay live, Dockview restore/move/close behavior.
+**Tests:** shell DOM contract, keyboard/accessibility navigation, focus, narrow-width behavior, no duplicate thread surface, E2E for switching chats while streams and drafts stay live, Dockview restore/move/close behavior, panel hide pauses streaming without killing the browser daemon.
 
-**Acceptance:** current chat workflows behave identically, with the new three-area composition and no runtime regression; under the updated CSP a packaged Tauri/WebView2 build renders a sandboxed Preview iframe and connects the Browser relay WebSocket with no CSP console violations.
+**Acceptance:** current chat workflows behave identically, with the new three-area composition and no runtime regression; under the updated CSP a packaged Tauri/WebView2 build loads the app with no CSP console violations and renders a sandboxed Preview iframe (the Browser relay WebSocket acceptance belongs to P3).
 
 ### P2 — Right-panel identity, project scope and persistence
 
@@ -544,7 +549,7 @@ Every phase ends with a repository/code/test review before the next starts. No p
 - Add the active-scope `focusPanel(scopeKey, tab: "preview" | "browser")` hook and pin/follow rules.
 - Ensure focusing or closing Preview/Browser does not change the active chat URL or `chatTabs.localActiveKey`.
 
-**Tests:** store schema strictness, corrupt-entry fallback, bad/foreign workspace IDs, two projects side by side, simple-chat isolation, reuse-by-identity, stale/deleted project pruning, and a focus/close test proving chat state is untouched.
+**Tests:** store schema strictness, corrupt-entry fallback, bad/foreign workspace IDs, two projects side by side, simple-chat isolation, reuse-by-identity, stale/deleted project pruning, a focus/close test proving chat state is untouched, clicking a URL/artifact link in a chat opens the matching tab in that chat's scope (Ctrl+Click opens externally), and visibility/width persisting in `desktopLayout`.
 
 **Acceptance:** two projects' right-panel states coexist with distinct context across project and chat switching and app restart.
 
@@ -563,11 +568,13 @@ Every phase ends with a repository/code/test review before the next starts. No p
 - Add project-scoped history, active-tab restore behavior, busy/ownership status, crash reconnect and visible missing-binary/Chrome states.
 - Render browser screenshot tool results as bounded images (typed MIME/size checks) instead of bare file paths.
 - Bound daemon resources: the 4-daemon LRU cap, the idle reaper, and a shutdown hook that leaves zero orphan agent-browser/Chrome processes (§5.6).
+- Keep browser lifecycle controls separate from panel visibility: per-tab close (no daemon stop; last tab -> empty/new-tab state), Stop Browser (terminate the active scope's daemon, preserve the profile, Stopped state with Start/URL entry), and the toolbar set (Back, Forward, Reload + hard reload, URL bar, + New Tab, Open in External Browser, Take Control/Stop AI, scoped Clear Project Cookies/Cache).
 - Preserve approval for AI interactive operations and document the DECIDED URL/local-network posture (§5.6) instead of re-deciding it in P0.
+- Route OpenCode browser tool calls through the P0-proven plugin path (sessionID -> conversation -> scope -> BrowserSessionManager), so Direct and OpenCode share one manager but not one tool assembly.
 
-**Tests:** live browser E2E for web + Tauri, tab identity, user-to-agent and agent-to-user state synchronization, tab closing/recovery, session isolation between two projects and simple chats, cold restart and encryption, policy rejection, cross-origin/forged session WebSocket rejection, browser crash, missing CLI, bounded output, prompt-injection boundaries, race handling, focus/input ownership, relay generation invalidation, stale-generation rejection, hidden-panel pause, pane destination scope pinned while browsing another project's page, tab owner recorded with agent tabs marked, stale agent action dropped after user tab selection.
+**Tests:** live browser E2E for web + Tauri, tab identity, user-to-agent and agent-to-user state synchronization, tab closing/recovery, session isolation between two projects and simple chats, cold restart and profile reuse, policy rejection, cross-origin/forged session WebSocket rejection, browser crash, missing CLI, bounded output, prompt-injection boundaries, race handling, focus/input ownership, relay generation invalidation, stale-generation rejection, hidden-panel pause, pane destination scope pinned while browsing another project's page, tab owner recorded with agent tabs marked, stale agent action dropped after user tab selection, Stop Browser terminating the daemon while preserving the profile (panel stays open in a Stopped state), per-tab close never stopping the daemon, and scoped cookie/cache clear touching only that scope.
 
-**Acceptance:** one real browser session is shared by the visible panel and AI tools; sessions do not cross projects; the upstream port is never exposed to the renderer/network.
+**Acceptance:** one real browser session is shared by the visible panel and AI tools; sessions do not cross projects; the upstream port is never exposed to the renderer/network; the relay connects under the packaged CSP.
 
 ### P4 - Preview / Canvas tab (html/svg first, then tsx/react)
 
@@ -575,9 +582,9 @@ Every phase ends with a repository/code/test review before the next starts. No p
 
 **Work:**
 1. **html/svg first:** sandboxed `<iframe srcDoc>` (no `allow-same-origin`, no `allow-top-navigation`, per §5.7), the nonce-validated console/error bridge (validates `event.source` + nonce; ring-buffered and capped), artifact picker per scope, viewport presets, reload, bounded console drawer and download.
-2. **tsx/react only after 1 is green:** lazy `sucrase` transpile (`jsx` + `typescript`, automatic runtime) and an import map - TBAi's own bundled ESM builds of `react`, `react-dom`, `react-dom/client` and `react/jsx-runtime` served from a small local endpoint (offline-capable), other bare imports through one documented ESM CDN; error boundary plus uncaught-error forwarding into the console drawer.
+2. **tsx/react only after 1 is green:** lazy `sucrase` transpile (`jsx` + `typescript`, automatic runtime) and an import map - TBAi's own bundled ESM builds of `react`, `react-dom`, `react-dom/client` and `react/jsx-runtime` served from a small local endpoint (offline-capable). ALL preview dependencies are bundled/served locally: no external ESM CDN, because `srcdoc` inherits the embedding document's CSP and `frame-src` does not grant script loading. Prove module loading and opaque-origin/CORS behavior in the packaged WebView2 app. Error boundary plus uncaught-error forwarding into the console drawer.
 
-**Tests:** sandbox attributes present (no `allow-same-origin`, no top navigation); a message from a wrong source or with a wrong nonce is rejected; console ring buffer cap; artifact switch is scoped per project; chat scrolling never reloads the iframe; a tsx artifact with an icon import renders; a runtime error lands in the drawer.
+**Tests:** sandbox attributes present (no `allow-same-origin`, no top navigation); a message from a wrong source or with a wrong nonce is rejected; console ring buffer cap; artifact switch is scoped per project; chat scrolling never reloads the iframe; a tsx artifact with an icon import renders; a runtime error lands in the drawer; module loading works under the packaged WebView2 CSP with no external CDN; an artifact selected in chat A stays bound to A's message while chat B in the same project is active.
 
 **Acceptance:** an artifact from a chat message renders in Preview in both web and Tauri, is project-scoped, and can never reach TBAi's DOM, storage or cookies.
 
@@ -642,12 +649,12 @@ Every phase ends with a repository/code/test review before the next starts. No p
 
 - Never start a personal Chrome profile or import the user's normal browser cookies by default.
 - Use separate Agent Browser sessions for separate project contexts and for every simple chat workspace.
-- Encrypt saved browser state using a TBAi-managed key; redact keys, cookies, authorization headers, query tokens and page content from logs.
+- Browser state persists in the per-scope Chrome profile directory, protected by the OS user account; TBAi does not claim TBAi-managed encryption. Redact keys, cookies, authorization headers, query tokens and page content from logs.
 - Do not expose raw Agent Browser stream ports, session IDs, state file paths or profile paths to the frontend.
 - Validate `http:`/`https:` targets. Block `file:` and unknown schemes. Define explicit handling for credentials in URLs, loopback, link-local and RFC1918 destinations.
 - Permit only a TBAi-managed preview process's registered loopback endpoint without a new prompt. Other local/private destinations require an explicit policy/approval decision.
 - Remember that browser content is adversarial/untrusted. Use Agent Browser content boundaries, action policy, confirmation, output caps, and app-level authorization. Content boundaries are defense-in-depth, not a complete prompt-injection guarantee.
-- Agent Browser's domain allowlist is stronger than a frontend URL check but is incompatible with restore/profile/state. TBAi has chosen persistent encrypted sessions and therefore does not use `--allowed-domains`; never claim egress-firewall protection.
+- Agent Browser's domain allowlist is stronger than a frontend URL check but is incompatible with profile/state. TBAi has chosen persistent per-project profiles and therefore does not use `--allowed-domains`; never claim egress-firewall protection.
 - The browser session owner serializes AI and human commands. A user taking control should cancel or queue pending agent actions; a stale agent action must not run against a newly selected tab.
 
 ### 7.2 Files and project processes
@@ -663,8 +670,8 @@ Every phase ends with a repository/code/test review before the next starts. No p
 - Dockview JSON persists geometry and stable panel identity only.
 - Project/file/browser UI state uses its own versioned and validated store.
 - Conversation/message content remains under existing chat storage/runtimes.
-- Browser cookies/localStorage state is encrypted and server-only.
-- Project close, unregister, conversation delete and browser-profile deletion are distinct lifecycle operations. Destructive cleanup requires an explicit action and must not cascade accidentally.
+- Browser cookies/localStorage live only in the per-scope profile directory (OS-account protected), never in renderer-visible state.
+- Project close, unregister, conversation delete and browser-profile deletion are distinct lifecycle operations. Destructive cleanup requires an explicit action and must not cascade accidentally. Deleting a conversation removes only a simple chat's own profile; a project-scoped profile is removed only on explicit project deletion and lifecycle cleanup.
 
 ---
 
@@ -704,7 +711,7 @@ Any proposed dependency must be reviewed against `AGENTS.md` dependency/context 
 | Preview process | command shown and approved; process ownership; port collision/readiness; restart/stop/cleanup; loopback-only bind |
 | GenUI separation | existing `spec`/`ui-spec` remains in chat; full app preview happens in Browser; no arbitrary HTML in parent DOM |
 | Tauri parity | same browser service and page tabs in packaged WebView; no child WebView dependency; CSP and origin checks pass |
-| Data durability | cold start, corrupt store, deleted project, unmounted folder, browser state encryption and restore behavior |
+| Data durability | cold start, corrupt store, deleted project, unmounted folder, browser profile persistence/reuse and cleanup behavior |
 | Performance | measured startup impact, memory/frame rate at expected sizes, many chat panels and browser tabs; no claims without measurements |
 
 All new tests live under `tests/`. Each security guard needs a test that proves it rejects the unsafe case. Existing tests are not assumed to pass merely because source files exist.
@@ -721,7 +728,7 @@ All new tests live under `tests/`. Each security guard needs a test that proves 
 | Browser page state crosses project boundaries | Critical | WorkspaceRef-to-session mapping and cross-project isolation E2E |
 | Shared session lets the agent see/change user-opened pages in scope | Medium (accepted) | Decided pair-browsing trade-off (decision 15, §5.6): owner marking, approval gate, content boundaries, scope isolation; no egress-firewall claim |
 | Browser stream port is exposed or hijacked | Critical | Backend-only upstream port, loopback bind, TBAi-owned relay with Origin checks and capability auth |
-| Persisted browser login state vs strict network allowlist | Resolved 2026-12-17 | Persistent encrypted session chosen; no egress proxy or domain allowlist (§5.6). The controls are documented as not an egress firewall |
+| Persisted browser login state vs strict network allowlist | Resolved 2026-12-17 | Persistent per-project profile chosen; no egress proxy or domain allowlist (§5.6). The controls are documented as not an egress firewall |
 | AI page content injects instructions | High | Untrusted content boundaries, policy, approvals, bounded output; explicit limitation |
 | React app preview executes untrusted project scripts | Critical | User approval, project-root process supervisor, loopback bind, privilege warning; defer until ready |
 | Existing shell process treated as sandboxed | Critical | Explicitly document unsandboxed execution; do not reuse run_command as preview manager |
@@ -740,7 +747,7 @@ These recommendations are part of this draft but require owner approval and an A
 2. **Layout engine:** **RESOLVED 2026-12-17** - Dockview owns the center chat only; the right workbench is a hoisted sibling pane in `AppShell.tsx`, outside Dockview and the transcript. The left navigator remains outside.
 3. **Project navigation:** group registered folders and conversations by existing folder IDs; simple chats remain separate; no new project database in v1.
 4. **Browser session sharing:** approve one Agent Browser session per registered project, shared by conversations within that project; simple chats get isolated sessions. No personal Chrome profile import.
-5. **Browser persistence/security:** **RESOLVED 2026-12-17** - persistent encrypted per-project sessions; no egress proxy and no strict `--allowed-domains` allowlist (§5.6).
+5. **Browser persistence/security:** **RESOLVED 2026-12-17** - one persistent Chrome profile per project scope; no egress proxy and no strict `--allowed-domains` allowlist (§5.6).
 6. **Preview execution:** approve user-confirmed local project scripts with visible command/privilege disclosure, or defer full app preview until a sandbox exists.
 7. **Initial workbench scope:** **RESOLVED 2026-12-17** - Preview + Browser only in the first release; Files/Viewer, Editor and Terminal later.
 8. **Narrow-window behavior:** **RESOLVED** - collapse into drawers/overlays, float the workbench over the chat, and keep a >= 400 px chat floor. Do not force three columns at 480 px.
@@ -756,15 +763,18 @@ These recommendations are part of this draft but require owner approval and an A
 
 ## 12. Current CI baseline — implementation blocker
 
-GitHub Actions was checked for the audited HEAD `8f778aa991c012454b3a2374ab4e8e39868bd054`. The `Verify` workflow run `49828638466` completed with **failure** on 2026-12-16. The failure is a base-repository condition to classify before workspace implementation, not a failure caused by this plan.
+Latest verified run (2026-12-17): GitHub Actions run `50043518794` (workflow `Verify` #298) for commit `2c1560f` ("docs: add the audited project-aware workspace plan") on `ui-foundation-upgrade` completed with **failure** (9m 1s). This is a base-repository condition to classify before workspace implementation, not a failure caused by this plan.
 
-Observed failed jobs/steps:
+Observed failed jobs/steps (from the run page):
 
-- **verify / Lint:** Biome reported two files that differ from formatting output; downstream test output was not produced because an earlier gate failed.
-- **e2e:** three E2E spec failures were reported: `p2-live-runtime.spec.ts`, `opencode-v2-code-route.spec.ts`, and `typography-standardization.spec.ts` (timeout).
-- **opencode-runtime:** required real-binary runtime suite received OpenCode `2.2.6`; the managed runtime requires at least `2.5.1`.
-- **opencode-g3:** the real override-notice evidence cases failed (0 cases passed, 2 failed).
-- **tauri:** packaged WebView origin verification (G1) failed.
+- **verify:** 6517 pass, 85 skip, **9 fail** across 523 files. Failures include the Code-view bootstrap/default-model suites A-F (server default binding, unbound-session repair, stored choice, healthy session, stale pointer, no server default) and the two GenUI OpenCode skill tests (frontmatter; self-contained reference matches the catalog).
+- **opencode-runtime:** `UnsupportedOpenCodeVersionError` - the real-binary runtime suite received OpenCode `2.2.6`; managed OpenCode requires a stable build at or above `2.5.1`.
+- **opencode-g3:** failed (override-notice evidence job, exit 1).
+- **e2e:** failed; spec names are not exposed on the unsigned run page (the audit report named live history runtime, OpenCode Code route and typography).
+- **tauri:** failed - G1 packaged WebView2 zoom shortcuts still changed `devicePixelRatio`.
+- Lint annotation: `noUselessFragments` in `tests/dom/components/streamdown-mermaid-multi.test.tsx:284`.
+
+Note: the LOCAL full `bun run verify` on this machine is green (6523 unit+integration pass, 1150 DOM pass, exit 0), so the failures are CI-environment/version specific (OpenCode binary 2.2.6 in CI) unless proven otherwise.
 
 Before implementation, the owner/agent must inspect the current workflow run again, classify each failure as code regression/environment/fixture issue, and establish the project's required green baseline or explicitly isolate an approved exception. Do not mix unrelated baseline fixes into the workspace feature branch without an agreed work plan.
 
