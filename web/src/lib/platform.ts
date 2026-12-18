@@ -88,6 +88,34 @@ export function resolveApiUrl(path: string): string {
 }
 
 /**
+ * Resolves a relative WebSocket path against the backend origin.
+ *
+ * Web mode: same origin as the page, so `ws:`/`wss:` follows the page scheme
+ * and `window.location.host` is the backend host.
+ * Tauri mode: the page origin is the Tauri custom origin (e.g.
+ * `http://app.localhost`), NOT the backend, so the path is resolved against
+ * the verified backend base URL first - a first-open tab must never dial
+ * `ws://app.localhost/...`. `http:` becomes `ws:` and `https:` becomes `wss:`.
+ *
+ * Rejects when the backend origin cannot be determined in Tauri mode; callers
+ * show a reconnect/diagnostic state instead of opening a socket on a guess.
+ */
+export async function resolveWsUrl(path: string): Promise<string> {
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  if (isTauri()) {
+    const base = await ensureApiBaseUrl();
+    if (!base) throw new Error("Backend base URL is unknown");
+    const wsBase = base.replace(/^http/i, "ws").replace(/\/+$/, "");
+    return `${wsBase}${cleanPath}`;
+  }
+  if (typeof window === "undefined") {
+    throw new Error("resolveWsUrl needs a browser window outside Tauri");
+  }
+  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${window.location.host}${cleanPath}`;
+}
+
+/**
  * Explicit REST helper. Resolves paths against the verified backend origin.
  * In desktop mode: calls http://127.0.0.1:<port>/api/...
  * In browser mode: calls /api/... same-origin.

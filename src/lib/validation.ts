@@ -192,6 +192,132 @@ export const workbenchScreenshotIdSchema = z
   .regex(/^[A-Za-z0-9_-]+$/);
 export type WorkbenchScreenshotId = z.infer<typeof workbenchScreenshotIdSchema>;
 
+// ---------------------------------------------------------------------------
+// Browser workbench control (`/api/workbench/browser/*`)
+//
+// Every input is identity, never a path: a stable scope key or a
+// `WorkspaceRef`, a CDP `targetId`, a bounded label/URL, a viewport number or
+// a colour scheme. The server resolves the scope root itself (read-only) and
+// never accepts a session name, upstream port or host path from the client.
+// ---------------------------------------------------------------------------
+
+/** Longest scope key: `project:`/`conversation:` plus a 200-char id. */
+const WORKBENCH_SCOPE_KEY_MAX = 260;
+
+/** Sanity bound for a viewport request; the service clamps to the real range. */
+const BROWSER_VIEWPORT_INPUT_MAX = 10_000;
+
+/** Longest accepted navigation URL. */
+const BROWSER_URL_MAX = 2048;
+
+/**
+ * `scopeKey` query value: the stable `project:<folderId>` /
+ * `conversation:<conversationId>` key, decoded back to its `WorkspaceRef`.
+ * It is an identity string, never a path; the id is everything after the
+ * first colon so an id containing `:` still round-trips.
+ */
+export const workbenchScopeKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(WORKBENCH_SCOPE_KEY_MAX)
+  .regex(/^(?:project|conversation):.+$/, "invalid scope key")
+  .transform((key): WorkspaceRefPayload => {
+    if (key.startsWith("project:")) {
+      return { kind: "project", folderId: key.slice("project:".length) };
+    }
+    return { kind: "conversation", conversationId: key.slice("conversation:".length) };
+  });
+export type WorkbenchScopeKey = z.infer<typeof workbenchScopeKeySchema>;
+
+/** `GET /api/workbench/browser/*` query - which scope the request belongs to. */
+export const workbenchBrowserScopeQuerySchema = z.object({
+  scopeKey: workbenchScopeKeySchema,
+});
+export type WorkbenchBrowserScopeQuery = z.infer<typeof workbenchBrowserScopeQuerySchema>;
+
+/**
+ * A tab reference from the client. Only the stable CDP `targetId` is accepted:
+ * the ephemeral `t<N>` selector and CLI labels are never identity.
+ */
+export const browserTabTargetIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._-]+$/);
+
+/** A CLI tab label: the vendor's documented shape. */
+export const browserTabLabelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z][A-Za-z0-9_-]*$/);
+
+/** A navigation target before URL policy: bounded text, strict http(s) later. */
+export const browserNavigationUrlSchema = z.string().trim().min(1).max(BROWSER_URL_MAX);
+
+/** Shared body of the scope-only control routes (back/forward/cookies/html). */
+export const workbenchBrowserRefBodySchema = z.object({ ref: workspaceRefSchema }).strict();
+export type WorkbenchBrowserRefBody = z.infer<typeof workbenchBrowserRefBodySchema>;
+
+/** `POST /api/workbench/browser/tabs` - open a tab, optionally navigated. */
+export const workbenchBrowserNewTabBodySchema = z
+  .object({
+    ref: workspaceRefSchema,
+    url: browserNavigationUrlSchema.optional(),
+    label: browserTabLabelSchema.optional(),
+  })
+  .strict();
+export type WorkbenchBrowserNewTabBody = z.infer<typeof workbenchBrowserNewTabBodySchema>;
+
+/** `POST /api/workbench/browser/tabs/select|close` - address one tab. */
+export const workbenchBrowserTargetBodySchema = z
+  .object({
+    ref: workspaceRefSchema,
+    targetId: browserTabTargetIdSchema,
+  })
+  .strict();
+export type WorkbenchBrowserTargetBody = z.infer<typeof workbenchBrowserTargetBodySchema>;
+
+/** `POST /api/workbench/browser/navigate` - navigate the active tab. */
+export const workbenchBrowserNavigateBodySchema = z
+  .object({
+    ref: workspaceRefSchema,
+    url: browserNavigationUrlSchema,
+  })
+  .strict();
+export type WorkbenchBrowserNavigateBody = z.infer<typeof workbenchBrowserNavigateBodySchema>;
+
+/** `POST /api/workbench/browser/reload` - plain or hard reload. */
+export const workbenchBrowserReloadBodySchema = z
+  .object({
+    ref: workspaceRefSchema,
+    hard: z.boolean().optional(),
+  })
+  .strict();
+export type WorkbenchBrowserReloadBody = z.infer<typeof workbenchBrowserReloadBodySchema>;
+
+/** `POST /api/workbench/browser/viewport` - clamped by the service. */
+export const workbenchBrowserViewportBodySchema = z
+  .object({
+    ref: workspaceRefSchema,
+    width: z.number().int().min(1).max(BROWSER_VIEWPORT_INPUT_MAX),
+    height: z.number().int().min(1).max(BROWSER_VIEWPORT_INPUT_MAX),
+  })
+  .strict();
+export type WorkbenchBrowserViewportBody = z.infer<typeof workbenchBrowserViewportBodySchema>;
+
+/** `POST /api/workbench/browser/media` - emulate a colour scheme. */
+export const workbenchBrowserMediaBodySchema = z
+  .object({
+    ref: workspaceRefSchema,
+    colorScheme: z.enum(["light", "dark"]),
+  })
+  .strict();
+export type WorkbenchBrowserMediaBody = z.infer<typeof workbenchBrowserMediaBodySchema>;
+
 /**
  * `POST /api/opencode/session/activity` body. The pair is checked against the
  * conversation row before any OpenCode request, so a caller cannot probe a

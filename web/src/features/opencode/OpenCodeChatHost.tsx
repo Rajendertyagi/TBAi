@@ -32,6 +32,7 @@ import { OpenCodeRecoveryNotice } from "./OpenCodeRecoveryNotice";
 import { OpenCodePrimaryStatus } from "./OpenCodePrimaryStatus";
 import { OpenCodeLifecycleNotice } from "./OpenCodeLifecycleNotice";
 import { OpenCodeSessionRow } from "./OpenCodeSessionRow";
+import { usePublishChatSend } from "../right-panel/browser/fixWithAi";
 
 /**
  * Thin activation gate for one OpenCode conversation.
@@ -361,6 +362,7 @@ function AgentRuntime({
     <OpenCodeIsolationBoundary>
       <OpenCodeRuntimeContext.Provider value={runtimeContext}>
         <AssistantRuntimeProvider runtime={runtime} config={config}>
+          <OpenCodeSendBridge conversationId={conversationId} config={conversationConfig} />
           <OpenCodeActivityPublisher conversationId={conversationId} />
           <FirstPromptHandoff
             conversationId={conversationId}
@@ -407,4 +409,25 @@ function AgentRuntime({
       </OpenCodeRuntimeContext.Provider>
     </OpenCodeIsolationBoundary>
   );
+}
+
+/**
+ * Publishes this host's send action to the hoisted workbench (see
+ * `right-panel/state/chatSendBridge`), keyed by the conversation's workspace
+ * scope. The config is the same authoritative row the session row renders.
+ */
+function OpenCodeSendBridge({
+  conversationId,
+  config,
+}: {
+  conversationId: string;
+  config: OpenCodeConversationConfig | null;
+}) {
+  usePublishChatSend(
+    conversationId,
+    config
+      ? { workspaceMode: config.workspaceMode, workspaceFolderId: config.workspaceFolderId }
+      : null,
+  );
+  return null;
 }

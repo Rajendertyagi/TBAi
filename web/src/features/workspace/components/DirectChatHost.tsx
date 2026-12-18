@@ -1,10 +1,11 @@
 import { useMemo } from "react";
-import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import { AssistantRuntimeProvider, useAuiState } from "@assistant-ui/react";
 import { threadListAdapter } from "../../../app/adapter";
 import { useAppChatRuntime } from "../../../runtime";
 import { ChatWindow } from "../../../components/ChatWindow";
 import { ChatHeader } from "../../chat/components/ChatHeader";
 import { OriginatingConversationProvider } from "../../chat/context/originatingConversation";
+import { usePublishChatSend } from "../../right-panel/browser/fixWithAi";
 import { createDirectAuiConfig, DirectDataUIs, DirectHostProvider } from "./directHost";
 
 // Stable identity: a fresh closure each render can cause needless runtime
@@ -48,6 +49,7 @@ function DirectChatInner({ threadId, isDraft }: { threadId: string; isDraft: boo
   return (
     <AssistantRuntimeProvider runtime={runtime} config={config}>
       <DirectDataUIs />
+      <DirectSendBridge threadId={threadId} isDraft={isDraft} />
       <div
         className="flex h-full min-h-0 flex-col"
         data-testid="direct-chat-host"
@@ -68,4 +70,19 @@ function DirectChatInner({ threadId, isDraft }: { threadId: string; isDraft: boo
       </div>
     </AssistantRuntimeProvider>
   );
+}
+
+/**
+ * Publishes this host's send action to the hoisted workbench (see
+ * `right-panel/state/chatSendBridge`). A draft has no conversation scope yet.
+ */
+function DirectSendBridge({ threadId, isDraft }: { threadId: string; isDraft: boolean }) {
+  // `s.optional` is the documented non-throwing seam: outside a runtime
+  // provider (a host mounted in a composition without the full assistant-ui
+  // provider) the scope resolves to undefined instead of throwing.
+  const custom = useAuiState((s) => s.optional.threadListItem?.custom) as
+    | { workspaceMode?: string | null; workspaceFolderId?: string | null }
+    | undefined;
+  usePublishChatSend(isDraft ? null : threadId, custom ?? null);
+  return null;
 }

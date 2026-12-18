@@ -34,6 +34,12 @@ export interface ArtifactRef {
 /** Visual/Code view for the selected artifact. */
 export type ArtifactView = "visual" | "code";
 
+/**
+ * Who opened a Browser tab. Non-authoritative metadata for the UI only: it
+ * never decides whether a tab exists (the live native list does).
+ */
+export type BrowserTabOwner = "user" | "agent";
+
 /** A Browser tab record. `agentBrowserTabRef` is filled by P3 (Agent Browser). */
 export interface BrowserTabRecord {
   /** `workbench:<uuid>` - this store's own id, never a Dockview/chat id. */
@@ -42,7 +48,24 @@ export interface BrowserTabRecord {
   /** http(s) URL, or "" for a blank new tab. */
   url: string;
   title?: string;
+  /** Agent Browser's stable CDP target id; the sync identity. */
   agentBrowserTabRef?: string;
+  /** Opened by the user or the agent; a label, never an existence source. */
+  owner?: BrowserTabOwner;
+}
+
+/**
+ * One live native tab as a relay `tabs` message reports it - only the fields
+ * this store mirrors. Kept structural so the frontend never imports backend
+ * types.
+ */
+export interface NativeBrowserTab {
+  /** Stable CDP target id (never the ephemeral `t<N>` selector). */
+  targetId: string;
+  url?: string;
+  title?: string;
+  active?: boolean;
+  owner?: BrowserTabOwner;
 }
 
 /** An Artifact tab, bound to one message part of one conversation. */
@@ -88,6 +111,14 @@ export interface RightPanelState {
   activateTab: (scope: WorkspaceRef, tabId: string) => void;
   /** Close one tab; the neighbour becomes active when it was the active one. */
   closeTab: (scope: WorkspaceRef, tabId: string) => void;
+  /**
+   * Mirror one live native tab list into `scope`'s Browser tabs: update
+   * URL/title/owner of records matched by `agentBrowserTabRef` (the stable
+   * target id), add native tabs the store has not seen, and drop Browser tabs
+   * whose native tab is gone. Artifact tabs are never touched, and a scope
+   * with no bucket is a no-op - sync evidence never invents state.
+   */
+  syncBrowserTabs: (scope: WorkspaceRef, nativeTabs: readonly NativeBrowserTab[]) => void;
   setArtifactView: (view: ArtifactView) => void;
   pinScope: (ref: WorkspaceRef) => void;
   unpinScope: () => void;
@@ -143,6 +174,11 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** A persisted owner is trusted only when it is one of the two known labels. */
+function parseOwner(value: unknown): BrowserTabOwner | undefined {
+  return value === "user" || value === "agent" ? value : undefined;
+}
+
 /** Validate one persisted tab; invalid entries are dropped, never coerced. */
 function parseTab(value: unknown): WorkbenchTab | null {
   if (!isRecord(value)) return null;
@@ -157,12 +193,14 @@ function parseTab(value: unknown): WorkbenchTab | null {
     if (url === null) return null;
     const title = optionalString(value.title);
     const agentBrowserTabRef = optionalString(value.agentBrowserTabRef);
+    const owner = parseOwner(value.owner);
     return {
       id: value.id,
       kind: "browser",
       url,
       ...(title ? { title } : {}),
       ...(agentBrowserTabRef ? { agentBrowserTabRef } : {}),
+      ...(owner ? { owner } : {}),
     };
   }
   if (value.kind === "artifact") {
@@ -253,6 +291,61 @@ function neighbourTabId(tabs: WorkbenchTab[], tabId: string): string | null {
   const index = tabs.findIndex((tab) => tab.id === tabId);
   if (index < 0) return null;
   return (tabs[index + 1] ?? tabs[index - 1])?.id ?? null;
+}
+
+/**
+ * Whether a Browser tab names something a browser session can act on.
+ * A blank tab is address-entry only: it must not spawn Chromium or open the
+ * relay until the user submits a URL or clicks a link.
+ */
+export function isBrowserTabLive(tab: BrowserTabRecord): boolean {
+  return tab.agentBrowserTabRef !== undefined || tab.url.trim() !== "";
+}
+
+/**
+ * Mirror one native tab onto a record. The URL policy is re-applied here: a
+ * native page that is not http(s) (about:blank, chrome://, devtools://) keeps
+ * the last addressable URL instead of putting a forbidden scheme in the store.
+ * A missing title keeps the previous one; a non-empty one replaces it.
+ */
+function mergeNativeTab(tab: BrowserTabRecord, native: NativeBrowserTab): BrowserTabRecord {
+  const url = normalizeBrowserUrl(native.url ?? "") ?? tab.url;
+  const title = native.title ? native.title : tab.title;
+  const owner = native.owner ?? tab.owner;
+  if (url === tab.url && title === tab.title && owner === tab.owner) return tab;
+  return {
+    ...tab,
+    url,
+    ...(title ? { title } : {}),
+    ...(owner ? { owner } : {}),
+  };
+}
+
+/** A new store record for a native tab the store has never seen. */
+function browserTabFromNative(native: NativeBrowserTab): BrowserTabRecord {
+  return {
+    id: createBrowserTabId(),
+    kind: "browser",
+    url: normalizeBrowserUrl(native.url ?? "") ?? "",
+    ...(native.title ? { title: native.title } : {}),
+    agentBrowserTabRef: native.targetId,
+    ...(native.owner ? { owner: native.owner } : {}),
+  };
+}
+
+/** The active tab a live native list names, if it maps to a stored record. */
+function activeNativeTabId(
+  nativeTabs: Iterable<NativeBrowserTab>,
+  tabs: WorkbenchTab[],
+): string | null {
+  for (const native of nativeTabs) {
+    if (!native.active) continue;
+    const match = tabs.find(
+      (tab) => tab.kind === "browser" && tab.agentBrowserTabRef === native.targetId,
+    );
+    return match?.id ?? null;
+  }
+  return null;
 }
 
 export const useRightPanelStore = create<RightPanelState>()(
@@ -359,6 +452,76 @@ export const useRightPanelStore = create<RightPanelState>()(
               activeTabId: tabs.length === 0 ? null : activeTabId,
             }),
           };
+        });
+      },
+
+      syncBrowserTabs: (scope, nativeTabs) => {
+        const key = workspaceRefKey(scope);
+        set((state) => {
+          const bucket = state.scopes[key];
+          // A live list for a scope we know nothing about is not a reason to
+          // invent state: the message may be stale or foreign.
+          if (!bucket) return state;
+
+          const natives = new Map<string, NativeBrowserTab>();
+          for (const native of nativeTabs) natives.set(native.targetId, native);
+
+          const tabs: WorkbenchTab[] = [];
+          const claimed = new Set<string>();
+          for (const tab of bucket.tabs) {
+            if (tab.kind === "artifact") {
+              // Sibling Artifact tabs are never part of browser reconciliation.
+              tabs.push(tab);
+              continue;
+            }
+            if (tab.agentBrowserTabRef) {
+              const native = natives.get(tab.agentBrowserTabRef);
+              // A ref the live list no longer reports is a natively closed tab.
+              if (!native) continue;
+              claimed.add(native.targetId);
+              tabs.push(mergeNativeTab(tab, native));
+              continue;
+            }
+            // A local placeholder (no native identity yet): attach a same-URL
+            // native tab instead of mirroring it as a duplicate.
+            const url = normalizeBrowserUrl(tab.url);
+            const match = url
+              ? [...natives.values()].find(
+                  (native) =>
+                    !claimed.has(native.targetId) && normalizeBrowserUrl(native.url ?? "") === url,
+                )
+              : undefined;
+            if (!match) {
+              tabs.push(tab);
+              continue;
+            }
+            claimed.add(match.targetId);
+            tabs.push({ ...mergeNativeTab(tab, match), agentBrowserTabRef: match.targetId });
+          }
+
+          for (const native of natives.values()) {
+            if (!claimed.has(native.targetId)) tabs.push(browserTabFromNative(native));
+          }
+
+          // The native active tab is authoritative; a tab removed from under
+          // the active selection moves to its old neighbour.
+          let activeTabId = activeNativeTabId(natives.values(), tabs) ?? bucket.activeTabId;
+          if (activeTabId !== null && !tabs.some((tab) => tab.id === activeTabId)) {
+            const neighbour = neighbourTabId(bucket.tabs, activeTabId);
+            activeTabId =
+              (neighbour && tabs.some((tab) => tab.id === neighbour) ? neighbour : null) ??
+              tabs[0]?.id ??
+              null;
+          }
+          if (tabs.length === 0) activeTabId = null;
+
+          // A repeated `tabs` message with no change must not churn the store.
+          const unchanged =
+            activeTabId === bucket.activeTabId &&
+            tabs.length === bucket.tabs.length &&
+            tabs.every((tab, index) => tab === bucket.tabs[index]);
+          if (unchanged) return state;
+          return { scopes: withBucket(state.scopes, key, { tabs, activeTabId }) };
         });
       },
 

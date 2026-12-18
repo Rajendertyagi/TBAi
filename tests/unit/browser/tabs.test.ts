@@ -11,9 +11,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { WorkspaceRef } from "@/shared/workspaceRef.ts";
-import type { BrowserCommandInvocation, BrowserCommandResult } from "@/services/browser.ts";
+import {
+  BROWSER_MAX_OUTPUT_BYTES,
+  type BrowserCommandInvocation,
+  type BrowserCommandResult,
+} from "@/services/browser.ts";
 import { BrowserSessionManager, browserSessionName } from "@/services/browser/sessionManager.ts";
-import { BrowserTabService, parseTabList } from "@/services/browser/tabs.ts";
+import { BrowserTabError, BrowserTabService, parseTabList } from "@/services/browser/tabs.ts";
 import { ToolError } from "@/services/tools.ts";
 
 const scope: WorkspaceRef = { kind: "project", folderId: "folder-tabs" };
@@ -188,7 +192,8 @@ describe("BrowserTabService", () => {
 
     await service.newTab(scope, { url: "localhost:3000", label: "app" });
 
-    expect(calls[0].args.slice(2)).toEqual([
+    const newCall = calls.find((call) => call.args.includes("new"));
+    expect(newCall?.args.slice(2)).toEqual([
       "tab",
       "new",
       "--label",
@@ -239,5 +244,157 @@ describe("BrowserTabService", () => {
     expect(result.sessionClosed).toBe(false);
     expect(result.tabs.map((tab) => tab.targetId)).toEqual(["BBB"]);
     expect(manager.listSessions()).toHaveLength(1);
+  });
+});
+
+describe("tab ownership", () => {
+  /**
+   * Stateful fake CLI: `tab new`/`tab close`/`tab <tN>` mutate the live list,
+   * so ownership and staleness are proven against a reconciling source.
+   */
+  function createStatefulService(): {
+    service: BrowserTabService;
+    calls: CliCall[];
+  } {
+    const state = {
+      tabs: [{ tabId: "t1", targetId: "AAA", active: true }],
+      next: 1,
+    };
+    const { service, calls } = createService((args) => {
+      const cmd = args.slice(2);
+      if (cmd[0] === "tab" && cmd[1] === "list") return { ...OK, stdout: listPayload(state.tabs) };
+      if (cmd[0] === "tab" && cmd[1] === "new") {
+        state.next += 1;
+        state.tabs = [
+          ...state.tabs,
+          { tabId: `t${state.next}`, targetId: `T${state.next}`, active: false },
+        ];
+        return OK;
+      }
+      if (cmd[0] === "tab" && cmd[1] === "close") {
+        state.tabs = state.tabs.filter((tab) => tab.tabId !== cmd[2]);
+        return OK;
+      }
+      if (cmd[0] === "tab") {
+        const selected = state.tabs.find((tab) => tab.tabId === cmd[1]);
+        for (const tab of state.tabs) tab.active = tab.targetId === selected?.targetId;
+        return OK;
+      }
+      return OK;
+    });
+    return { service, calls };
+  }
+
+  it("marks UI opens as user and agent opens as agent, pruning closed tabs", async () => {
+    const { service } = createStatefulService();
+
+    const userTabs = await service.newTab(scope);
+    expect(userTabs.map((tab) => tab.owner)).toEqual(["user", "user"]);
+
+    const agentTabs = await service.newTab(scope, { owner: "agent" });
+    expect(agentTabs.find((tab) => tab.targetId === "T3")?.owner).toBe("agent");
+    expect(agentTabs.find((tab) => tab.targetId === "T2")?.owner).toBe("user");
+
+    // Closing prunes the owner entry: ownership never outlives its tab.
+    const afterClose = await service.closeTab(scope, "T3");
+    expect(afterClose.tabs.map((tab) => tab.targetId)).toEqual(["AAA", "T2"]);
+    expect(afterClose.tabs.every((tab) => tab.owner === "user")).toBe(true);
+  });
+
+  it("drops a stale agent action instead of retargeting the active tab", async () => {
+    const { service, calls } = createStatefulService();
+
+    const opened = await service.newTab(scope, { owner: "agent" });
+    const agentTarget = opened.find((tab) => tab.owner === "agent")?.targetId ?? "";
+    await service.selectTab(scope, "AAA"); // the user switches back to AAA
+
+    const dropped = await service.runAgentAction(scope, agentTarget, ["click", "@e1"]);
+    expect(dropped).toEqual({ status: "dropped", targetId: agentTarget, reason: "tab_changed" });
+    expect(calls.some((call) => call.args.includes("click"))).toBe(false);
+
+    const ran = await service.runAgentAction(scope, "AAA", ["click", "@e1"]);
+    expect(ran.status).toBe("ran");
+
+    await expect(service.runAgentAction(scope, "GONE", ["click", "@e1"])).rejects.toBeInstanceOf(
+      BrowserTabError,
+    );
+  });
+});
+
+describe("browser control commands", () => {
+  it("refuses file: and javascript: navigation before building a command", async () => {
+    const { service, calls } = createService(() => OK);
+
+    await expect(service.navigate(scope, "file:///etc/passwd")).rejects.toBeInstanceOf(
+      BrowserTabError,
+    );
+    await expect(service.navigate(scope, "javascript:alert(1)")).rejects.toBeInstanceOf(
+      BrowserTabError,
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it("navigates with the normalized URL, clamps the viewport and pins media", async () => {
+    const { service, calls } = createService(() => OK);
+
+    expect(await service.navigate(scope, "localhost:3000")).toBe("http://localhost:3000");
+    expect(await service.setViewport(scope, 5000, 100)).toEqual({ width: 1440, height: 240 });
+    expect(await service.setMedia(scope, "dark")).toBe("dark");
+
+    expect(calls.map((call) => call.args.slice(2))).toEqual([
+      ["open", "http://localhost:3000"],
+      ["set", "viewport", "1440", "240"],
+      ["set", "media", "dark"],
+    ]);
+  });
+
+  it("hard reload re-navigates the current URL; a plain reload does not", async () => {
+    const { service, calls } = createService((args) =>
+      args.includes("get") ? { ...OK, stdout: "http://localhost:3000/app\n" } : OK,
+    );
+
+    await service.reload(scope, { hard: true });
+    await service.reload(scope);
+
+    expect(calls.map((call) => call.args.slice(2))).toEqual([
+      ["get", "url"],
+      ["open", "http://localhost:3000/app"],
+      ["reload"],
+    ]);
+  });
+
+  it("clears cookies inside the requested scope's session only", async () => {
+    const other: WorkspaceRef = { kind: "project", folderId: "folder-other" };
+    const { service, calls } = createService(() => OK);
+
+    await service.clearCookies(scope);
+
+    const cookieCalls = calls.filter((call) => call.args.includes("cookies"));
+    expect(cookieCalls).toHaveLength(1);
+    expect(cookieCalls[0].args.slice(0, 2)).toEqual(["--session", browserSessionName(scope)]);
+    // Nothing was ever sent to the other scope's session.
+    expect(calls.some((call) => call.args.includes(browserSessionName(other)))).toBe(false);
+  });
+
+  it("bounds page HTML to the CLI output ceiling", async () => {
+    const { service } = createService(() => ({
+      ...OK,
+      stdout: "x".repeat(BROWSER_MAX_OUTPUT_BYTES + 10),
+    }));
+
+    const page = await service.pageHtml(scope);
+
+    expect(page.html.length).toBe(BROWSER_MAX_OUTPUT_BYTES);
+    expect(page.truncated).toBe(true);
+    expect(page.bytes).toBe(BROWSER_MAX_OUTPUT_BYTES);
+  });
+
+  it("close-all ends the session and reports an absent one honestly", async () => {
+    const { service, manager } = createService(() => OK);
+    await manager.ensureSession(scope);
+
+    expect(await service.closeAllTabs(scope)).toBe(true);
+    expect(manager.listSessions()).toEqual([]);
+    expect(await service.closeAllTabs(scope)).toBe(false);
   });
 });

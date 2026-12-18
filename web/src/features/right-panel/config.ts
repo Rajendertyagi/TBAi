@@ -27,6 +27,8 @@ export const rightPanelConfig = {
     pinned: "Pinned",
     newTab: "New tab",
     closeTab: "Close tab",
+    /** Marker on a tab the agent opened (shared browser session). */
+    agentTab: "Opened by the agent",
     collapse: "Collapse workbench",
     toggle: "Toggle workbench",
     resize: "Resize workbench",

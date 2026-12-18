@@ -1,10 +1,11 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRef } from "react";
-import { PanelRightClose, Plus, X } from "lucide-react";
+import { Bot, PanelRightClose, Plus, X } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { rightPanelConfig } from "../config";
 import { useDesktopLayout } from "../../desktop/state/desktopLayout";
 import { useRightPanelStore, type WorkbenchTab } from "../state/rightPanelStore";
+import { closeBrowserTabRecordOnServer } from "../state/browserTabsApi";
 import {
   scopeKeyOf,
   scopeRefOf,
@@ -55,6 +56,7 @@ function WorkbenchTabButton({
   onClose: () => void;
 }) {
   const label = workbenchTabLabel(tab);
+  const agentOwned = tab.kind === "browser" && tab.owner === "agent";
   // APG Tabs: the tab is the inner button, and the close button is its SIBLING
   // in a non-interactive wrapper - a `role="tab"` must never contain another
   // interactive element. Roving tabindex: only the active tab is in tab order;
@@ -63,6 +65,7 @@ function WorkbenchTabButton({
     <div
       data-tab-id={tab.id}
       data-tab-kind={tab.kind}
+      data-tab-owner={tab.kind === "browser" ? (tab.owner ?? "user") : undefined}
       title={label}
       className={cn(
         "flex min-w-0 max-w-40 shrink-0 items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors duration-150",
@@ -83,6 +86,16 @@ function WorkbenchTabButton({
       >
         <span className="truncate">{label}</span>
       </button>
+      {agentOwned ? (
+        <span
+          data-agent-tab="true"
+          title={rightPanelConfig.copy.agentTab}
+          className="flex shrink-0 items-center text-muted-foreground"
+        >
+          <Bot aria-hidden="true" className="size-3" />
+          <span className="sr-only">{rightPanelConfig.copy.agentTab}</span>
+        </span>
+      ) : null}
       <button
         type="button"
         tabIndex={-1}
@@ -124,6 +137,23 @@ export function RightPanelChrome({
   const openNewTab = () => {
     if (!scopeRef) return;
     openWorkbenchContent(scopeRef, { kind: "browser", url: "" });
+  };
+
+  /**
+   * Close one tab locally and, for a Browser tab, ask the backend to close it
+   * too: the last tab ends the daemon while its Chrome profile stays on disk.
+   * A URL-only tab has no native id yet, so the API resolves it from the live
+   * list (or closes the scope when it was the last one). A failed request is
+   * logged by the API helper and never blocks the local close.
+   */
+  const closeWorkbenchTab = (tab: WorkbenchTab) => {
+    if (!scopeRef) return;
+    if (tab.kind === "browser") {
+      const browserTabs = tabs.filter((entry) => entry.kind === "browser");
+      const isLastBrowserTab = browserTabs.length === 1 && browserTabs[0]?.id === tab.id;
+      void closeBrowserTabRecordOnServer(scopeRef, tab, isLastBrowserTab);
+    }
+    closeTab(scopeRef, tab.id);
   };
 
   const newTabButtonRef = useRef<HTMLButtonElement>(null);
@@ -169,7 +199,7 @@ export function RightPanelChrome({
         const current = tabs[index];
         if (!current) return;
         const neighbour = tabs[index + 1] ?? tabs[index - 1] ?? null;
-        closeTab(scopeRef, current.id);
+        closeWorkbenchTab(current);
         // The neighbour keeps its DOM identity across the re-render (keyed by
         // tab id), so focusing it now survives; with no tab left, focus the
         // add button instead of dropping focus on the floor.
@@ -198,7 +228,7 @@ export function RightPanelChrome({
               if (scopeRef) activateTab(scopeRef, tab.id);
             }}
             onClose={() => {
-              if (scopeRef) closeTab(scopeRef, tab.id);
+              closeWorkbenchTab(tab);
             }}
           />
         ))}

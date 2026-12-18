@@ -83,6 +83,9 @@ function RightPanelPane() {
 
   const { scope, pinned } = useDisplayedWorkbenchScope();
   const scopeKey = scopeKeyOf(scope);
+  // The pane's destination scope, passed explicitly to the surface so it
+  // stays pinned while the displayed page browses another project's URL.
+  const scopeRef = scopeRefOf(scope);
   const bucket = useRightPanelStore((s) => (scopeKey ? s.scopes[scopeKey] : undefined));
   const activeTab = bucket
     ? (bucket.tabs.find((tab) => tab.id === bucket.activeTabId) ?? bucket.tabs[0])
@@ -108,7 +111,7 @@ function RightPanelPane() {
 
   const surface =
     activeTab?.kind === "browser" ? (
-      <BrowserSurface tab={activeTab} />
+      <BrowserSurface tab={activeTab} scopeRef={scopeRef} />
     ) : activeTab?.kind === "artifact" ? (
       <ArtifactSurface tab={activeTab} />
     ) : (
