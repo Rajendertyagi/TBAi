@@ -21,7 +21,7 @@ const rect = { left: 100, top: 50, width: 400, height: 300 };
 
 describe("mapPointerToPage", () => {
   it("scales through the canvas rect by the frame's device size", () => {
-    const frame = { deviceWidth: 800, deviceHeight: 600, pageScaleFactor: 1 };
+    const frame = { deviceWidth: 800, deviceHeight: 600 };
     // (300-100)/400 * 800 = 400; (200-50)/300 * 600 = 300
     expect(mapPointerToPage(300, 200, rect, frame)).toEqual({ x: 400, y: 300 });
   });
@@ -50,14 +50,12 @@ describe("mapPointerToPage", () => {
     });
   });
 
-  it("divides by the frame's page scale factor", () => {
-    expect(
-      mapPointerToPage(300, 200, rect, {
-        deviceWidth: 800,
-        deviceHeight: 600,
-        pageScaleFactor: 2,
-      }),
-    ).toEqual({ x: 200, y: 150 });
+  it("ignores the frame's page scale factor: device size is the only scale", () => {
+    // The streaming contract scales input by metadata.deviceWidth/deviceHeight
+    // only. A frame that also carries a pinch-zoom pageScaleFactor maps to the
+    // same point - the field is metadata for display, not a coordinate divisor.
+    const frame = { deviceWidth: 800, deviceHeight: 600, pageScaleFactor: 2 };
+    expect(mapPointerToPage(300, 200, rect, frame)).toEqual({ x: 400, y: 300 });
   });
 
   it("is device-pixel-ratio independent: the CSS rect is the only geometry", () => {
@@ -131,7 +129,9 @@ describe("mouse input messages", () => {
   });
 
   it("builds press/release/move shapes with modifiers", () => {
-    expect(mouseInputMessage("mousePressed", { ...base, button: 0, buttons: 1 }, point)).toEqual({
+    expect(
+      mouseInputMessage("mousePressed", { ...base, button: 0, buttons: 1, detail: 1 }, point),
+    ).toEqual({
       type: "input_mouse",
       eventType: "mousePressed",
       x: 10,
@@ -150,6 +150,22 @@ describe("mouse input messages", () => {
     expect(
       mouseInputMessage("mouseMoved", { ...base, button: 0, buttons: 2 }, point),
     ).toMatchObject({ button: "right" });
+  });
+
+  it("carries the DOM click count on press, so a double-click sends 2", () => {
+    const press = (detail?: number) =>
+      mouseInputMessage("mousePressed", { ...base, button: 0, buttons: 1, detail }, point)
+        .clickCount;
+    expect(press(1)).toBe(1);
+    expect(press(2)).toBe(2);
+    // A press is always at least one click, even if detail is missing or 0.
+    expect(press(0)).toBe(1);
+    expect(press(undefined)).toBe(1);
+    // Only pressed events carry a click count on this wire.
+    expect(
+      mouseInputMessage("mouseReleased", { ...base, button: 0, buttons: 0, detail: 2 }, point)
+        .clickCount,
+    ).toBe(0);
   });
 
   it("builds a wheel message with deltas and no button", () => {

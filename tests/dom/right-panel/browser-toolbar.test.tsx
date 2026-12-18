@@ -2,7 +2,7 @@
  * Browser toolbar (P3b slice 3) in the real BrowserSurface: smart address
  * display, blank-tab focus, device presets posting their clamped size, page
  * scheme toggle, width-driven overflow folding, history autocomplete with
- * forget, click-vs-drag selection, and the zoom pill forwarding a shortcut.
+ * forget, click-vs-drag selection, and the read-only zoom pill.
  *
  * The relay transport seams are stubbed at the DOM boundary (fake WebSocket,
  * rAF, image codec, ResizeObserver) while the component, hooks and stores are
@@ -427,7 +427,7 @@ describe("action row folding", () => {
 });
 
 describe("zoom pill", () => {
-  it("shows the frame's page scale and resets it through the relay", async () => {
+  it("shows the frame's page scale as a read-only indicator", async () => {
     mount();
     await settle();
     const socket = openRelay();
@@ -447,9 +447,39 @@ describe("zoom pill", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(byTestId("browser-zoom-pill")?.textContent).toBe("125%");
-    click(byTestId("browser-zoom-pill"));
-    const keys = socket.sentMessages().filter((message) => message.type === "input_keyboard");
-    expect(keys.at(-1)).toMatchObject({ key: "0", modifiers: 2 });
+    const pill = byTestId("browser-zoom-pill");
+    expect(pill?.textContent).toBe("125%");
+    // Browser zoom cannot be driven from the page input wire, so the pill is
+    // an indicator, not a control.
+    expect(pill?.tagName).toBe("SPAN");
+    expect(socket.sentMessages().filter((message) => message.type === "input_keyboard")).toEqual(
+      [],
+    );
+  });
+});
+
+describe("removed find/zoom controls", () => {
+  it("renders no find bar or find/zoom actions", async () => {
+    mount();
+    await settle();
+    expect(byTestId("browser-find-input")).toBeNull();
+    const ids = [
+      ...container.querySelectorAll(
+        '[data-testid^="browser-action-"]:not([data-testid="browser-action-row"]), [data-testid="browser-open-external"]',
+      ),
+    ].map((element) => element.getAttribute("data-testid"));
+    expect(ids).toEqual([
+      "browser-action-send",
+      "browser-action-fix",
+      "browser-action-copy-url",
+      "browser-action-copy-html",
+      "browser-open-external",
+      "browser-action-hard-reload",
+      "browser-action-clear-cookies",
+      "browser-action-close-all",
+    ]);
+    expect(byTestId("browser-action-find")).toBeNull();
+    expect(byTestId("browser-action-zoom-in")).toBeNull();
+    expect(byTestId("browser-action-zoom-out")).toBeNull();
   });
 });

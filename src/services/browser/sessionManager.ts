@@ -262,6 +262,15 @@ export class BrowserSessionManager {
   }
 
   /**
+   * Resolve a conversation to its canonical browser scope through the same
+   * read-only resolver every command uses. The tool layer needs the ref itself
+   * for tab operations; it never receives a session name or path.
+   */
+  resolveConversationScope(conversationId: string): Promise<WorkspaceRef> {
+    return this.resolveScopeRef(conversationId);
+  }
+
+  /**
    * Ensure a scope has a managed session (creating its profile directory and
    * runtime config on first use) and mark it recently used.
    *

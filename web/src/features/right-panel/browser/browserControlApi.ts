@@ -12,6 +12,7 @@
 import type { WorkspaceRef } from "@shared/workspaceRef";
 import { logger } from "../../../lib/logger";
 import { apiFetch } from "../../../lib/platform";
+import type { NativeBrowserTab } from "../state/rightPanelStore";
 import type { BrowserViewportSize } from "./viewportFit";
 
 /** Colour scheme emulated for the page. */
@@ -199,6 +200,73 @@ export async function readBrowserPageHtml(scope: WorkspaceRef): Promise<BrowserP
       bytes: typeof value.bytes === "number" ? value.bytes : value.html.length,
     };
   });
+}
+
+/**
+ * Parse a tab-route answer (`{ tabs: [...] }`) into the store's structural tab
+ * shape. Only `targetId` is required - it is the stable identity - and
+ * malformed entries are dropped, never coerced.
+ *
+ * @returns The tabs, or null when the envelope itself is unreadable.
+ */
+function parseNativeTabs(value: unknown): NativeBrowserTab[] | null {
+  if (!isRecord(value) || !Array.isArray(value.tabs)) return null;
+  const tabs: NativeBrowserTab[] = [];
+  for (const item of value.tabs) {
+    if (!isRecord(item) || typeof item.targetId !== "string" || item.targetId === "") continue;
+    tabs.push({
+      targetId: item.targetId,
+      ...(typeof item.url === "string" ? { url: item.url } : {}),
+      ...(typeof item.title === "string" ? { title: item.title } : {}),
+      ...(item.active === true ? { active: true } : {}),
+      ...(item.owner === "user" || item.owner === "agent" ? { owner: item.owner } : {}),
+    });
+  }
+  return tabs;
+}
+
+/**
+ * Open a NEW native tab at `url` (the backend enforces strict http(s)) and
+ * resolve the live tab list it reconciled.
+ *
+ * @returns The live tabs, or null when the request failed - callers must not
+ *   read a failure as "no tabs".
+ */
+export async function createBrowserTab(
+  scope: WorkspaceRef,
+  url: string,
+  options: PostOptions = {},
+): Promise<NativeBrowserTab[] | null> {
+  return postJson(
+    "tabs_new",
+    "/api/workbench/browser/tabs",
+    { ref: scope, url },
+    parseNativeTabs,
+    options,
+  );
+}
+
+/**
+ * Switch the active native tab to `targetId` - the stable CDP id, never the
+ * ephemeral `t<N>` selector. The live `tabs` message that follows is the
+ * authoritative UI source; this call only moves the backend selection.
+ *
+ * @returns true when the backend accepted the selection.
+ */
+export async function selectBrowserTab(
+  scope: WorkspaceRef,
+  targetId: string,
+  options: PostOptions = {},
+): Promise<boolean> {
+  return (
+    (await postJson(
+      "tabs_select",
+      "/api/workbench/browser/tabs/select",
+      { ref: scope, targetId },
+      (value) => (parseNativeTabs(value) !== null ? true : null),
+      options,
+    )) === true
+  );
 }
 
 /** Close every tab of this scope's session (the profile stays on disk). */

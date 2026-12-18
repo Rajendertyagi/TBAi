@@ -1,11 +1,13 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRef } from "react";
+import type { WorkspaceRef } from "@shared/workspaceRef";
 import { Bot, PanelRightClose, Plus, X } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { rightPanelConfig } from "../config";
 import { useDesktopLayout } from "../../desktop/state/desktopLayout";
 import { useRightPanelStore, type WorkbenchTab } from "../state/rightPanelStore";
-import { closeBrowserTabRecordOnServer } from "../state/browserTabsApi";
+import { closeBrowserTabRecordOnServer, listBrowserTabsOnServer } from "../state/browserTabsApi";
+import { selectBrowserTab } from "../browser/browserControlApi";
 import {
   scopeKeyOf,
   scopeRefOf,
@@ -26,6 +28,17 @@ export const RIGHT_PANEL_TABPANEL_ID = "right-panel-tabpanel";
 /** DOM id of one tab button (the tabpanel's `aria-labelledby` target). */
 export function rightPanelTabDomId(tabId: string): string {
   return `right-panel-tab-${tabId}`;
+}
+
+/**
+ * Re-read one scope's live native tab list into the store after a refused
+ * select, so a dead socket cannot leave the strip optimistically wrong.
+ * A failed read is logged by the API helper and syncs nothing - it is not
+ * evidence that the scope has no tabs.
+ */
+async function resyncBrowserTabs(scope: WorkspaceRef): Promise<void> {
+  const nativeTabs = await listBrowserTabsOnServer(scope);
+  if (nativeTabs) useRightPanelStore.getState().syncBrowserTabs(scope, nativeTabs);
 }
 
 /** Short human label for one workbench tab. */
@@ -158,10 +171,31 @@ export function RightPanelChrome({
 
   const newTabButtonRef = useRef<HTMLButtonElement>(null);
 
+  /**
+   * Activate one tab locally and, for a Browser tab that already has a native
+   * identity, tell the backend so the stream follows the selection. The local
+   * switch stays instant (optimistic): a failed select is logged by the API
+   * helper and immediately re-reads the scope's live tab list, so the strip
+   * cannot stay optimistically wrong. Artifact tabs and blank/URL-only tabs
+   * have no native ref and send nothing.
+   */
+  const activateWorkbenchTab = (tab: WorkbenchTab) => {
+    const scope = scopeRef;
+    if (!scope) return;
+    activateTab(scope, tab.id);
+    if (tab.kind === "browser" && tab.agentBrowserTabRef) {
+      const targetId = tab.agentBrowserTabRef;
+      void selectBrowserTab(scope, targetId).then((selected) => {
+        if (!selected) return resyncBrowserTabs(scope);
+      });
+    }
+  };
+
   /** Activate one tab and move the roving focus to its button. */
   const activateAndFocus = (tabId: string) => {
-    if (!scopeRef) return;
-    activateTab(scopeRef, tabId);
+    const tab = tabs.find((entry) => entry.id === tabId);
+    if (!tab) return;
+    activateWorkbenchTab(tab);
     document.getElementById(rightPanelTabDomId(tabId))?.focus();
   };
 
@@ -224,9 +258,7 @@ export function RightPanelChrome({
             key={tab.id}
             tab={tab}
             active={tab.id === activeTabId}
-            onActivate={() => {
-              if (scopeRef) activateTab(scopeRef, tab.id);
-            }}
+            onActivate={() => activateWorkbenchTab(tab)}
             onClose={() => {
               closeWorkbenchTab(tab);
             }}

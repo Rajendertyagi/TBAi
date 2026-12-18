@@ -76,4 +76,20 @@ describe.skipIf(!chromeInstalled)("real managed browser tabs", () => {
     expect(lastClose).toEqual({ tabs: [], sessionClosed: true });
     expect(managed.listSessions()).toEqual([]);
   }, 180_000);
+
+  it("reconciles the daemon's startup tab on a cold scope", async () => {
+    const managed = newManager();
+    const tabs = new BrowserTabService({ manager: managed });
+    const ref: WorkspaceRef = { kind: "project", folderId: "integration-cold-start" };
+
+    // No warm-up command: this is the scope's first use, so the CLI starts
+    // the daemon with its own startup tab. It must be reconciled away, not
+    // left beside the requested tab.
+    const opened = await tabs.newTab(ref, { url: "http://127.0.0.1:9/", owner: "agent" });
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0].url).not.toBe("about:blank");
+    expect(opened[0].owner).toBe("agent");
+    expect(opened[0].active).toBe(true);
+  }, 180_000);
 });

@@ -45,17 +45,12 @@ import {
   type RelaySnapshot,
 } from "./relayClient";
 
-/** Browser-level shortcuts the toolbar can forward to the page. */
-export type PageShortcut = "find" | "zoom-in" | "zoom-out" | "zoom-reset" | "stop" | "enter";
+/** Page shortcuts the toolbar can forward through the relay. */
+export type PageShortcut = "stop";
 
 /** Key, code and chord per shortcut. */
 const PAGE_SHORTCUT_KEYS: Record<PageShortcut, { key: string; code: string; ctrl: boolean }> = {
-  find: { key: "f", code: "KeyF", ctrl: true },
-  "zoom-in": { key: "+", code: "Equal", ctrl: true },
-  "zoom-out": { key: "-", code: "Minus", ctrl: true },
-  "zoom-reset": { key: "0", code: "Digit0", ctrl: true },
   stop: { key: "Escape", code: "Escape", ctrl: false },
-  enter: { key: "Enter", code: "Enter", ctrl: false },
 };
 
 /** What the Browser surface renders plus the handlers it binds. */
@@ -69,10 +64,8 @@ export interface BrowserRelayView extends RelaySnapshot {
   retry: () => void;
   /** User asked for a fresh install diagnostic. */
   refreshDiagnostics: () => void;
-  /** Forward one browser-level shortcut (find/zoom) through the relay. */
+  /** Forward the stop shortcut (Escape) through the relay. */
   sendPageShortcut: (shortcut: PageShortcut) => boolean;
-  /** Type text into the focused page element (the find box). */
-  sendPageText: (text: string) => boolean;
   onCanvasMouseDown: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
   onCanvasMouseUp: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
   onCanvasMouseMove: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
@@ -208,17 +201,6 @@ export function useBrowserRelay({
     return sent;
   }, []);
 
-  /** Type text as `char` input; false when any character could not be sent. */
-  const sendPageText = useCallback((text: string): boolean => {
-    const client = clientRef.current;
-    if (!client || text === "") return false;
-    let sent = true;
-    for (const char of Array.from(text)) {
-      if (!client.sendInput(charInputMessage(char))) sent = false;
-    }
-    return sent;
-  }, []);
-
   /**
    * Map and send one pointer event. No painted frame means no geometry to map
    * against, so the event is dropped rather than guessed from the viewport.
@@ -327,7 +309,6 @@ export function useBrowserRelay({
     retry,
     refreshDiagnostics,
     sendPageShortcut,
-    sendPageText,
     onCanvasMouseDown,
     onCanvasMouseUp,
     onCanvasMouseMove,

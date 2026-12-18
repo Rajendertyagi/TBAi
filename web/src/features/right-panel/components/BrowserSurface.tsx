@@ -239,6 +239,15 @@ function AddressBar({ address }: { address: BrowserAddressView }) {
           {address.value}
         </span>
       </div>
+      {address.error ? (
+        <p
+          role="alert"
+          data-testid="browser-address-error"
+          className="mt-0.5 truncate px-1 text-2xs text-destructive"
+        >
+          {address.error}
+        </p>
+      ) : null}
       {address.suggestionsOpen ? (
         <div
           role="listbox"
@@ -323,16 +332,13 @@ function NavigationRow({ chrome }: { chrome: BrowserChromeView }) {
       )}
       <AddressBar address={address} />
       {chrome.zoomPercent !== null ? (
-        <button
-          type="button"
+        <span
           data-testid="browser-zoom-pill"
-          title={copy.zoomReset}
-          aria-label={copy.zoomReset}
-          onClick={chrome.resetZoom}
-          className="shrink-0 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          title={copy.pageScale}
+          className="shrink-0 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground"
         >
           {chrome.zoomPercent}%
-        </button>
+        </span>
       ) : null}
     </div>
   );
@@ -464,45 +470,13 @@ function ActionRow({ chrome }: { chrome: BrowserChromeView }) {
   );
 }
 
-/** Find-in-page bar: sends Ctrl+F, then the query when submitted. */
-function FindBar({ chrome }: { chrome: BrowserChromeView }) {
-  return (
-    <div className="flex items-center gap-1">
-      <input
-        data-testid="browser-find-input"
-        aria-label={copy.findInPage}
-        value={chrome.find.query}
-        placeholder={copy.findPlaceholder}
-        onChange={(event) => chrome.find.setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            chrome.find.submit();
-          }
-        }}
-        className="min-w-0 flex-1 rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:ring-1 focus-visible:ring-ring"
-      />
-      <button
-        type="button"
-        data-testid="browser-find-close"
-        aria-label={copy.dismiss}
-        onClick={chrome.find.toggle}
-        className={ICON_BUTTON_CLASS}
-      >
-        <X aria-hidden="true" className="size-3.5" />
-      </button>
-    </div>
-  );
-}
-
-/** Browser toolbar stack: navigation, device presets, actions, find. */
+/** Browser toolbar stack: navigation, device presets, actions. */
 function BrowserToolbar({ chrome }: { chrome: BrowserChromeView }) {
   return (
     <div className="flex shrink-0 flex-col gap-1 border-b border-border/60 px-1.5 py-1">
       <NavigationRow chrome={chrome} />
       <DeviceBar chrome={chrome} />
       <ActionRow chrome={chrome} />
-      {chrome.find.open ? <FindBar chrome={chrome} /> : null}
     </div>
   );
 }

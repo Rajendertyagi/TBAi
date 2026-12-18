@@ -4,11 +4,13 @@
  *
  * Coordinates are scaled STRICTLY by the latest painted frame's
  * `metadata.deviceWidth`/`deviceHeight` through the canvas's
- * `getBoundingClientRect()` - never the configured viewport. The rect is in CSS
- * pixels and already accounts for DPR, page zoom, scrolling and panel resize;
- * the metadata is the page's own viewport, so the ratio between them is the
- * only conversion needed. There is no fallback: with no painted frame there is
- * nothing to map against and the event is dropped.
+ * `getBoundingClientRect()` - never the configured viewport, and never by the
+ * frame's `pageScaleFactor`: the official streaming contract scales input by
+ * the CSS-pixel device size alone. The rect is in CSS pixels and already
+ * accounts for DPR, scrolling and panel resize; the metadata is the page's own
+ * viewport, so the ratio between them is the only conversion needed. There is
+ * no fallback: with no painted frame there is nothing to map against and the
+ * event is dropped.
  *
  * Modifier bitmask (Agent Browser / CDP): 1 Alt, 2 Ctrl, 4 Meta, 8 Shift.
  */
@@ -25,7 +27,6 @@ export interface ViewportRect {
 export interface FrameViewport {
   deviceWidth: number;
   deviceHeight: number;
-  pageScaleFactor?: number;
 }
 
 /**
@@ -45,11 +46,9 @@ export function mapPointerToPage(
   if (frame.deviceWidth <= 0 || frame.deviceHeight <= 0) return null;
   const scaleX = frame.deviceWidth / rect.width;
   const scaleY = frame.deviceHeight / rect.height;
-  const pageScale =
-    frame.pageScaleFactor !== undefined && frame.pageScaleFactor > 0 ? frame.pageScaleFactor : 1;
   return {
-    x: Math.round(((clientX - rect.left) * scaleX) / pageScale),
-    y: Math.round(((clientY - rect.top) * scaleY) / pageScale),
+    x: Math.round((clientX - rect.left) * scaleX),
+    y: Math.round((clientY - rect.top) * scaleY),
   };
 }
 
@@ -118,6 +117,8 @@ export function mouseButtonForMove(buttons: number): string {
 export interface MouseEventLike extends ModifierEventLike {
   button: number;
   buttons: number;
+  /** DOM click count (`MouseEvent.detail`): 1 for a single click, 2 for the second of a double-click. */
+  detail?: number;
 }
 
 /** Build one `input_mouse` message for a press/release/move at `point`. */
@@ -134,7 +135,9 @@ export function mouseInputMessage(
     y: point.y,
     button: isMove ? mouseButtonForMove(event.buttons) : mouseButtonName(event.button),
     buttons: event.buttons,
-    clickCount: eventType === "mousePressed" ? 1 : 0,
+    // The DOM's detail carries the click count (2 on the second press of a
+    // double-click); clamp to at least 1 because a press is always a click.
+    clickCount: eventType === "mousePressed" ? Math.max(1, event.detail ?? 1) : 0,
     modifiers: modifierBits(event),
   };
 }

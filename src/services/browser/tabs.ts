@@ -26,6 +26,18 @@
  * at whatever is active now. Page-level staleness (a navigation inside one tab)
  * is the relay's generation contract, not this service's.
  *
+ * The target comes from the agent's own last resolved tab: an agent-owned open
+ * records the tab it created, and a later action is checked against that
+ * record. A read does NOT move the record - otherwise reading the user's tab
+ * would retarget the next action at it.
+ *
+ * ## Cold starts
+ *
+ * Any command - including `tab list` - starts a cold daemon with its own
+ * startup tab. Creating a tab therefore asks `session info` first (a pure
+ * state read that never spawns), and when the daemon is proven cold the
+ * startup tab is closed once the requested tab exists, never orphaned.
+ *
  * ## Control commands
  *
  * Navigation, viewport, media, cookie clearing and page HTML are fixed typed
@@ -42,6 +54,7 @@ import {
   BROWSER_STREAM_MAX_HEIGHT,
   BROWSER_STREAM_MAX_WIDTH,
   normalizeBrowserUrl,
+  type BrowserExecuteOptions,
   type BrowserResult,
 } from "../browser";
 import { ToolError } from "../tools";
@@ -50,6 +63,12 @@ import { browserSessionManager, type BrowserSessionManager } from "./sessionMana
 
 /** The one listing invocation; `--json` carries the stable target ids. */
 export const BROWSER_TAB_LIST_ARGS: readonly string[] = ["tab", "list", "--json"];
+
+/**
+ * The daemon-state probe. `session info` only reads state - it never starts a
+ * daemon - which is what makes it safe to ask before any spawning command.
+ */
+export const BROWSER_SESSION_INFO_ARGS: readonly string[] = ["session", "info", "--json"];
 
 /**
  * Viewport bounds the browser pane may request. The maxima ARE the streamed
@@ -108,6 +127,22 @@ const tabListEnvelopeSchema = z.object({
     })
     .nullish(),
 });
+
+/** `session info --json` envelope; only the daemon activity flag is read. */
+const sessionInfoEnvelopeSchema = z.object({
+  success: z.boolean(),
+  data: z.object({ active: z.boolean().nullish() }).nullish(),
+});
+
+/**
+ * A tab the daemon opened by itself and nothing has touched since: no URL, no
+ * title, no label. On a proven cold start this is the startup tab; on a warm
+ * daemon it is indistinguishable from a user's blank tab, which is why it is
+ * only ever closed when the daemon was proven cold.
+ */
+function isUntouchedBlankTab(tab: BrowserTab): boolean {
+  return (tab.url === "" || tab.url === "about:blank") && tab.title === "" && tab.label === null;
+}
 
 /**
  * Parse a `tab list --json` payload into the typed list.
@@ -218,6 +253,8 @@ export class BrowserTabService {
   private readonly manager: BrowserSessionManager;
   /** Opener metadata per scope key, then target id. Never an existence source. */
   private readonly owners = new Map<string, Map<string, BrowserTabOwner>>();
+  /** The tab each scope's agent last resolved; the target a later action is checked against. */
+  private readonly agentTargets = new Map<string, string>();
 
   constructor(options: BrowserTabServiceOptions = {}) {
     this.manager = options.manager ?? browserSessionManager;
@@ -228,7 +265,14 @@ export class BrowserTabService {
     return this.reconcileOwners(ref, await this.listNative(ref));
   }
 
-  /** Open a tab and return the reconciled list, recording its opener. */
+  /**
+   * Open a tab and return the reconciled list, recording its opener.
+   *
+   * A cold scope is reconciled, not orphaned: the daemon's own startup tab
+   * (spawned by the first command) is closed once the requested tab exists.
+   * An agent-owned open also becomes the target a later agent action is
+   * checked against.
+   */
   async newTab(ref: WorkspaceRef, options: BrowserTabNewOptions = {}): Promise<BrowserTabRecord[]> {
     const args = ["tab", "new"];
     if (options.label) args.push("--label", options.label);
@@ -237,17 +281,61 @@ export class BrowserTabService {
       if (!url) throw new BrowserTabError("invalid_url", "tab new requires an http(s) url");
       args.push(url);
     }
+    // Ask the daemon state BEFORE any spawning command: `session info` never
+    // starts one, so a `false` here proves the list below is the daemon's own
+    // startup tab rather than something a user left open.
+    const wasRunning = await this.daemonRunning(ref);
     // The CLI does not report the new tab's stable id, so the opener is
     // attributed by diffing the live list. Metadata only: a concurrent open in
     // the same scope can at worst mislabel an owner, never a tab.
     const before = new Set((await this.listNative(ref)).map((tab) => tab.targetId));
     await this.runOrThrow(ref, args, "tab new");
-    const tabs = await this.listNative(ref);
+    let tabs = await this.listNative(ref);
     const owners = this.ownersFor(ref);
     for (const tab of tabs) {
       if (!before.has(tab.targetId)) owners.set(tab.targetId, options.owner ?? "user");
     }
+    if (wasRunning === false) {
+      // Proven cold: the pre-create list was exactly the startup tab set.
+      // Close the untouched blank ones now that the requested tab exists, so
+      // `tab new` never leaves an orphan behind, then reconcile once more.
+      for (const startup of tabs.filter((tab) => before.has(tab.targetId))) {
+        if (!isUntouchedBlankTab(startup)) continue;
+        await this.runOrThrow(ref, ["tab", "close", startup.tabId], "tab close");
+      }
+      tabs = await this.listNative(ref);
+    }
+    if (options.owner === "agent") {
+      for (const tab of tabs) {
+        if (!before.has(tab.targetId)) this.rememberAgentTarget(ref, tab.targetId);
+      }
+    }
     return this.reconcileOwners(ref, tabs);
+  }
+
+  /**
+   * Record the tab an agent operation resolved, so a later action runs against
+   * that tab or not at all - never against whatever became active since.
+   */
+  rememberAgentTarget(ref: WorkspaceRef, targetId: string): void {
+    this.agentTargets.set(workspaceRefKey(ref), targetId);
+  }
+
+  /**
+   * The tab a follow-up agent action targets: the last tab an agent resolved,
+   * or the active tab when nothing is remembered yet (recorded, so the next
+   * action is checked against it).
+   *
+   * Throws {@link BrowserTabError} when the scope has no tab at all.
+   */
+  async resolveAgentTarget(ref: WorkspaceRef): Promise<string> {
+    const key = workspaceRefKey(ref);
+    const remembered = this.agentTargets.get(key);
+    if (remembered) return remembered;
+    const active = (await this.listTabs(ref)).find((tab) => tab.active);
+    if (!active) throw new BrowserTabError("tab_not_found", "no active browser tab");
+    this.agentTargets.set(key, active.targetId);
+    return active.targetId;
   }
 
   /** Select a tab by its stable id and return the reconciled list. */
@@ -379,6 +467,7 @@ export class BrowserTabService {
     ref: WorkspaceRef,
     targetId: string,
     args: string[],
+    options: BrowserExecuteOptions = {},
   ): Promise<BrowserAgentActionOutcome> {
     const tabs = await this.listTabs(ref);
     const target = tabs.find((tab) => tab.targetId === targetId);
@@ -387,7 +476,7 @@ export class BrowserTabService {
     if (!active || active.targetId !== targetId) {
       return { status: "dropped", targetId, reason: "tab_changed" };
     }
-    const result = await this.runResult(ref, args, "agent action");
+    const result = await this.runResult(ref, args, "agent action", options);
     return { status: "ran", targetId, result };
   }
 
@@ -397,6 +486,23 @@ export class BrowserTabService {
     const tab = tabs.find((entry) => entry.targetId === targetId);
     if (!tab) throw new BrowserTabError("tab_not_found", "browser tab not found");
     return tab;
+  }
+
+  /**
+   * Whether the scope's daemon is already running, asked WITHOUT starting it
+   * (`session info` only reads state). `null` means the answer was unreadable:
+   * the caller then keeps the previous behavior instead of guessing.
+   */
+  private async daemonRunning(ref: WorkspaceRef): Promise<boolean | null> {
+    const result = await this.manager.runCommand(ref, [...BROWSER_SESSION_INFO_ARGS]);
+    if (result.exitCode !== 0) return null;
+    try {
+      const parsed = sessionInfoEnvelopeSchema.safeParse(JSON.parse(result.stdout));
+      if (!parsed.success || !parsed.data.success) return null;
+      return parsed.data.data?.active ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** Raw live tabs from the CLI; the only authoritative source. */
@@ -445,8 +551,9 @@ export class BrowserTabService {
     ref: WorkspaceRef,
     args: string[],
     operation: string,
+    options: BrowserExecuteOptions = {},
   ): Promise<BrowserResult> {
-    const result = await this.manager.runCommand(ref, args);
+    const result = await this.manager.runCommand(ref, args, options);
     if (result.exitCode !== 0) {
       const reason = result.stderr.trim().slice(0, 500);
       throw new BrowserTabError(

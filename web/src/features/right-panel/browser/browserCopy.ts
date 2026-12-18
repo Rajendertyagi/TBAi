@@ -31,6 +31,7 @@ export const browserViewportCopy = {
   // -- navigation -----------------------------------------------------------
   addressLabel: "Address",
   addressPlaceholder: "Enter a URL or localhost:5173",
+  addressError: "Could not open that address - press Enter to retry",
   home: "Home (dev servers)",
   homeEmpty: "No dev servers yet",
   homeHint: "Local addresses you open appear here.",
@@ -41,7 +42,7 @@ export const browserViewportCopy = {
   stop: "Stop",
   hardReload: "Hard reload",
   forgetAddress: "Forget address",
-  zoomReset: "Reset zoom to 100%",
+  pageScale: "Page scale",
 
   // -- device bar -----------------------------------------------------------
   viewportLabelShort: "Viewport",
@@ -55,10 +56,6 @@ export const browserViewportCopy = {
   copyUrl: "Copy URL",
   openExternal: "Open in External Browser",
   copyHtml: "Copy Page HTML",
-  findInPage: "Find in Page",
-  findPlaceholder: "Find on page",
-  zoomIn: "Zoom In",
-  zoomOut: "Zoom Out",
   clearCookies: "Clear Project Cookies",
   closeAllTabs: "Close All Tabs",
   moreActions: "More actions",

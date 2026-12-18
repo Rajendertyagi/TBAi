@@ -27,17 +27,18 @@ import {
   Cookie,
   ExternalLink,
   RotateCw,
-  Search,
   Send,
   Sparkles,
   XCircle,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { useCopyToClipboard } from "../../../hooks/use-copy-to-clipboard";
 import { logger } from "../../../lib/logger";
 import { openExternalLink } from "../state/openChatLink";
-import { useRightPanelStore, type BrowserTabRecord } from "../state/rightPanelStore";
+import {
+  useRightPanelStore,
+  type BrowserTabRecord,
+  type NativeBrowserTab,
+} from "../state/rightPanelStore";
 import { workspaceRefKey } from "../state/scopeRef";
 import { openWorkbenchContent } from "../state/workbenchContent";
 import {
@@ -52,11 +53,13 @@ import {
 import {
   clearBrowserCookies,
   closeAllBrowserTabs,
+  createBrowserTab,
   goBackBrowser,
   goForwardBrowser,
   navigateBrowser,
   readBrowserPageHtml,
   reloadBrowser,
+  selectBrowserTab,
   setBrowserMedia,
   type BrowserMediaScheme,
 } from "./browserControlApi";
@@ -81,6 +84,22 @@ export const ACTION_WIDTH = 28;
 /** Width reserved for the `⋯` trigger when something folds. */
 export const ACTION_OVERFLOW_WIDTH = 28;
 
+/**
+ * Name the native tab a `POST /tabs` answer says was just created.
+ *
+ * The CLI does not report the new tab's stable id, so the answer is the whole
+ * live list. Only a tab at the requested address can be the created one: the
+ * active same-URL tab wins (the CLI normally focuses it), then any same-URL
+ * tab (a duplicate, or the new tab when the CLI left another one focused).
+ * An unrelated active tab is never bound - nothing matching means the created
+ * tab cannot be named, and the caller keeps the blank placeholder while the
+ * live `tabs` sync reconciles.
+ */
+function createdNativeTab(tabs: readonly NativeBrowserTab[], url: string): NativeBrowserTab | null {
+  const sameUrl = tabs.filter((tab) => isSamePage(tab.url, url));
+  return sameUrl.find((tab) => tab.active) ?? sameUrl[0] ?? null;
+}
+
 /** One action in the folding row; the same descriptor feeds the overflow menu. */
 export interface BrowserAction {
   id: BrowserActionId;
@@ -95,9 +114,6 @@ export type BrowserActionId =
   | "send"
   | "fix"
   | "copy-url"
-  | "find"
-  | "zoom-out"
-  | "zoom-in"
   | "copy-html"
   | "external"
   | "hard-reload"
@@ -111,6 +127,8 @@ export interface BrowserAddressView {
   value: string;
   placeholder: string;
   focused: boolean;
+  /** Last failed address submission; cleared by the next edit or submit. */
+  error: string | null;
   /** Host/path split for the display layer; null for a blank tab. */
   parts: AddressParts | null;
   suggestions: readonly HistoryEntry[];
@@ -146,27 +164,19 @@ export interface BrowserDeviceView extends ViewportFitView {
   toggleMedia: () => void;
 }
 
-/** Find-in-page bar. */
-export interface BrowserFindView {
-  open: boolean;
-  query: string;
-  setQuery: (query: string) => void;
-  toggle: () => void;
-  submit: () => void;
-}
-
 export interface BrowserChromeView {
   address: BrowserAddressView;
   navigation: BrowserNavigationView;
   device: BrowserDeviceView;
-  find: BrowserFindView;
   actions: BrowserAction[];
   folded: FoldResult<BrowserAction>;
   actionRowRef: RefObject<HTMLDivElement | null>;
   viewportRef: RefObject<HTMLDivElement | null>;
-  /** Page zoom as the painted frame reports it, or null before a frame. */
+  /**
+   * Page scale as the painted frame reports it, or null before a frame.
+   * Read-only: browser zoom cannot be driven from the page input wire.
+   */
   zoomPercent: number | null;
-  resetZoom: () => void;
 }
 
 export interface BrowserChromeOptions {
@@ -193,6 +203,8 @@ export function useBrowserChrome({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  /** Last failed address submission; cleared by the next edit or submit. */
+  const [addressError, setAddressError] = useState<string | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [suggestionIndex, setSuggestionIndex] = useState(-1);
   const [homeMode, setHomeMode] = useState(false);
@@ -228,7 +240,7 @@ export function useBrowserChrome({
 
   /** Run one control request, replacing (and aborting) any previous one. */
   const runControl = useCallback(
-    async (task: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> => {
+    async <T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -257,26 +269,43 @@ export function useBrowserChrome({
     async (raw: string): Promise<boolean> => {
       const url = normalizeAddressInput(raw);
       if (!url) return false;
-      if (scopeKey) browserHistory.record(scopeKey, url);
-      setDraft(null);
-      closeSuggestions();
-      claimPageSync();
       const scope = scopeRef;
       if (!scope) return false;
+      if (scopeKey) browserHistory.record(scopeKey, url);
+      setDraft(null);
+      setAddressError(null);
+      closeSuggestions();
+      claimPageSync();
       const blank = !tab.agentBrowserTabRef && tab.url.trim() === "";
+      if (blank) {
+        // A blank tab has no page of its own: open a NEW native tab at the URL
+        // instead of navigating whatever Chromium tab is active, then bind the
+        // created native record and drop the placeholder.
+        const created = await runControl((signal) => createBrowserTab(scope, url, { signal }));
+        const native = created ? createdNativeTab(created, url) : null;
+        if (!native) {
+          // Keep the blank tab and the typed address: nothing was bound, so
+          // the next attempt starts from the same placeholder.
+          setDraft(raw);
+          setAddressError(copy.addressError);
+          return false;
+        }
+        // The new tab is normally active already; selecting is only needed
+        // when the CLI left another tab focused, and its failure is not fatal
+        // to the binding (the next live tab list corrects the selection).
+        if (!native.active) await selectBrowserTab(scope, native.targetId);
+        openWorkbenchContent(scope, { kind: "browser", url, tabRef: native.targetId });
+        useRightPanelStore.getState().closeTab(scope, tab.id);
+        return true;
+      }
       const navigated = await runControl((signal) =>
         navigateBrowser(scope, url, { signal }).then((result) => result !== null),
       );
       if (!navigated) {
         // Keep the typed address so a failed navigation can be retried.
         setDraft(raw);
+        setAddressError(copy.addressError);
         return false;
-      }
-      if (blank) {
-        // A blank tab is address entry only: give the URL its own live record
-        // and drop the placeholder (the native tab list then mirrors it).
-        openWorkbenchContent(scope, { kind: "browser", url });
-        useRightPanelStore.getState().closeTab(scope, tab.id);
       }
       return true;
     },
@@ -357,22 +386,6 @@ export function useBrowserChrome({
     setMedia(next);
     if (scopeRef) void setBrowserMedia(scopeRef, next);
   }, [media, scopeRef]);
-
-  // -- find -----------------------------------------------------------------
-
-  const [findOpen, setFindOpen] = useState(false);
-  const [findQuery, setFindQuery] = useState("");
-  const toggleFind = useCallback(() => {
-    setFindOpen((open) => {
-      if (!open) relay.sendPageShortcut("find");
-      return !open;
-    });
-  }, [relay]);
-  const submitFind = useCallback(() => {
-    if (findQuery === "") return;
-    relay.sendPageText(findQuery);
-    relay.sendPageShortcut("enter");
-  }, [findQuery, relay]);
 
   // -- chat actions ---------------------------------------------------------
 
@@ -455,30 +468,6 @@ export function useBrowserChrome({
         run: () => copyUrl(pageUrl),
       },
       {
-        id: "find",
-        label: copy.findInPage,
-        icon: Search,
-        width: ACTION_WIDTH,
-        disabled: !live,
-        run: toggleFind,
-      },
-      {
-        id: "zoom-out",
-        label: copy.zoomOut,
-        icon: ZoomOut,
-        width: ACTION_WIDTH,
-        disabled: !live,
-        run: () => relay.sendPageShortcut("zoom-out"),
-      },
-      {
-        id: "zoom-in",
-        label: copy.zoomIn,
-        icon: ZoomIn,
-        width: ACTION_WIDTH,
-        disabled: !live,
-        run: () => relay.sendPageShortcut("zoom-in"),
-      },
-      {
         id: "copy-html",
         label: htmlCopied ? copy.copied : copy.copyHtml,
         icon: htmlCopied ? Check : Code2,
@@ -534,9 +523,6 @@ export function useBrowserChrome({
     urlCopied,
     htmlCopied,
     pageUrl,
-    live,
-    relay,
-    toggleFind,
     copyUrl,
     copyPageHtml,
     reload,
@@ -583,6 +569,7 @@ export function useBrowserChrome({
 
   const onChange = useCallback((next: string) => {
     setDraft(next);
+    setAddressError(null);
     setHomeMode(false);
     setSuggestionsOpen(true);
     setSuggestionIndex(-1);
@@ -650,6 +637,7 @@ export function useBrowserChrome({
       value,
       placeholder: copy.addressPlaceholder,
       focused,
+      error: addressError,
       parts,
       suggestions,
       suggestionIndex,
@@ -673,18 +661,10 @@ export function useBrowserChrome({
       media,
       toggleMedia,
     },
-    find: {
-      open: findOpen,
-      query: findQuery,
-      setQuery: setFindQuery,
-      toggle: toggleFind,
-      submit: submitFind,
-    },
     actions,
     folded,
     actionRowRef,
     viewportRef,
     zoomPercent: relay.frameMetadata ? Math.round(relay.frameMetadata.pageScaleFactor * 100) : null,
-    resetZoom: () => relay.sendPageShortcut("zoom-reset"),
   };
 }

@@ -43,6 +43,7 @@ import { runScheduler } from "../services/scheduler/schedulerTools";
 import { runTodo } from "../services/todos";
 import { buildBrowserActionCommand, buildBrowserReadCommand } from "../services/browser";
 import { browserSessionManager } from "../services/browser/sessionManager";
+import { browserTabService } from "../services/browser/tabs";
 import { instrumentedExecute } from "../lib/tool-funnel";
 
 /**
@@ -406,13 +407,24 @@ export const nativeTools = {
     contextSchema: browserContext,
     execute: instrumentedExecute(
       "browser",
-      (
+      async (
         a: z.infer<typeof toolSchemas.browser>,
         opts?: { abortSignal?: AbortSignal; context?: BrowserToolContext },
       ) => {
         const conversationId = opts?.context?.conversationId;
         if (!conversationId) {
           throw new ToolError("browser requires a conversation context");
+        }
+        if (a.action === "open") {
+          if (!a.url) throw new ToolError("open requires a url");
+          // The conversation resolves to its workspace scope server-side; the
+          // model never chooses a session, profile or path. An agent open goes
+          // through the owned path: the tab is marked agent-owned (the UI
+          // badges it) and becomes the target a later action is checked
+          // against.
+          const ref = await browserSessionManager.resolveConversationScope(conversationId);
+          await browserTabService.newTab(ref, { url: a.url, owner: "agent" });
+          return { action: "open", ok: true, exitCode: 0, stdout: a.url, stderr: "" };
         }
         return browserSessionManager.runCommandForConversation(
           conversationId,
@@ -430,7 +442,7 @@ export const nativeTools = {
     contextSchema: browserContext,
     execute: instrumentedExecute(
       "browser_action",
-      (
+      async (
         a: z.infer<typeof toolSchemas.browser_action>,
         opts?: { abortSignal?: AbortSignal; context?: BrowserToolContext },
       ) => {
@@ -438,11 +450,27 @@ export const nativeTools = {
         if (!conversationId) {
           throw new ToolError("browser_action requires a conversation context");
         }
-        return browserSessionManager.runCommandForConversation(
-          conversationId,
+        const ref = await browserSessionManager.resolveConversationScope(conversationId);
+        // Run only against the tab the agent resolved earlier: if the user
+        // switched tabs in between, the action is dropped instead of being
+        // retargeted at whatever is active now.
+        const targetId = await browserTabService.resolveAgentTarget(ref);
+        const outcome = await browserTabService.runAgentAction(
+          ref,
+          targetId,
           buildBrowserActionCommand(a),
           { abortSignal: opts?.abortSignal },
         );
+        if (outcome.status === "dropped") {
+          return {
+            action: a.action,
+            ok: false,
+            exitCode: null,
+            stdout: "",
+            stderr: "browser action dropped: the tab it was meant for is no longer active",
+          };
+        }
+        return outcome.result;
       },
     ),
   }),

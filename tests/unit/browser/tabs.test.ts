@@ -45,9 +45,7 @@ function fakeCli(respond: (args: string[]) => BrowserCommandResult): {
 }
 
 /** A `tab list --json` payload as the real CLI emits it (unknown fields kept). */
-function listPayload(
-  tabs: Array<{ tabId: string; targetId: string } & Record<string, unknown>>,
-): string {
+function listPayload<T extends { tabId: string; targetId: string }>(tabs: T[]): string {
   return JSON.stringify({
     success: true,
     data: {
@@ -318,6 +316,152 @@ describe("tab ownership", () => {
     await expect(service.runAgentAction(scope, "GONE", ["click", "@e1"])).rejects.toBeInstanceOf(
       BrowserTabError,
     );
+  });
+
+  it("remembers the agent-owned open as the target of later actions", async () => {
+    const { service } = createStatefulService();
+
+    const opened = await service.newTab(scope, { owner: "agent" });
+    const agentTarget = opened.find((tab) => tab.owner === "agent")?.targetId ?? "";
+    expect(await service.resolveAgentTarget(scope)).toBe(agentTarget);
+
+    // The user selects another tab; the remembered target never moves.
+    await service.selectTab(scope, "AAA");
+    expect(await service.resolveAgentTarget(scope)).toBe(agentTarget);
+    expect(
+      (await service.runAgentAction(scope, await service.resolveAgentTarget(scope), ["click"]))
+        .status,
+    ).toBe("dropped");
+  });
+
+  it("falls back to the active tab when the agent resolved nothing yet", async () => {
+    const { service } = createStatefulService();
+    expect(await service.resolveAgentTarget(scope)).toBe("AAA");
+  });
+});
+
+describe("cold start", () => {
+  interface DaemonTab {
+    tabId: string;
+    targetId: string;
+    active: boolean;
+    url: string;
+    title: string;
+    label: string | null;
+  }
+
+  /**
+   * Daemon-lifecycle fake: `session info` only REPORTS, while `tab list` -
+   * like any command - starts a cold daemon with its own startup tab. That is
+   * exactly the sequence that used to orphan the blank tab.
+   */
+  function createDaemonService(): {
+    service: BrowserTabService;
+    calls: CliCall[];
+    daemon: () => { tabs: DaemonTab[] } | null;
+  } {
+    let daemon: { tabs: DaemonTab[]; next: number } | null = null;
+    const started = () => {
+      daemon ??= {
+        tabs: [
+          {
+            tabId: "t1",
+            targetId: "STARTUP",
+            active: true,
+            url: "about:blank",
+            title: "",
+            label: null,
+          },
+        ],
+        next: 1,
+      };
+      return daemon;
+    };
+    const { service, calls } = createService((args) => {
+      const cmd = args.slice(2);
+      if (cmd[0] === "session") {
+        return {
+          ...OK,
+          stdout: JSON.stringify({ success: true, data: { active: daemon !== null } }),
+        };
+      }
+      if (cmd[0] === "tab" && cmd[1] === "list")
+        return { ...OK, stdout: listPayload(started().tabs) };
+      if (cmd[0] === "tab" && cmd[1] === "new") {
+        const live = started();
+        live.next += 1;
+        for (const tab of live.tabs) tab.active = false;
+        live.tabs = [
+          ...live.tabs,
+          {
+            tabId: `t${live.next}`,
+            targetId: `T${live.next}`,
+            active: true,
+            url: cmd.find((arg) => arg.startsWith("http")) ?? "about:blank",
+            title: "",
+            label: null,
+          },
+        ];
+        return OK;
+      }
+      if (cmd[0] === "tab" && cmd[1] === "close") {
+        started().tabs = started().tabs.filter((tab) => tab.tabId !== cmd[2]);
+        return OK;
+      }
+      return OK;
+    });
+    return { service, calls, daemon: () => daemon };
+  }
+
+  it("closes the daemon's startup tab instead of orphaning it", async () => {
+    const { service, calls, daemon } = createDaemonService();
+
+    const tabs = await service.newTab(scope, { url: "http://localhost:3000", owner: "agent" });
+
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toMatchObject({ targetId: "T2", owner: "agent", active: true });
+    expect(daemon()?.tabs.map((tab) => tab.targetId)).toEqual(["T2"]);
+    // Closed by its live t<N>, the only selector a command may use.
+    expect(calls.some((call) => call.args.slice(2).join(" ") === "tab close t1")).toBe(true);
+  });
+
+  it("keeps an existing blank tab when the daemon was already running", async () => {
+    const { service, calls, daemon } = createDaemonService();
+    await service.listTabs(scope); // the daemon starts with its startup tab
+
+    await service.newTab(scope, { url: "http://localhost:3000" });
+
+    expect(daemon()?.tabs.map((tab) => tab.targetId)).toEqual(["STARTUP", "T2"]);
+    expect(calls.some((call) => call.args.includes("close"))).toBe(false);
+  });
+
+  it("closes nothing when the daemon probe is unreadable", async () => {
+    // No `session info` JSON: the state is unknown, so the previous behavior
+    // is kept instead of guessing a startup tab from a blank one.
+    let listings = 0;
+    const { service, calls } = createService((args) => {
+      if (args.includes("info")) return OK;
+      if (args.includes("list")) {
+        listings += 1;
+        return {
+          ...OK,
+          stdout: listPayload(
+            listings === 1
+              ? [{ tabId: "t1", targetId: "STARTUP" }]
+              : [
+                  { tabId: "t1", targetId: "STARTUP" },
+                  { tabId: "t2", targetId: "T2", active: true },
+                ],
+          ),
+        };
+      }
+      return OK;
+    });
+
+    const tabs = await service.newTab(scope);
+
+    expect(tabs.map((tab) => tab.targetId)).toEqual(["STARTUP", "T2"]);
+    expect(calls.some((call) => call.args.includes("close"))).toBe(false);
   });
 });
 
