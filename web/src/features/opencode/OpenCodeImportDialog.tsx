@@ -137,7 +137,7 @@ export function OpenCodeImportDialog({ open, onOpenChange }: OpenCodeImportDialo
 
     try {
       const result = await importOpenCodeSession(session.sessionId, session.sourceRef);
-      if (result.ok) {
+      if (result.ok === true) {
         onOpenChange(false);
         useChatTabsStore.getState().openAgent(result.conversationId);
         navigate(ROUTES.code(result.conversationId));
