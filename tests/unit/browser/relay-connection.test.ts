@@ -1,0 +1,418 @@
+/**
+ * RelayConnection: generation scoping, inbound serialization, checked sends
+ * and close handling.
+ *
+ * Everything is a fake here - fake downstream socket, fake upstream connector,
+ * injected scheduler/dispatcher - so no browser and no network are involved.
+ * The real stream is exercised by the integration suite.
+ */
+import { describe, expect, it } from "bun:test";
+import type { WorkspaceRef } from "@/shared/workspaceRef.ts";
+import {
+  RELAY_MAX_CONSECUTIVE_SEND_FAILURES,
+  RelayConnection,
+  type RelayActionDispatcher,
+  type RelayConnectionOptions,
+  type RelayDownstream,
+  type RelayScheduler,
+  type RelayUpstream,
+  type RelayUpstreamConnector,
+  type RelayUpstreamHandlers,
+} from "@/services/browser/relay.ts";
+
+const REF: WorkspaceRef = { kind: "conversation", conversationId: "relay-unit-conversation" };
+const STREAM_PORT = 43_210;
+
+/** Bun's ServerWebSocket contract: send() reports the outcome. */
+class FakeDownstream implements RelayDownstream {
+  readyState = 1;
+  readonly sent: string[] = [];
+  readonly closes: Array<{ code?: number; reason?: string }> = [];
+  status: (message: string) => number = () => 1;
+
+  send(data: string): number {
+    const status = this.status(data);
+    if (status > 0) this.sent.push(data);
+    return status;
+  }
+
+  close(code?: number, reason?: string): void {
+    this.closes.push({ code, reason });
+    this.readyState = 3;
+  }
+
+  messages(): Array<Record<string, unknown>> {
+    return this.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+  }
+
+  ofType(type: string): Array<Record<string, unknown>> {
+    return this.messages().filter((message) => message.type === type);
+  }
+}
+
+/** The native WebSocket client contract: send() returns void. */
+class FakeUpstream implements RelayUpstream {
+  readyState = 1;
+  readonly sent: string[] = [];
+  readonly closes: Array<{ code?: number; reason?: string }> = [];
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.closes.push({ code, reason });
+    this.readyState = 3;
+  }
+}
+
+interface UpstreamAttempt {
+  url: string;
+  handlers: RelayUpstreamHandlers;
+  socket: FakeUpstream;
+}
+
+interface Harness {
+  connection: RelayConnection;
+  downstream: FakeDownstream;
+  attempts: UpstreamAttempt[];
+}
+
+function createHarness(
+  overrides: Partial<Pick<RelayConnectionOptions, "dispatchAction" | "schedule">> = {},
+): Harness {
+  const downstream = new FakeDownstream();
+  const attempts: UpstreamAttempt[] = [];
+  const connectUpstream: RelayUpstreamConnector = (url, handlers) => {
+    const socket = new FakeUpstream();
+    attempts.push({ url, handlers, socket });
+    return socket;
+  };
+  const connection = new RelayConnection({
+    downstream,
+    ref: REF,
+    resolveStreamPort: async () => STREAM_PORT,
+    connectUpstream,
+    ...overrides,
+  });
+  return { connection, downstream, attempts };
+}
+
+describe("RelayConnection upstream wiring", () => {
+  it("connects to the private loopback stream with ack pacing and never reports the port downstream", async () => {
+    const { connection, downstream, attempts } = createHarness();
+
+    await connection.start();
+
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]?.url).toBe(`ws://127.0.0.1:${STREAM_PORT}/?pacing=ack&maxFps=10`);
+    for (const raw of downstream.sent) {
+      expect(raw).not.toContain(String(STREAM_PORT));
+      expect(raw).not.toContain(`127.0.0.1:${STREAM_PORT}`);
+    }
+  });
+
+  it("closes downstream with a typed state when the stream port cannot be resolved", async () => {
+    const downstream = new FakeDownstream();
+    const connection = new RelayConnection({
+      downstream,
+      ref: REF,
+      resolveStreamPort: async () => {
+        throw new Error("no stream");
+      },
+      connectUpstream: () => {
+        throw new Error("must not connect");
+      },
+    });
+
+    await connection.start();
+
+    const states = downstream.ofType("relay_status").map((message) => message.state);
+    expect(states).toEqual(["connecting", "stream_unavailable"]);
+    expect(downstream.closes).toHaveLength(1);
+    expect(downstream.closes[0]?.code).toBe(1011);
+  });
+});
+
+describe("RelayConnection generation scoping", () => {
+  it("bumps on navigation, mutes stale actions and forwards current ones without relay metadata", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    const upstream = attempts[0]!;
+    upstream.handlers.onOpen();
+
+    // First url is the baseline; a changed url is a navigation.
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/one" }));
+    expect(connection.generation).toBe(1);
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/two" }));
+    expect(connection.generation).toBe(2);
+    // The same url again is not a change.
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/two" }));
+    expect(connection.generation).toBe(2);
+
+    expect(downstream.ofType("relay_generation").map((message) => message.generation)).toEqual([
+      1, 2,
+    ]);
+
+    connection.onClientMessage(JSON.stringify({ type: "input_mouse", generation: 1, x: 10 }));
+    await connection.whenInboundSettled();
+    expect(upstream.socket.sent).toEqual([]);
+
+    connection.onClientMessage(JSON.stringify({ type: "input_mouse", generation: 2, x: 20 }));
+    await connection.whenInboundSettled();
+    expect(upstream.socket.sent).toEqual([JSON.stringify({ type: "input_mouse", x: 20 })]);
+  });
+
+  it("bumps when the active tab changes, and not when it is unchanged", async () => {
+    const { connection, attempts } = createHarness();
+    await connection.start();
+    const upstream = attempts[0]!;
+
+    upstream.handlers.onMessage(
+      JSON.stringify({ type: "tabs", tabs: [{ active: true, targetId: "target-a" }] }),
+    );
+    expect(connection.generation).toBe(1);
+    upstream.handlers.onMessage(
+      JSON.stringify({ type: "tabs", tabs: [{ active: true, targetId: "target-b" }] }),
+    );
+    expect(connection.generation).toBe(2);
+    upstream.handlers.onMessage(
+      JSON.stringify({ type: "tabs", tabs: [{ active: true, targetId: "target-b" }] }),
+    );
+    expect(connection.generation).toBe(2);
+  });
+
+  it("stamps every proxied message with the current generation", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    attempts[0]!.handlers.onMessage(JSON.stringify({ type: "status", connected: true }));
+
+    const status = downstream.ofType("status")[0];
+    expect(status?.connected).toBe(true);
+    expect(status?.generation).toBe(1);
+  });
+
+  it("drops a non-JSON upstream frame instead of forwarding raw bytes", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    const before = downstream.sent.length;
+
+    attempts[0]!.handlers.onMessage("not json");
+
+    expect(downstream.sent).toHaveLength(before);
+    expect(downstream.sent).not.toContain("not json");
+    // One bad frame does not kill the stream: the next valid frame arrives.
+    attempts[0]!.handlers.onMessage(JSON.stringify({ type: "status", connected: true }));
+    expect(downstream.ofType("status")[0]?.generation).toBe(1);
+    expect(downstream.closes).toHaveLength(0);
+  });
+
+  it("forwards acks even after a bump (they only release pacing)", async () => {
+    const { connection, attempts } = createHarness();
+    await connection.start();
+    const upstream = attempts[0]!;
+    upstream.handlers.onOpen();
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/one" }));
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/two" }));
+    expect(connection.generation).toBe(2);
+
+    connection.onClientMessage(JSON.stringify({ type: "ack", seq: 7, generation: 1 }));
+    await connection.whenInboundSettled();
+
+    expect(upstream.socket.sent).toEqual([JSON.stringify({ type: "ack", seq: 7 })]);
+  });
+});
+
+describe("RelayConnection upstream reconnect", () => {
+  it("bumps on reconnect and drops late messages from the replaced socket", async () => {
+    const scheduled: Array<() => void> = [];
+    const schedule: RelayScheduler = (_delayMs, run) => {
+      scheduled.push(run);
+      return () => {};
+    };
+    const { connection, downstream, attempts } = createHarness({ schedule });
+    await connection.start();
+    const first = attempts[0]!;
+    first.handlers.onOpen();
+
+    first.handlers.onClose(1006, "");
+    expect(connection.generation).toBe(2);
+    expect(scheduled).toHaveLength(1);
+
+    scheduled[0]!();
+    await Bun.sleep(0);
+    const second = attempts[1]!;
+    second.handlers.onOpen();
+
+    // The replaced socket speaks no more.
+    first.handlers.onMessage(JSON.stringify({ type: "status", connected: false }));
+    expect(downstream.ofType("status")).toHaveLength(0);
+
+    second.handlers.onMessage(JSON.stringify({ type: "status", connected: true }));
+    expect(downstream.ofType("status")).toHaveLength(1);
+  });
+
+  it("does not reconnect when the upstream says 1001 (going away)", async () => {
+    const scheduled: Array<() => void> = [];
+    const schedule: RelayScheduler = (_delayMs, run) => {
+      scheduled.push(run);
+      return () => {};
+    };
+    const { connection, downstream, attempts } = createHarness({ schedule });
+    await connection.start();
+    attempts[0]!.handlers.onOpen();
+
+    attempts[0]!.handlers.onClose(1001, "going away");
+
+    expect(scheduled).toHaveLength(0);
+    expect(downstream.closes[0]?.code).toBe(1001);
+  });
+
+  it("handles a downstream 1001 by closing upstream cleanly without reconnecting", async () => {
+    const scheduled: Array<() => void> = [];
+    const schedule: RelayScheduler = (_delayMs, run) => {
+      scheduled.push(run);
+      return () => {};
+    };
+    const { connection, attempts } = createHarness({ schedule });
+    await connection.start();
+    const upstream = attempts[0]!;
+
+    connection.onDownstreamClose(1001);
+
+    expect(upstream.socket.closes[0]?.code).toBe(1000);
+    expect(scheduled).toHaveLength(0);
+  });
+
+  it("gives up after the reconnect budget", async () => {
+    const scheduled: Array<() => void> = [];
+    const schedule: RelayScheduler = (_delayMs, run) => {
+      scheduled.push(run);
+      return () => {};
+    };
+    const { connection, downstream, attempts } = createHarness({ schedule });
+    await connection.start();
+
+    // Every reconnect attempt fails immediately with an unexpected close.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      attempts[attempt]!.handlers.onClose(1006, "");
+      scheduled[attempt]?.();
+      await Bun.sleep(0);
+    }
+
+    expect(downstream.closes[0]?.code).toBe(1011);
+  });
+});
+
+describe("RelayConnection checked downstream sends", () => {
+  it("tolerates individual drops but closes after a run of failed sends", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    const upstream = attempts[0]!;
+    upstream.handlers.onOpen();
+
+    downstream.status = () => -1;
+    for (let index = 0; index < RELAY_MAX_CONSECUTIVE_SEND_FAILURES - 1; index++) {
+      upstream.handlers.onMessage(JSON.stringify({ type: "frame", seq: index, data: "x" }));
+    }
+    expect(downstream.closes).toHaveLength(0);
+
+    upstream.handlers.onMessage(JSON.stringify({ type: "frame", seq: 99, data: "x" }));
+    expect(downstream.closes).toHaveLength(1);
+    expect(downstream.closes[0]?.code).toBe(1013);
+  });
+
+  it("resets the failure run after a successful send (0 = dropped counts too)", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    const upstream = attempts[0]!;
+    upstream.handlers.onOpen();
+
+    let status = 0;
+    downstream.status = () => status;
+    for (let index = 0; index < RELAY_MAX_CONSECUTIVE_SEND_FAILURES * 2; index++) {
+      upstream.handlers.onMessage(JSON.stringify({ type: "frame", seq: index, data: "x" }));
+      status = index % 2 === 0 ? 0 : 1;
+    }
+
+    expect(downstream.closes).toHaveLength(0);
+  });
+
+  it("ends the socket when a control message cannot be delivered", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    const upstream = attempts[0]!;
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/one" }));
+
+    downstream.status = () => -1;
+    upstream.handlers.onMessage(JSON.stringify({ type: "url", url: "http://page/two" }));
+
+    expect(downstream.closes).toHaveLength(1);
+    expect(downstream.closes[0]?.code).toBe(1013);
+  });
+});
+
+describe("RelayConnection inbound serialization", () => {
+  it("processes concurrent arrivals one at a time, in order", async () => {
+    const order: string[] = [];
+    const gates: Array<() => void> = [];
+    const dispatchAction: RelayActionDispatcher = async (action) => {
+      order.push(`start:${action.type}`);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      order.push(`end:${action.type}`);
+    };
+    const { connection, attempts } = createHarness({ dispatchAction });
+    await connection.start();
+    attempts[0]!.handlers.onOpen();
+
+    // Two messages arrive back-to-back, as Bun's concurrent message handler
+    // would deliver them.
+    connection.onClientMessage(JSON.stringify({ type: "input_key", generation: 1, key: "a" }));
+    connection.onClientMessage(JSON.stringify({ type: "input_mouse", generation: 1, x: 1 }));
+
+    await Bun.sleep(0);
+    expect(order).toEqual(["start:input_key"]);
+
+    gates[0]!();
+    await Bun.sleep(0);
+    expect(order).toEqual(["start:input_key", "end:input_key", "start:input_mouse"]);
+
+    gates[1]!();
+    await connection.whenInboundSettled();
+    expect(order).toEqual([
+      "start:input_key",
+      "end:input_key",
+      "start:input_mouse",
+      "end:input_mouse",
+    ]);
+  });
+
+  it("drops malformed client JSON and reports a typed error", async () => {
+    const { connection, downstream, attempts } = createHarness();
+    await connection.start();
+    attempts[0]!.handlers.onOpen();
+
+    connection.onClientMessage("not json");
+    await connection.whenInboundSettled();
+
+    expect(downstream.ofType("relay_error")[0]?.code).toBe("invalid_message");
+  });
+
+  it("reports upstream_unavailable when the stream is not open yet", async () => {
+    const downstream = new FakeDownstream();
+    const connecting = new FakeUpstream();
+    connecting.readyState = 0;
+    const connection = new RelayConnection({
+      downstream,
+      ref: REF,
+      resolveStreamPort: async () => STREAM_PORT,
+      connectUpstream: () => connecting,
+    });
+    await connection.start();
+
+    connection.onClientMessage(JSON.stringify({ type: "input_key", generation: 1, key: "a" }));
+    await connection.whenInboundSettled();
+
+    expect(downstream.ofType("relay_error")[0]?.code).toBe("upstream_unavailable");
+  });
+});

@@ -4,6 +4,7 @@ import { DATA_DIR } from "./config/data-dir";
 import { registry } from "./config/providers";
 import { credentialStore } from "./services/credentials";
 import { mcpManager } from "./services/mcp/manager";
+import { browserSessionManager } from "./services/browser/sessionManager";
 import { openCodeServerManager } from "./services/opencode/serverManager";
 import { beginShutdown } from "./services/opencode/connectionState";
 import { chatRuns } from "./services/chat-runs";
@@ -330,6 +331,17 @@ export async function rollbackPartialStartup(): Promise<StartupRollbackResult> {
     logger.warn("scheduler", "shutdown_runs_failed", { ...normalizeError(err) });
   }
 
+  // Browser daemons are external child processes, closed only after scheduler
+  // runs are aborted: a still-running job must not race the browser teardown.
+  // shutdownAll latches teardown (no late URL open can spawn one) and closes
+  // every managed session; it never throws, and a failure must not block the
+  // remaining rollback.
+  try {
+    await browserSessionManager.shutdownAll();
+  } catch (err) {
+    logger.warn("browser", "shutdown_browser_failed", { ...normalizeError(err) });
+  }
+
   // Background timers started before the failure.
   try {
     stopOrphanReconciliation();
@@ -600,6 +612,17 @@ async function runShutdown(
   } catch (err) {
     logger.warn("scheduler", "shutdown_runs_failed", { ...normalizeError(err) });
     shutdownFailed = true;
+  }
+
+  // Browser daemons are external child processes: close them only after chat
+  // AND scheduler runs have settled (no agent command can reopen one) and
+  // before SQLite closes. shutdownAll latches teardown, so a late URL open
+  // cannot spawn a new daemon either.
+  try {
+    const browserSessionsClosed = await browserSessionManager.shutdownAll();
+    logger.info("browser", "shutdown_sessions_closed", { closed: browserSessionsClosed });
+  } catch (err) {
+    logger.warn("browser", "shutdown_browser_failed", { ...normalizeError(err) });
   }
 
   try {

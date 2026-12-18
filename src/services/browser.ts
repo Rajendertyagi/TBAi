@@ -2,6 +2,7 @@ import path from "node:path";
 import { ToolError } from "./tools";
 import { DATA_DIR } from "../config/data-dir";
 import type { BrowserReadArgs, BrowserActionArgs } from "../lib/validation";
+import { registerScreenshotFile, type BrowserScreenshotRef } from "./browser/screenshots";
 
 /** Executable that fronts the persistent agent-browser daemon (Chromium). */
 export const AGENT_BROWSER_BIN = "agent-browser";
@@ -22,8 +23,51 @@ export const BROWSER_SETTLE_GRACE_MS = 5_000;
 /** Vendor env var that isolates daemon sockets + restore state per namespace. */
 export const BROWSER_NAMESPACE_ENV = "AGENT_BROWSER_NAMESPACE";
 
+/** Vendor env var selecting the isolated Agent Browser session. */
+export const BROWSER_SESSION_ENV = "AGENT_BROWSER_SESSION";
+
+/** Vendor env var pointing at the per-scope persistent Chrome profile. */
+export const BROWSER_PROFILE_ENV = "AGENT_BROWSER_PROFILE";
+
+/** Vendor env var for the daemon's own idle backstop. */
+export const BROWSER_IDLE_TIMEOUT_ENV = "AGENT_BROWSER_IDLE_TIMEOUT_MS";
+
+/** Vendor env var capping the width of a streamed frame. */
+export const BROWSER_STREAM_MAX_WIDTH_ENV = "AGENT_BROWSER_STREAM_MAX_WIDTH";
+
+/** Vendor env var capping the height of a streamed frame. */
+export const BROWSER_STREAM_MAX_HEIGHT_ENV = "AGENT_BROWSER_STREAM_MAX_HEIGHT";
+
+/** Vendor env var selecting the JPEG quality of streamed frames. */
+export const BROWSER_STREAM_QUALITY_ENV = "AGENT_BROWSER_STREAM_QUALITY";
+
+/** Vendor env var that skips the Chrome CVE version check. */
+export const BROWSER_NO_VERSION_CHECK_ENV = "AGENT_BROWSER_NO_VERSION_CHECK";
+
+/**
+ * Vendor env var for the config file. An explicit file replaces default
+ * discovery, which is what keeps a project's `./agent-browser.json` out.
+ */
+export const BROWSER_CONFIG_ENV = "AGENT_BROWSER_CONFIG";
+
 /** Prefix for derived namespaces; the suffix is a hash of the data dir. */
 export const BROWSER_NAMESPACE_PREFIX = "tbai";
+
+/**
+ * TBAi's daemon idle policy: 20 minutes without user input or agent commands.
+ * The daemon's own backstop is pinned to the same value, so a crashed TBAi
+ * cannot leak a browser daemon.
+ */
+export const BROWSER_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+
+/**
+ * Pinned live-stream ceilings (daemon-wide, read at startup). A frame is
+ * bounded to 1440x900 at quality 80, which is what keeps the ack-paced relay
+ * and the canvas viewport from ever carrying an unbounded image.
+ */
+export const BROWSER_STREAM_MAX_WIDTH = 1440;
+export const BROWSER_STREAM_MAX_HEIGHT = 900;
+export const BROWSER_STREAM_QUALITY = 80;
 
 /**
  * Short deterministic hash (djb2, hex) so distinct installs map to distinct
@@ -61,6 +105,40 @@ export function browserChildEnv(env: NodeJS.ProcessEnv = process.env): Record<st
   return child;
 }
 
+/** The per-scope values a managed session pins into the child environment. */
+export interface BrowserSessionEnvInput {
+  sessionName: string;
+  profileDir: string;
+  configPath: string;
+}
+
+/**
+ * Child env for one managed workspace-scope session.
+ *
+ * Always overrides the parent's session/profile/config so two scopes can never
+ * share a daemon or a Chrome profile, and points `AGENT_BROWSER_CONFIG` at the
+ * TBAi-owned config file - an explicit config replaces default discovery, so a
+ * project's `./agent-browser.json` cannot override `idleTimeout`, `headed` or
+ * `maxOutput`.
+ */
+export function browserSessionEnv(
+  input: BrowserSessionEnvInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const child = browserChildEnv(env);
+  child[BROWSER_SESSION_ENV] = input.sessionName;
+  child[BROWSER_PROFILE_ENV] = input.profileDir;
+  child[BROWSER_IDLE_TIMEOUT_ENV] = String(BROWSER_IDLE_TIMEOUT_MS);
+  child[BROWSER_NO_VERSION_CHECK_ENV] = "1";
+  child[BROWSER_CONFIG_ENV] = input.configPath;
+  // Stream ceilings are daemon-wide startup reads: pin them here so neither a
+  // project config nor the parent environment can raise the frame payload.
+  child[BROWSER_STREAM_MAX_WIDTH_ENV] = String(BROWSER_STREAM_MAX_WIDTH);
+  child[BROWSER_STREAM_MAX_HEIGHT_ENV] = String(BROWSER_STREAM_MAX_HEIGHT);
+  child[BROWSER_STREAM_QUALITY_ENV] = String(BROWSER_STREAM_QUALITY);
+  return child;
+}
+
 export type BrowserReadAction = BrowserReadArgs["action"];
 export type BrowserActionAction = BrowserActionArgs["action"];
 
@@ -70,54 +148,189 @@ export type BrowserResult = {
   exitCode: number | null;
   stdout: string;
   stderr: string;
-  path?: string;
-  mimeType?: string;
+  /**
+   * Registered screenshot identity for a `screenshot` action. The image bytes
+   * live in the bounded media store and are served by
+   * `GET /api/workbench/screenshots/:id`; a host path is never part of a result.
+   */
+  screenshot?: BrowserScreenshotRef;
 };
 
-const MISSING_BINARY_MESSAGE =
+/** What a CLI invocation resolved to, narrowed to what managed callers shape. */
+export interface BrowserCommandResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** The options a managed CLI runner is invoked with. */
+export interface BrowserCommandInvocation {
+  env: Record<string, string>;
+  timeoutMs: number;
+  /** Cancellation from the tool call, threaded down to the CLI process. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Injectable CLI runner. Production uses {@link defaultBrowserCommandRunner};
+ * tests substitute a fake so session/diagnostic policy is proven without a
+ * browser.
+ */
+export type BrowserCommandRunner = (
+  args: string[],
+  invocation: BrowserCommandInvocation,
+) => Promise<BrowserCommandResult>;
+
+export const AGENT_BROWSER_INSTALL_HINT =
   "agent-browser is not installed or not on PATH. Install it with: npm i -g agent-browser && agent-browser install";
 
-// Best-effort detection of a screenshot file path in CLI output. The structured
-// `path`/`mimeType` lets the frontend render the image later without changing
-// the tool contract; we never parse free-form human text for semantics.
+// Best-effort detection of a screenshot file path in CLI output. The path is
+// an input to the bounded media store, never part of the tool result: the
+// store hands back an opaque id and the bytes are served by the media route.
 const IMAGE_PATH_RE = /(\S+\.(?:png|jpe?g|webp))(?:\s|$)/i;
+
+/** What replaces the CLI's printed host path in a screenshot result. */
+const SCREENSHOT_REGISTERED_MARKER = "[screenshot]";
+const SCREENSHOT_REJECTED_MARKER = "[screenshot unavailable]";
+
+/**
+ * Register a CLI-written screenshot and scrub its host path from stdout.
+ *
+ * The path is replaced in BOTH outcomes: a file that was refused (unreadable,
+ * oversize, not an image) must not leak a filesystem path into the model
+ * context or chat history either. Failure here never changes `ok` - the CLI's
+ * own exit code already decided that.
+ */
+function attachScreenshot(result: BrowserResult): void {
+  if (result.action !== "screenshot") return;
+  const match = result.stdout.match(IMAGE_PATH_RE);
+  if (!match?.[1]) return;
+  const registration = registerScreenshotFile(match[1]);
+  const marker = registration.ok ? SCREENSHOT_REGISTERED_MARKER : SCREENSHOT_REJECTED_MARKER;
+  // split/join, not replace(): the path is data, not a replacement pattern.
+  result.stdout = result.stdout.split(match[1]).join(marker);
+  if (registration.ok) result.screenshot = registration.screenshot;
+}
+
+/**
+ * Shape a raw CLI outcome into the tool-visible result.
+ *
+ * This is the single owner of screenshot registration: every path that can
+ * produce a screenshot (the Direct tools and the managed session runner)
+ * funnels through here exactly once, so a host path is always replaced by the
+ * bounded media-store identity - or by the unavailable marker when the file is
+ * refused. Callers that only need exit/stdout/stderr keep using the raw
+ * {@link BrowserCommandResult}.
+ */
+export function browserResultFromCommand(
+  action: string,
+  result: BrowserCommandResult,
+): BrowserResult {
+  const shaped: BrowserResult = {
+    action,
+    ok: result.exitCode === 0,
+    exitCode: result.exitCode,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
+  attachScreenshot(shaped);
+  return shaped;
+}
+
+/**
+ * Explicit hierarchical scheme (`http://`, `file://`, `chrome://`, ...).
+ * Anything with `://` is treated as a scheme, never as a bare host.
+ */
+const HIERARCHICAL_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//;
+
+/**
+ * Opaque scheme with a non-numeric payload (`javascript:alert(1)`,
+ * `data:text/html,...`, `mailto:...`, `file:/C:/...`). A bare `host:port`
+ * (`localhost:3000`) is excluded by the digit lookahead, so it still gets the
+ * http prepend it always had.
+ */
+const OPAQUE_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):(?!\d)/;
+
+/** The only protocols a browser navigation may use. */
+const ALLOWED_BROWSER_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
+
+/**
+ * Normalize a navigation target, accepting strict `http:`/`https:` only.
+ *
+ * Bare hosts (`localhost:3000`, `127.0.0.1:3000`, `example.com`) get `http://`
+ * prepended, because Chromium would otherwise assume HTTPS and fail against a
+ * plain-HTTP dev server. Anything that already names a scheme keeps it, and
+ * every scheme except http/https is refused - `file:`, `javascript:`,
+ * `chrome:`, `data:` and everything else - so a navigation can never load a
+ * local file or execute script.
+ *
+ * The rejection is a NULL return (not a throw): the only caller builds a CLI
+ * command and turns null into a typed `ToolError` before anything spawns.
+ *
+ * @param raw - The model- or user-supplied target.
+ * @returns The validated URL string, or null when it is not http(s).
+ */
+export function normalizeBrowserUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  let candidate: string;
+  const hierarchical = HIERARCHICAL_SCHEME_RE.exec(trimmed);
+  if (hierarchical) {
+    const scheme = hierarchical[1]?.toLowerCase() ?? "";
+    if (scheme !== "http" && scheme !== "https") return null;
+    candidate = trimmed;
+  } else if (OPAQUE_SCHEME_RE.test(trimmed)) {
+    // javascript:, data:, file:/..., mailto:, chrome: without `//`, ...
+    return null;
+  } else {
+    candidate = `http://${trimmed}`;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (!ALLOWED_BROWSER_PROTOCOLS.has(parsed.protocol)) return null;
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+/** Global CLI flag wrapping page output in native content-boundary markers. */
+export const BROWSER_CONTENT_BOUNDARIES_FLAG = "--content-boundaries";
 
 /**
  * Explicit, typed command construction. Each supported operation maps to a fixed
  * argument list — no arbitrary `action + rest` passthrough to Bun.spawn. Required
  * fields are guaranteed present by the Zod schema before this runs, but each
  * builder re-checks defensively so the spawned CLI never receives an empty arg.
+ *
+ * Page-reading commands carry the native `--content-boundaries` flag: page
+ * output is untrusted, and TBAi's byte cap and redaction layer on top of the
+ * CLI's own boundary markers.
  */
-const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
-
-/**
- * Ensure a navigation target has an explicit scheme. Bare hosts (e.g.
- * `127.0.0.1:3000`, `localhost:3000`) would otherwise be treated as HTTPS by
- * Chromium and fail with ERR_SSL_PROTOCOL_ERROR against plain-HTTP dev servers.
- * An already-schemed URL is left unchanged. Isolated to the `open` command.
- */
-export function normalizeBrowserUrl(raw: string): string {
-  return URL_SCHEME_RE.test(raw) ? raw : `http://${raw}`;
-}
-
-function buildReadCommand(args: BrowserReadArgs): string[] {
+export function buildBrowserReadCommand(args: BrowserReadArgs): string[] {
   switch (args.action) {
-    case "open":
+    case "open": {
       if (!args.url) throw new ToolError("open requires a url");
-      return ["open", normalizeBrowserUrl(args.url)];
+      const url = normalizeBrowserUrl(args.url);
+      if (!url) throw new ToolError("open requires an http(s) url");
+      return ["open", url];
+    }
     case "snapshot":
-      return ["snapshot"];
+      return ["snapshot", BROWSER_CONTENT_BOUNDARIES_FLAG];
     case "get":
-      return ["get"];
+      return ["get", BROWSER_CONTENT_BOUNDARIES_FLAG];
     case "screenshot":
       return ["screenshot"];
     case "extract":
       if (!args.prompt) throw new ToolError("extract requires a prompt");
-      return ["extract", args.prompt];
+      // The prompt is the positional operand: the flag goes before it.
+      return ["extract", BROWSER_CONTENT_BOUNDARIES_FLAG, args.prompt];
   }
 }
 
-function buildActionCommand(args: BrowserActionArgs): string[] {
+export function buildBrowserActionCommand(args: BrowserActionArgs): string[] {
   switch (args.action) {
     case "click":
       if (!args.ref) throw new ToolError("click requires a ref");
@@ -145,6 +358,17 @@ export interface BrowserExecuteOptions {
   abortSignal?: AbortSignal;
 }
 
+/**
+ * Execution options for a managed CLI command: the tool-call shape above plus
+ * the child environment and time ceiling owned by the caller.
+ */
+export interface BrowserCommandOptions extends BrowserExecuteOptions {
+  /** Complete child environment; defaults to {@link browserChildEnv}. */
+  env?: Record<string, string>;
+  /** Hard ceiling for this command; defaults to {@link BROWSER_TIMEOUT_MS}. */
+  timeoutMs?: number;
+}
+
 function resolveBrowserSignal(opts?: BrowserExecuteOptions): AbortSignal | undefined {
   return opts?.abortSignal ?? opts?.signal;
 }
@@ -158,10 +382,11 @@ function settleSleep(ms: number): Promise<void> {
 
 async function runAgentBrowser(
   subcommand: string[],
-  opts?: BrowserExecuteOptions,
+  opts?: BrowserCommandOptions,
 ): Promise<BrowserResult> {
   const action = subcommand[0] ?? "unknown";
   const signal = resolveBrowserSignal(opts);
+  const timeoutMs = opts?.timeoutMs ?? BROWSER_TIMEOUT_MS;
   if (signal?.aborted) {
     throw new ToolError(`browser ${action} aborted`);
   }
@@ -171,7 +396,7 @@ async function runAgentBrowser(
     proc = Bun.spawn([AGENT_BROWSER_BIN, ...subcommand], {
       stdout: "pipe",
       stderr: "pipe",
-      env: browserChildEnv(),
+      env: opts?.env ?? browserChildEnv(),
     });
   } catch {
     return {
@@ -179,7 +404,7 @@ async function runAgentBrowser(
       ok: false,
       exitCode: null,
       stdout: "",
-      stderr: MISSING_BINARY_MESSAGE,
+      stderr: AGENT_BROWSER_INSTALL_HINT,
     };
   }
 
@@ -226,7 +451,7 @@ async function runAgentBrowser(
     timedOut = true;
     killProc();
     cancelReaders();
-  }, BROWSER_TIMEOUT_MS);
+  }, timeoutMs);
 
   // Pump one piped stream into `append`, returning on done/cancel/error with
   // whatever arrived so far. Never throws: a hung or cancelled pipe must not
@@ -286,7 +511,7 @@ async function runAgentBrowser(
     ]);
 
     if (timedOut) {
-      const note = `browser ${action} timed out after ${BROWSER_TIMEOUT_MS}ms`;
+      const note = `browser ${action} timed out after ${timeoutMs}ms`;
       const result: BrowserResult = {
         action,
         ok: false,
@@ -297,33 +522,16 @@ async function runAgentBrowser(
           BROWSER_MAX_OUTPUT_BYTES,
         ),
       };
-      if (action === "screenshot") {
-        const match = result.stdout.match(IMAGE_PATH_RE);
-        if (match?.[1]) {
-          result.path = match[1];
-          result.mimeType = "image/png";
-        }
-      }
       return result;
     }
 
-    const result: BrowserResult = {
+    return {
       action,
       ok: exitCode === 0,
       exitCode,
       stdout: stdout.slice(0, BROWSER_MAX_OUTPUT_BYTES),
       stderr: stderr.slice(0, BROWSER_MAX_OUTPUT_BYTES),
     };
-
-    if (action === "screenshot") {
-      const match = result.stdout.match(IMAGE_PATH_RE);
-      if (match?.[1]) {
-        result.path = match[1];
-        result.mimeType = "image/png";
-      }
-    }
-
-    return result;
   })();
 
   try {
@@ -343,18 +551,23 @@ async function runAgentBrowser(
   }
 }
 
-/** Read/navigation operations — executed without approval. */
-export function runBrowserRead(
-  args: BrowserReadArgs,
-  opts?: BrowserExecuteOptions,
-): Promise<BrowserResult> {
-  return runAgentBrowser(buildReadCommand(args), opts);
+/**
+ * Run one typed CLI command with an explicit environment and time ceiling.
+ * Returns only the bounded output fields; never throws for a missing binary.
+ *
+ * This is the low-level CLI adapter. Feature code goes through
+ * `BrowserSessionManager.runCommand` so every browser command runs inside its
+ * workspace scope's managed session; calling this directly bypasses session
+ * isolation and is reserved for the manager, diagnostics and their tests.
+ */
+export async function runBrowserCommand(
+  args: string[],
+  options: BrowserCommandOptions = {},
+): Promise<BrowserCommandResult> {
+  const result = await runAgentBrowser(args, options);
+  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
 }
 
-/** Interactive operations — gated by the server toolApproval mechanism. */
-export function runBrowserAction(
-  args: BrowserActionArgs,
-  opts?: BrowserExecuteOptions,
-): Promise<BrowserResult> {
-  return runAgentBrowser(buildActionCommand(args), opts);
-}
+/** Production CLI runner: the real Agent Browser binary. */
+export const defaultBrowserCommandRunner: BrowserCommandRunner = (args, invocation) =>
+  runBrowserCommand(args, invocation);

@@ -1,5 +1,14 @@
 import crypto from "node:crypto";
 import { logger, normalizeError } from "../lib/logger";
+import {
+  browserRelayWebSocketHandlers,
+  handleBrowserRelayUpgrade,
+  isBrowserRelayPath,
+  RELAY_BACKPRESSURE_LIMIT,
+  RELAY_MAX_PAYLOAD_LENGTH,
+  RELAY_WS_IDLE_TIMEOUT_S,
+  type RelaySocketData,
+} from "./browser/relay";
 import { isPortEnvLocked, persistConfiguredPort } from "./server-port";
 
 export type BunServer = ReturnType<typeof Bun.serve>;
@@ -103,6 +112,23 @@ export function getReplacedPort(): number {
   return replacedPort;
 }
 
+/**
+ * The ports TBAi serves its own pages on: the live listener's port, and the
+ * port it replaced while the restart transition window is still open.
+ *
+ * This is the ONE served-port source. It lives here because this module owns
+ * the listener and therefore knows both ports; the HTTP CORS policy and the
+ * browser WebSocket relay's Origin check both consume it (`servedPagePorts()`)
+ * rather than each deriving a list of their own. The replaced port is what
+ * makes a port change work in a browser: the page is still on the old origin
+ * when the new listener comes up, so a reconnect from it must not be refused.
+ *
+ * @returns Ports greater than zero; empty before the listener is bound.
+ */
+export function servedPagePorts(): number[] {
+  return [activePort, getReplacedPort()].filter((port) => port > 0);
+}
+
 // Per-boot instance identity for the Tauri shell's ownership proof. The
 // launcher passes TBAI_INSTANCE_ID (a fresh UUID per boot); a direct
 // `bun run dev` boot mints its own. Process memory only — never persisted,
@@ -120,14 +146,36 @@ function isAddrInUse(err: unknown): boolean {
 }
 
 function bindListener(port: number): BunServer {
+  // Resolve the Hono handler at bind time: an uninitialized listener must
+  // still fail at boot, not on the first request.
+  const fetch = requireFetch();
   // Bun.serve binds synchronously and throws (EADDRINUSE) when the port is
   // occupied — the caller keeps the old listener untouched in that case.
   // Explicitly binds to 127.0.0.1 so the socket is strictly loopback (never LAN-exposed).
-  return Bun.serve({
+  //
+  // The relay upgrade branch runs BEFORE Hono delegation: a WebSocket upgrade
+  // cannot be answered by a Hono route. Every other request is the app's.
+  return Bun.serve<RelaySocketData>({
     hostname: "127.0.0.1",
-    fetch: requireFetch(),
+    fetch(req, server) {
+      if (isBrowserRelayPath(new URL(req.url).pathname)) {
+        return handleBrowserRelayUpgrade(req, server, { servedPorts: servedPagePorts() });
+      }
+      return fetch(req);
+    },
     port,
     idleTimeout: LISTENER_IDLE_TIMEOUT_S,
+    // WebSocket limits are separate from the HTTP idle timeout: the relay
+    // carries ack-paced frames, not request/response traffic.
+    websocket: {
+      idleTimeout: RELAY_WS_IDLE_TIMEOUT_S,
+      sendPings: true,
+      maxPayloadLength: RELAY_MAX_PAYLOAD_LENGTH,
+      backpressureLimit: RELAY_BACKPRESSURE_LIMIT,
+      open: browserRelayWebSocketHandlers.open,
+      message: browserRelayWebSocketHandlers.message,
+      close: browserRelayWebSocketHandlers.close,
+    },
   });
 }
 

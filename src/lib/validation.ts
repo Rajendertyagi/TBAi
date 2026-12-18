@@ -181,6 +181,18 @@ export const workbenchRootBodySchema = z.object({
 export type WorkbenchRootBody = z.infer<typeof workbenchRootBodySchema>;
 
 /**
+ * `GET /api/workbench/screenshots/:id` param - an opaque screenshot identity.
+ * Only the shape is validated here; whether the id is live is the media
+ * store's answer (an unknown or expired id is the same 404).
+ */
+export const workbenchScreenshotIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/);
+export type WorkbenchScreenshotId = z.infer<typeof workbenchScreenshotIdSchema>;
+
+/**
  * `POST /api/opencode/session/activity` body. The pair is checked against the
  * conversation row before any OpenCode request, so a caller cannot probe a
  * session it does not own.

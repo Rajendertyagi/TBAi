@@ -174,6 +174,10 @@ export const toolsConfig = {
         `Approval ${resolution} before a decision — run the request again if still needed.`,
       screenshotSaved: "Screenshot saved",
       screenshotFailed: "Screenshot failed",
+      /** The media route no longer has the bytes (expired or evicted). */
+      screenshotExpired: "Screenshot expired or unavailable.",
+      /** Alt text for a rendered browser screenshot. */
+      screenshotAlt: "Browser screenshot",
       noQuestionText: "No question text.",
       /**
        * The `question` tool card is a READ-ONLY history record — it never hosts

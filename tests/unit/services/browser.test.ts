@@ -1,6 +1,11 @@
 import { describe, it, expect } from "bun:test";
 import { todoSchema, browserReadSchema, browserActionSchemaFull } from "@/lib/validation.ts";
-import { runBrowserRead, runBrowserAction, normalizeBrowserUrl } from "@/services/browser.ts";
+import {
+  buildBrowserActionCommand,
+  buildBrowserReadCommand,
+  normalizeBrowserUrl,
+  runBrowserCommand,
+} from "@/services/browser.ts";
 
 describe("todo schema", () => {
   it("accepts a valid add", () => {
@@ -67,13 +72,13 @@ describe("browser adapter binary handling", () => {
   // These assertions only hold when the binary is absent; skip them once
   // agent-browser is installed in the environment.
   it.skipIf(agentBrowserInstalled)("reports a missing binary for read operations", async () => {
-    const r = await runBrowserRead({ action: "snapshot" });
-    expect(r.ok).toBe(false);
+    const r = await runBrowserCommand(buildBrowserReadCommand({ action: "snapshot" }));
+    expect(r.exitCode).not.toBe(0);
     expect(r.stderr).toContain("agent-browser");
   });
   it.skipIf(agentBrowserInstalled)("reports a missing binary for action operations", async () => {
-    const r = await runBrowserAction({ action: "click", ref: "e1" });
-    expect(r.ok).toBe(false);
+    const r = await runBrowserCommand(buildBrowserActionCommand({ action: "click", ref: "e1" }));
+    expect(r.exitCode).not.toBe(0);
     expect(r.stderr).toContain("agent-browser");
   });
 });
@@ -93,5 +98,42 @@ describe("normalizeBrowserUrl (open command only)", () => {
   });
   it("leaves an https:// URL unchanged", () => {
     expect(normalizeBrowserUrl("https://example.com")).toBe("https://example.com");
+  });
+  it("accepts an uppercase scheme, since schemes are case-insensitive", () => {
+    expect(normalizeBrowserUrl("HTTPS://example.com")).not.toBeNull();
+    expect(normalizeBrowserUrl("HTTP://example.com")).not.toBeNull();
+  });
+  it("trims surrounding whitespace", () => {
+    expect(normalizeBrowserUrl("  http://example.com  ")).toBe("http://example.com");
+  });
+
+  // The security contract: only http(s) may reach the CLI. file: reads the
+  // local disk, javascript:/data: execute in the page origin, chrome: reaches
+  // the browser's own privileged pages.
+  it("rejects file:, javascript:, chrome: and data:", () => {
+    for (const bad of [
+      "file:///C:/Windows/win.ini",
+      "file:C:/Windows/win.ini",
+      "javascript:alert(1)",
+      "chrome://settings",
+      "data:text/html,<script>alert(1)</script>",
+      "mailto:someone@example.com",
+      "ftp://example.com",
+      "about:blank",
+    ]) {
+      expect(normalizeBrowserUrl(bad)).toBeNull();
+    }
+  });
+
+  it("rejects an empty or unparseable target", () => {
+    expect(normalizeBrowserUrl("")).toBeNull();
+    expect(normalizeBrowserUrl("   ")).toBeNull();
+    expect(normalizeBrowserUrl("http://")).toBeNull();
+  });
+
+  it("is enforced by the open command before the CLI is spawned", () => {
+    for (const bad of ["file:///C:/secret.txt", "javascript:alert(1)", "chrome://settings"]) {
+      expect(() => buildBrowserReadCommand({ action: "open", url: bad })).toThrow(/http\(s\)/);
+    }
   });
 });

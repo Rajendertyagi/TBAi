@@ -41,7 +41,8 @@ import {
 } from "../services/tools";
 import { runScheduler } from "../services/scheduler/schedulerTools";
 import { runTodo } from "../services/todos";
-import { runBrowserRead, runBrowserAction } from "../services/browser";
+import { buildBrowserActionCommand, buildBrowserReadCommand } from "../services/browser";
+import { browserSessionManager } from "../services/browser/sessionManager";
 import { instrumentedExecute } from "../lib/tool-funnel";
 
 /**
@@ -81,6 +82,21 @@ const schedulerContext = z.object({
 });
 export type SchedulerToolContext = z.infer<typeof schedulerContext>;
 
+/**
+ * Browser tools need the conversation identity so execution can target the
+ * workspace-scoped Agent Browser session the user is looking at. The model
+ * never chooses a session, profile or path - only this id rides the context,
+ * and the backend resolves it to a scope.
+ *
+ * Optional in the schema so a context-less caller reaches the tool's own
+ * guard, which fails closed: there is no global default session to fall back
+ * to, because that would escape the workspace scope.
+ */
+export const browserContext = z.object({
+  conversationId: z.string().min(1).optional(),
+});
+export type BrowserToolContext = z.infer<typeof browserContext>;
+
 /** The full per-request context map, keyed by tool name (AI SDK shape). */
 export interface NativeToolsContext {
   read_file: WorkspaceToolContext;
@@ -93,6 +109,8 @@ export interface NativeToolsContext {
   delete_file: WorkspaceToolContext;
   todo: TodoToolContext;
   scheduler: SchedulerToolContext;
+  browser: BrowserToolContext;
+  browser_action: BrowserToolContext;
 }
 
 /** One-shot outside-workspace grant scope for one tool execution. */
@@ -385,10 +403,23 @@ export const nativeTools = {
     description:
       "Browser read/navigation via the agent-browser CLI (external persistent daemon). Actions: open a URL, snapshot the DOM, get page text, screenshot, or extract structured data with a prompt. Runs without approval.",
     inputSchema: toolSchemas.browser,
+    contextSchema: browserContext,
     execute: instrumentedExecute(
       "browser",
-      (a: z.infer<typeof toolSchemas.browser>, opts?: { abortSignal?: AbortSignal }) =>
-        runBrowserRead(a, { abortSignal: opts?.abortSignal }),
+      (
+        a: z.infer<typeof toolSchemas.browser>,
+        opts?: { abortSignal?: AbortSignal; context?: BrowserToolContext },
+      ) => {
+        const conversationId = opts?.context?.conversationId;
+        if (!conversationId) {
+          throw new ToolError("browser requires a conversation context");
+        }
+        return browserSessionManager.runCommandForConversation(
+          conversationId,
+          buildBrowserReadCommand(a),
+          { abortSignal: opts?.abortSignal },
+        );
+      },
     ),
   }),
   // ---- Browser: interactive actions (agent-browser CLI, approval-gated) ----
@@ -396,10 +427,23 @@ export const nativeTools = {
     description:
       "Interactive browser actions via the agent-browser CLI requiring approval. Actions: click an element by ref, fill a field, press a key, or perform an AI-driven act. Requires user approval before executing.",
     inputSchema: toolSchemas.browser_action,
+    contextSchema: browserContext,
     execute: instrumentedExecute(
       "browser_action",
-      (a: z.infer<typeof toolSchemas.browser_action>, opts?: { abortSignal?: AbortSignal }) =>
-        runBrowserAction(a, { abortSignal: opts?.abortSignal }),
+      (
+        a: z.infer<typeof toolSchemas.browser_action>,
+        opts?: { abortSignal?: AbortSignal; context?: BrowserToolContext },
+      ) => {
+        const conversationId = opts?.context?.conversationId;
+        if (!conversationId) {
+          throw new ToolError("browser_action requires a conversation context");
+        }
+        return browserSessionManager.runCommandForConversation(
+          conversationId,
+          buildBrowserActionCommand(a),
+          { abortSignal: opts?.abortSignal },
+        );
+      },
     ),
   }),
 };
@@ -459,5 +503,9 @@ export function buildToolsContext(input: {
       ...(providerId ? { providerId } : {}),
       ...(modelId ? { modelId } : {}),
     },
+    // Browser tools carry only the conversation identity; the session/profile
+    // is resolved server-side from it, never chosen by the model.
+    browser: threadId ? { conversationId: threadId } : {},
+    browser_action: threadId ? { conversationId: threadId } : {},
   };
 }

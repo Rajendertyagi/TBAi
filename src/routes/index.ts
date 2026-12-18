@@ -6,7 +6,7 @@ import { sanitizeStreamError } from "../lib/redact";
 import { db } from "../db";
 import { WEB_DIST_DIR } from "../config/web-dist";
 import { isAllowedCorsOrigin } from "../config/cors";
-import { getActivePort, getReplacedPort } from "../services/server-listener";
+import { servedPagePorts } from "../services/server-listener";
 import { accountingMiddleware, metricsText, logLossMetricsText } from "../services/http-metrics";
 import {
   logger,
@@ -40,8 +40,11 @@ import preferencesApp from "./preferences";
 const app = new Hono<{ Variables: { requestId: string } }>();
 
 /**
- * The ports TBAi serves its own pages on: the live listener's port, and the
- * port that listener replaced.
+ * CORS reads the ports TBAi serves its own pages on - the live listener's
+ * port, plus the port it replaced while the restart window is open - from
+ * `services/server-listener.ts`, which owns the listener and is therefore the
+ * only module that knows both. (The browser WebSocket relay's Origin check
+ * reads the same set.)
  *
  * The replaced port is what makes a port change work in a browser: the page is
  * still on the old origin when the new one comes up, and it asks the new
@@ -52,10 +55,6 @@ const app = new Hono<{ Variables: { requestId: string } }>();
  * restart transition is still open (`REPLACED_PORT_TRUST_WINDOW_MS`), so the
  * old origin does not stay trusted for the life of the process.
  */
-function servedPagePorts(): number[] {
-  return [getActivePort(), getReplacedPort()].filter((port) => port > 0);
-}
-
 app.use(
   "*",
   cors({
