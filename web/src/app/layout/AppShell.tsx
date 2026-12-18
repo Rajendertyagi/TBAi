@@ -19,6 +19,8 @@ import { syncChromeVars } from "../../lib/chrome-vars";
 import { chatColumnWidth } from "../../config/chat";
 import { useDesktopLayout } from "../../features/desktop/state/desktopLayout";
 import { RightPanel } from "../../features/right-panel/RightPanel";
+import { resolveRightPanelLayout } from "../../features/right-panel/layout";
+import { useViewportWidth } from "../../features/right-panel/useViewportWidth";
 import { useRightPanelShortcut } from "../../features/right-panel/state/useRightPanelShortcut";
 import { useAvailabilityStore } from "../../features/availability/availabilityStore";
 import { registerAvailabilityRecovery } from "../../features/availability/recovery";
@@ -67,9 +69,29 @@ export function AppShell() {
   const sidebarVisible = useDesktopLayout((s) => s.sidebarVisible);
   const statusBarVisible = useDesktopLayout((s) => s.statusBarVisible);
   const sidebarWidth = useDesktopLayout((s) => s.sidebarWidth);
+  const rightPanelVisible = useDesktopLayout((s) => s.rightPanelVisible);
   const rightPanelWidth = useDesktopLayout((s) => s.rightPanelWidth);
+  const narrowPriority = useDesktopLayout((s) => s.narrowPriority);
   const chatWidth = useDesktopLayout((s) => s.chatWidth);
   const searchOpen = useDesktopLayout((s) => s.searchOpen);
+  const windowWidth = useViewportWidth();
+
+  // The workbench's geometry directive is resolved ONCE per frame by the same
+  // pure function RightPanel uses, from the same store values and viewport
+  // width - so the two can never disagree. `collapseSidebar` is TRANSIENT: the
+  // sidebar gives up its column to a floating workbench for this render only,
+  // and the persisted sidebar preference is never written. It is set only when
+  // the last user action was opening the workbench (`narrowPriority`), so the
+  // two panes never hide each other. A hidden workbench collapses nothing.
+  const collapseSidebar =
+    rightPanelVisible &&
+    resolveRightPanelLayout({
+      windowWidth,
+      sidebarVisible,
+      sidebarWidth,
+      rightPanelWidth,
+      narrowPriority,
+    }).collapseSidebar;
 
   // Ctrl/Cmd+Shift+B. Lives here, not in RightPanel, because the panel
   // unmounts when hidden and the shortcut must still be able to bring it back.
@@ -147,26 +169,24 @@ export function AppShell() {
 
   return (
     <div className="relative flex h-screen flex-col bg-background text-foreground">
+      {/* One full-width window bar above the columns. Every chrome cluster
+          lives HERE, in flow, so none of them can overlap <main> or the
+          RightPanel header. Widths come from the token layer. */}
+      <div className="flex h-[var(--title-bar-height)] shrink-0 items-stretch border-b border-border glass-surface">
+        <div className="h-full w-[var(--left-chrome-width)] shrink-0">
+          <LeftEdgeChrome />
+        </div>
+        <TabStrip />
+        <div className="flex h-full w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
+          <RightEdgeChrome />
+          <WindowControls />
+        </div>
+      </div>
+
       <div className="relative flex min-w-0 flex-1 flex-row overflow-hidden">
         <ActivityBar />
-        {sidebarVisible && <Sidebar />}
+        {sidebarVisible && !collapseSidebar && <Sidebar />}
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* codeg-style content-area tab strip (top of the conversation column) */}
-          <div className="relative flex h-[var(--title-bar-height)] shrink-0 items-stretch border-b border-border glass-surface">
-            {!sidebarVisible && (
-              <div
-                data-tauri-drag-region
-                className="h-full w-[var(--left-chrome-width)] shrink-0"
-              />
-            )}
-            <TabStrip />
-            {/* Reserve the right overlay cluster + caption buttons (Tauri). */}
-            <div
-              data-tauri-drag-region
-              className="h-full w-[var(--right-chrome-reserve)] shrink-0"
-            />
-          </div>
-
           {/* Page-level context menu is its own chrome component; the shell only
               composes it around the routed content. */}
           <PageContextMenu>
@@ -206,18 +226,6 @@ export function AppShell() {
 
       {statusBarVisible && <StatusBar />}
       <CommandPalette />
-
-      {/* Corner overlays — rendered in BOTH web + desktop (codeg pattern). Only
-          the caption buttons self-null in the browser. */}
-      <div className="absolute top-0 z-50 h-[var(--title-bar-height)] w-[var(--left-chrome-width)] left-[var(--activity-bar-width)]">
-        <LeftEdgeChrome />
-      </div>
-      <div className="absolute top-0 z-50 h-[var(--title-bar-height)] right-[var(--right-chrome-reserve)]">
-        <RightEdgeChrome />
-      </div>
-      <div className="absolute right-0 top-0 z-50 h-[var(--title-bar-height)]">
-        <WindowControls />
-      </div>
 
       {/* Desktop keyboard shortcuts (self-gates on isTauri) */}
       <ChromeShortcuts />

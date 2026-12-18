@@ -1,9 +1,9 @@
 /**
- * Shared geometry for the Windows desktop window-chrome corner overlays.
- * Single source of truth so the floating corner clusters (sidebar toggle /
- * search / status / settings / window controls) and the column reservations
- * that clear them always agree — and so no layout magic numbers live inline
- * in components.
+ * Shared geometry for the Windows desktop window chrome.
+ * Single source of truth so the top-bar clusters (sidebar toggle / search /
+ * chat tabs / workbench + status toggles / window controls) and the column
+ * reservations that clear them always agree - and so no layout magic numbers
+ * live inline in components.
  *
  * Windows-only: the app ships as a frameless (`decorations: false`) Windows
  * x64 window, so there are no macOS traffic lights or Linux resize grips to
@@ -32,8 +32,15 @@ export const WINDOW_CAPTION_WIDTH = CAPTION_BUTTON_WIDTH * 3;
 /** Left cluster: sidebar toggle + search (two icon buttons + padding). */
 export const LEFT_CHROME_CLUSTER = 80;
 
-/** Right cluster: status-bar toggle + padding (single button). */
-export const RIGHT_CHROME_CLUSTER = 48;
+/**
+ * Right cluster: workbench + status-bar toggles and their padding.
+ *
+ * Measured from `RightEdgeChrome`'s classes: two 24 px buttons
+ * (16 px icon + p-1 = 4 px per side) = 48, the gap-1 between them = 4,
+ * and pr-3 = 12, so 48 + 4 + 12 = 64. The caption-button strip is NOT
+ * included here - `rightChromeReserve` adds it for the Tauri desktop.
+ */
+export const RIGHT_CHROME_CLUSTER = 64;
 
 /** Default / bounds for the conversation sidebar width (px). */
 export const SIDEBAR_DEFAULT_WIDTH = 224;

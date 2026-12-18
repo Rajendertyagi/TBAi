@@ -6,9 +6,12 @@ import {
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
   RIGHT_PANEL_DEFAULT_WIDTH,
-  RIGHT_PANEL_MAX_WIDTH,
-  RIGHT_PANEL_MIN_WIDTH,
 } from "../../../lib/window-chrome";
+import {
+  clampRightPanelWidth,
+  resolveRightPanelLayout,
+  type NarrowPriority,
+} from "../../right-panel/layout";
 import {
   sidebarConfig,
   type SidebarSectionCollapsed,
@@ -52,6 +55,13 @@ interface DesktopLayoutState {
   rightPanelTab: RightPanelTab;
   /** Right workbench width in px (device-local, clamped to the token bounds). */
   rightPanelWidth: number;
+  /**
+   * Which pane wins while the workbench floats at a narrow width: the last
+   * user action among the two. TRANSIENT - deliberately absent from
+   * `PersistedLayoutLocal`, `partialize` and `migratePersisted`, so it resets
+   * to "workbench" on every launch and never becomes a preference.
+   */
+  narrowPriority: NarrowPriority;
   chatWidth: ChatWidth;
   sidebarSort: SidebarSortMode;
   sectionOrder: readonly SidebarSectionId[];
@@ -129,11 +139,13 @@ function defaultState(): Omit<
     sidebarVisible: true,
     statusBarVisible: true,
     sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-    // The workbench is part of the default three-area layout; hiding it is a
-    // user action, restored per device.
-    rightPanelVisible: true,
+    // Closed by default on a fresh launch (chat starts full-width, like Codeg);
+    // opening it is a user action, restored per device.
+    rightPanelVisible: false,
     rightPanelTab: "preview",
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
+    // Transient intent, never persisted: a fresh launch favours the workbench.
+    narrowPriority: "workbench",
     chatWidth: DEFAULT_CHAT_WIDTH,
     sidebarSort: sidebarConfig.defaultSort,
     sectionOrder: sidebarConfig.defaultSectionOrder,
@@ -171,9 +183,33 @@ export function migratePersisted(persisted: unknown): PersistedLayoutLocal {
     rightPanelTab: isRightPanelTab(p.rightPanelTab) ? p.rightPanelTab : "preview",
     rightPanelWidth:
       typeof p.rightPanelWidth === "number" && Number.isFinite(p.rightPanelWidth)
-        ? clamp(p.rightPanelWidth, RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH)
+        ? clampRightPanelWidth(p.rightPanelWidth)
         : RIGHT_PANEL_DEFAULT_WIDTH,
   };
+}
+
+/**
+ * True when the workbench currently hides the navigator even though the
+ * navigator's persisted visibility is true. The sidebar toggle must then mean
+ * "bring it back", not "flip the preference that is already true".
+ *
+ * Reads the live viewport because the contest only exists at narrow widths;
+ * without a window (unit tests) nothing is ever transiently collapsed.
+ */
+function sidebarIsTransientlyCollapsed(
+  s: Pick<
+    DesktopLayoutState,
+    "sidebarVisible" | "sidebarWidth" | "rightPanelVisible" | "rightPanelWidth" | "narrowPriority"
+  >,
+): boolean {
+  if (typeof window === "undefined") return false;
+  return resolveRightPanelLayout({
+    windowWidth: window.innerWidth,
+    sidebarVisible: s.sidebarVisible,
+    sidebarWidth: s.sidebarWidth,
+    rightPanelWidth: s.rightPanelWidth,
+    narrowPriority: s.narrowPriority,
+  }).collapseSidebar;
 }
 
 export const useDesktopLayout = create<DesktopLayoutState>()(
@@ -182,9 +218,19 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
       ...defaultState(),
       toggleSidebar: () =>
         set((s) => {
+          // Narrow + floating: the navigator may be transiently collapsed by
+          // the workbench while its preference stays true. One click restores
+          // it by switching the priority - no preference is written.
+          if (s.rightPanelVisible && s.sidebarVisible && sidebarIsTransientlyCollapsed(s)) {
+            return { narrowPriority: "sidebar" };
+          }
           const sidebarVisible = !s.sidebarVisible;
           patchDesktop({ sidebarVisible });
-          return { sidebarVisible };
+          // Opening the navigator is the last action: it wins the narrow
+          // contest. On wide windows the resolver ignores the signal.
+          return sidebarVisible
+            ? { sidebarVisible, narrowPriority: "sidebar" }
+            : { sidebarVisible };
         }),
       toggleStatusBar: () =>
         set((s) => {
@@ -193,7 +239,8 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
           return { statusBarVisible };
         }),
       setSidebar: (v) => {
-        set({ sidebarVisible: v });
+        // An explicit open (search, commands) also takes the narrow priority.
+        set(v ? { sidebarVisible: v, narrowPriority: "sidebar" } : { sidebarVisible: v });
         patchDesktop({ sidebarVisible: v });
       },
       setStatusBar: (v) => {
@@ -201,11 +248,19 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
         patchDesktop({ statusBarVisible: v });
       },
       setSidebarWidth: (w) => set({ sidebarWidth: clamp(w, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH) }),
-      toggleRightPanel: () => set((s) => ({ rightPanelVisible: !s.rightPanelVisible })),
-      setRightPanelVisible: (v) => set({ rightPanelVisible: v }),
+      // Showing the workbench is the last action: it wins the narrow contest.
+      // Hiding it writes no priority. Both stay UI-only.
+      toggleRightPanel: () =>
+        set((s) => {
+          const rightPanelVisible = !s.rightPanelVisible;
+          return rightPanelVisible
+            ? { rightPanelVisible, narrowPriority: "workbench" }
+            : { rightPanelVisible };
+        }),
+      setRightPanelVisible: (v) =>
+        set(v ? { rightPanelVisible: v, narrowPriority: "workbench" } : { rightPanelVisible: v }),
       setRightPanelTab: (tab) => set({ rightPanelTab: tab }),
-      setRightPanelWidth: (w) =>
-        set({ rightPanelWidth: clamp(w, RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH) }),
+      setRightPanelWidth: (w) => set({ rightPanelWidth: clampRightPanelWidth(w) }),
       setChatWidth: (w) => {
         set({ chatWidth: w });
         patchDesktop({ chatWidth: w });

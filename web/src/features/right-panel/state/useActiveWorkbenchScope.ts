@@ -16,12 +16,15 @@ import { rightPanelConfig } from "../config";
  *
  * Three states, because "not known yet" is not "Global":
  *
- * - `pending` - a conversation ref exists and its probe has not answered yet.
- *   Rendering "Global" here would mislabel every project chat for one round
- *   trip after each switch, so the pill shows a neutral loading state instead.
+ * - `pending` - a conversation ref exists and its probe has not produced a
+ *   CONFIRMED answer yet: it is still in flight, or every attempt came back
+ *   `unknown` (5xx, transport failure, abort, unreadable body). Rendering
+ *   "Global" here would mislabel every project chat for one round trip after
+ *   each switch - and worse, it would present a fetch failure as an
+ *   authoritative empty answer. The pill shows a neutral loading state instead.
  *   A previously resolved scope for the SAME ref is kept while it re-resolves.
- * - `global` - no active conversation, a draft, or a conversation the server
- *   says is a simple chat.
+ * - `global` - no active conversation, a draft, a conversation the server
+ *   confirmed is a simple chat, or one the server confirmed is gone (404).
  * - `project` - the conversation belongs to a registered folder.
  */
 export type ActiveWorkbenchScope =
@@ -42,6 +45,15 @@ interface ResolvedScope {
   folderId: string | null;
 }
 
+/**
+ * Backoff before each retry of an `unknown` probe. `unknown` covers 5xx,
+ * transport failure, abort and unreadable bodies (`conversationExistence.ts`) -
+ * none of them is evidence that the row is absent, so the scope must not fall
+ * back to "Global" on them. After the last delay the scope simply stays
+ * pending; the probe runs again on the next mount or conversation change.
+ */
+export const PROBE_RETRY_DELAYS_MS: readonly number[] = [400, 1_000, 2_500];
+
 export function useActiveWorkbenchScope(): ActiveWorkbenchScope {
   const localActiveKey = useChatTabsStore((s) => s.localActiveKey);
   const folders = useFoldersStore((s) => s.folders);
@@ -60,23 +72,39 @@ export function useActiveWorkbenchScope(): ActiveWorkbenchScope {
   useEffect(() => {
     if (!conversationRef) return;
     let cancelled = false;
-    void probeConversation(conversationRef).then((probe) => {
-      if (cancelled) return;
-      // A gone/unknown row cannot establish a project scope; it falls back to
-      // Global exactly like the chat header's breadcrumb default. The probe is
-      // retried on the next mount or ref change, never treated as authoritative.
-      if (probe.status !== "exists") {
-        setResolved({ ref: conversationRef, folderId: null });
-        return;
-      }
-      const { workspaceMode, workspaceFolderId } = probe.data;
-      setResolved({
-        ref: conversationRef,
-        folderId: workspaceMode === "project" ? (workspaceFolderId ?? null) : null,
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // Bounded: at most one attempt per entry in PROBE_RETRY_DELAYS_MS plus the
+    // initial one. `unknown` never resolves the scope; only `exists` and `gone`
+    // are confirmed answers. Each retry is cancelled with the effect, so a ref
+    // change or unmount stops the chain.
+    const attempt = (retryIndex: number): void => {
+      void probeConversation(conversationRef).then((probe) => {
+        if (cancelled) return;
+        if (probe.status === "unknown") {
+          const delay = PROBE_RETRY_DELAYS_MS[retryIndex];
+          if (delay !== undefined) {
+            retryTimer = setTimeout(() => attempt(retryIndex + 1), delay);
+          }
+          return;
+        }
+        if (probe.status === "gone") {
+          // Confirmed 404: the row is proven missing, so Global is truthful.
+          setResolved({ ref: conversationRef, folderId: null });
+          return;
+        }
+        const { workspaceMode, workspaceFolderId } = probe.data;
+        setResolved({
+          ref: conversationRef,
+          folderId: workspaceMode === "project" ? (workspaceFolderId ?? null) : null,
+        });
       });
-    });
+    };
+
+    attempt(0);
     return () => {
       cancelled = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
     };
   }, [conversationRef]);
 

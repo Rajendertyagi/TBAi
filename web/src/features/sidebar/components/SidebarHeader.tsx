@@ -7,8 +7,7 @@ const HEADER_BUTTON_CLASS =
 
 /**
  * The sidebar's fixed `h-10` header (codeg geometry): a window-drag filler
- * plus locate-active, expand/collapse-all, and the view-options menu. Left
- * padding clears the floating corner overlay via `--left-chrome-width`.
+ * plus locate-active, expand/collapse-all, and the view-options menu.
  */
 export function SidebarHeader({
   listRef,
@@ -27,7 +26,7 @@ export function SidebarHeader({
   };
 
   return (
-    <div className="flex h-[var(--title-bar-height)] shrink-0 items-center gap-0.5 border-b border-sidebar-border py-0 pl-[var(--left-chrome-width)] pr-2">
+    <div className="flex h-[var(--title-bar-height)] shrink-0 items-center gap-0.5 border-b border-sidebar-border py-0 pr-2">
       {/* Draggable filler — the header is the window's top edge here. */}
       <div data-tauri-drag-region className="h-full min-w-0 flex-1" />
       <button

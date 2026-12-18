@@ -124,7 +124,7 @@ no allowlist) is decided in the plan, so this item verifies mechanics only.
 - State/socket dir `C:\Users\RTPC\.agent-browser`; no active daemons.
 - warn: ffmpeg missing (only needed for `record`); info: no encryption key (auto-generated on first auth save).
 
-**Still unproven:** packaged Tauri resolution. A packaged Tauri build cannot be produced on this dev box, so the acceptance ("packaged build locates and starts agent-browser without global PATH mutation") stays open with an owner.
+**Packaged Tauri (proven 2026-12-17):** the toolchain exists on this PC (`rustc`/`cargo` 1.100.1, `tauri-cli` 2.12.3), the packaged build succeeds (`tauri build --target x86_64-pc-windows-msvc` -> `tbai-desktop.exe`), and the portable folder assembles exactly as the release workflow does: `TBAi-windows-x64-portable` = `TBAi.exe` (6.1 MB) + `tbai-server.exe` (119.8 MB) + loose `web/` + `build-info.json` = **140.7 MB** total. Smoke: launching `TBAi.exe` brings up the backend (`/api/server/instance` answered with an instanceId on port 3000) and the port is released after shutdown. Still open: the G1 WebView-origin check (`verify:packaged-origin`) needs `tauri-driver` + `msedgedriver`, which are not installed here.
 
 ## P0 item 8 - preview process probe (2026-12-17)
 

@@ -8,7 +8,7 @@
  * real backend. Chat tabs and the route are set up before hiding the panel and
  * asserted unchanged afterwards: hiding is UI-only.
  */
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { act } from "react";
@@ -21,6 +21,8 @@ type ProbeResult =
   | { status: "unknown"; data: null };
 
 let nextProbe: ProbeResult = { status: "unknown", data: null };
+/** Conversation ids passed to probeConversation, in order (retry-bound evidence). */
+let probeCalls: string[] = [];
 /** When set, the next probe hangs until the test resolves it (pending-state coverage). */
 let deferredProbe: {
   promise: Promise<ProbeResult>;
@@ -37,7 +39,10 @@ function deferProbe(): { resolve: (result: ProbeResult) => void } {
 }
 
 mock.module("@web/features/chat/state/conversationExistence", () => ({
-  probeConversation: () => (deferredProbe ? deferredProbe.promise : Promise.resolve(nextProbe)),
+  probeConversation: (id: string) => {
+    probeCalls.push(id);
+    return deferredProbe ? deferredProbe.promise : Promise.resolve(nextProbe);
+  },
   classifyExistence: (status: number) =>
     status === 404 ? "gone" : status >= 200 && status < 300 ? "exists" : "unknown",
   reconcileConversations: async (ids: string[]) => new Map(ids.map((id) => [id, "unknown"])),
@@ -52,6 +57,9 @@ const { useRightPanelShortcut } = await import(
 const { useDesktopLayout } = await import("@web/features/desktop/state/desktopLayout.ts");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { useFoldersStore } = await import("@web/features/folders/state/foldersStore.ts");
+const { PROBE_RETRY_DELAYS_MS } = await import(
+  "@web/features/right-panel/state/useActiveWorkbenchScope.ts"
+);
 const { RIGHT_PANEL_DEFAULT_WIDTH, RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_RESIZE_STEP } = await import(
   "@web/lib/window-chrome.ts"
 );
@@ -90,6 +98,13 @@ async function settle(): Promise<void> {
   });
 }
 
+/** Let queued microtasks (probe continuations) run under fake timers. */
+async function flush(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  });
+}
+
 function panel(): HTMLElement | null {
   return container.querySelector<HTMLElement>('[data-testid="right-panel"]');
 }
@@ -114,6 +129,7 @@ function pressShortcut(): void {
 
 beforeEach(() => {
   nextProbe = { status: "unknown", data: null };
+  probeCalls = [];
   deferredProbe = null;
   useDesktopLayout.setState({
     sidebarVisible: true,
@@ -354,6 +370,120 @@ describe("the scope pill reads the active conversation's project", () => {
   it("reads Global with no active conversation or a draft", async () => {
     mount();
     await settle();
+    expect(scopePill()?.textContent).toBe("Global");
+  });
+});
+
+describe("an undetermined probe is never treated as Global", () => {
+  it("keeps the pill pending while an unknown probe is still retrying", async () => {
+    nextProbe = { status: "unknown", data: null };
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+    mount();
+    await settle();
+
+    expect(probeCalls).toEqual(["conv-1"]);
+    expect(scopePill()?.getAttribute("data-scope-pending")).toBe("true");
+    expect(scopePill()?.textContent).not.toBe("Global");
+  });
+
+  it("resolves Global only for a confirmed gone conversation", async () => {
+    nextProbe = { status: "gone", data: null };
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+    mount();
+    await settle();
+
+    expect(scopePill()?.getAttribute("data-scope-pending")).toBeNull();
+    expect(scopePill()?.textContent).toBe("Global");
+    // A confirmed answer ends the chain: no retry is scheduled.
+    expect(probeCalls).toEqual(["conv-1"]);
+  });
+
+  it("retries an unknown probe a bounded number of times, then stays pending", async () => {
+    jest.useFakeTimers();
+    try {
+      nextProbe = { status: "unknown", data: null };
+      useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+      mount();
+      await flush();
+      expect(probeCalls).toHaveLength(1);
+
+      for (const delay of PROBE_RETRY_DELAYS_MS) {
+        await act(async () => {
+          jest.advanceTimersByTime(delay);
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await flush();
+      }
+
+      expect(probeCalls).toEqual(Array(1 + PROBE_RETRY_DELAYS_MS.length).fill("conv-1"));
+      expect(scopePill()?.getAttribute("data-scope-pending")).toBe("true");
+      expect(scopePill()?.textContent).not.toBe("Global");
+
+      // No runaway: time passing after the budget is spent schedules nothing.
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      await flush();
+      expect(probeCalls).toHaveLength(1 + PROBE_RETRY_DELAYS_MS.length);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("resolves the scope when a retry is confirmed", async () => {
+    jest.useFakeTimers();
+    try {
+      nextProbe = { status: "unknown", data: null };
+      useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+      mount();
+      await flush();
+      expect(probeCalls).toHaveLength(1);
+
+      nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
+      await act(async () => {
+        jest.advanceTimersByTime(PROBE_RETRY_DELAYS_MS[0]!);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await flush();
+
+      expect(probeCalls).toHaveLength(2);
+      expect(scopePill()?.getAttribute("data-scope-pending")).toBeNull();
+      expect(scopePill()?.textContent).toBe("Global");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("ignores a stale probe result after the active conversation changes", async () => {
+    const deferred = deferProbe();
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+    mount();
+    await settle();
+    expect(scopePill()?.getAttribute("data-scope-pending")).toBe("true");
+
+    // The next probe answers directly; the first one is still deferred.
+    deferredProbe = null;
+    nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
+    act(() => useChatTabsStore.setState({ localActiveKey: "chat:conv-2" }));
+    await settle();
+    expect(scopePill()?.textContent).toBe("Global");
+
+    // The old conversation's probe finally answers with a project. It belongs
+    // to a ref that is no longer active: it must not disturb this pill.
+    await act(async () => {
+      deferred.resolve({
+        status: "exists",
+        data: { workspaceMode: "project", workspaceFolderId: "folder-1" },
+      });
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(scopePill()?.getAttribute("data-scope-pending")).toBeNull();
     expect(scopePill()?.textContent).toBe("Global");
   });
 });

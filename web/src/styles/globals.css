@@ -175,6 +175,14 @@
      drift apart. */
   --chat-column-width: 768px;
 
+  /* Chrome geometry. These are FIRST-PAINT FALLBACKS only: `syncChromeVars`
+     (web/src/lib/chrome-vars.ts) is authoritative after mount. The numbers
+     mirror RIGHT_PANEL_DEFAULT_WIDTH / SIDEBAR_DEFAULT_WIDTH in
+     web/src/lib/window-chrome.ts, and tests/unit/web/prepaint-chrome-defaults.test.ts
+     pins both halves so they cannot drift apart. */
+  --right-panel-width: 420px;
+  --sidebar-width: 224px;
+
   color-scheme: light;
 
   /* ---- Canonical UI coherence tokens (Milestone 1) ----

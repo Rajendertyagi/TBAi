@@ -16,12 +16,13 @@ import {
  * Variables owned here:
  * - `--sidebar-width` — resizable conversation sidebar.
  * - `--right-panel-width` — resizable right workbench pane.
- * - `--left-chrome-width` — left overlay (toggle + search) + the in-strip
- *   spacer that clears it when the sidebar is hidden.
- * - `--right-chrome-reserve` — right overlay cluster + caption buttons.
- * - `--title-bar-height` — h-10 band shared by the strip, sidebar header,
- *   and corner overlays.
- * - `--activity-bar-width` — left icon rail (overlay anchor).
+ * - `--left-chrome-width` — left top-bar cluster (sidebar toggle + search,
+ *   widening while the search input is open).
+ * - `--right-chrome-reserve` — right top-bar cluster + caption buttons, the
+ *   width of the bar's `[RightEdgeChrome][WindowControls]` group.
+ * - `--title-bar-height` — h-10 band shared by the top bar, the sidebar
+ *   header and the right-panel header.
+ * - `--activity-bar-width` — left icon rail.
  * - `--caption-button-width` — one caption button (3 × = controls strip).
  * - `--chat-column-width` — the centred chat column shared by the transcript,
  *   the composer dock and the welcome screen.
