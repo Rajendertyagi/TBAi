@@ -420,6 +420,16 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 
 **Daemon hygiene (bounded resources).** At most **4** live browser daemons: an LRU cap closes the least recently used background project's daemon when a fifth opens (its `--profile` stays on disk, so logins survive when it is reopened). An **idle reaper** closes daemons after 20 minutes without user input or agent commands, and a **shutdown hook** (`browserSessionManager.shutdownAll()` in the process shutdown path) leaves zero orphan agent-browser/Chrome processes on exit. The last-used clock updates on any user or agent browser command, INCLUDING human mouse/keyboard/touch input forwarded through the Canvas (that input goes over the WebSocket, not through the CLI), so an actively used browser is never reaped; eviction/reaping closes the daemon only (the profile stays), and reopening recreates the session with the same name + profile and restores state per the decided posture. Idle ownership: `BrowserSessionManager` is the policy owner (20 min), and the Agent Browser idle timeout is set to the same value as a backstop (not `0`), so a crashed TBAi cannot leak daemons; P0 records which fires first. TBAi enforces its own LRU eviction before opening a fifth session - `AGENT_BROWSER_MAX_SESSIONS` is only a safety backstop (its native behavior refuses, never evicts).
 
+**Runtime isolation flags.** TBAi pins the daemon environment: `AGENT_BROWSER_IDLE_TIMEOUT_MS=1200000` (20-minute backstop matching the TBAi reaper), `AGENT_BROWSER_NO_VERSION_CHECK=1`, and a TBAi-owned `AGENT_BROWSER_CONFIG` (or explicit CLI flags) so a project's `./agent-browser.json` can never override TBAi's `idleTimeout`, `headed` or `maxOutput`. Read commands (`snapshot`, `get`, `extract`) run with native `--content-boundaries`, layered with TBAi's byte cap and redaction.
+
+**Live codebase hardening (P3).**
+- **URL:** `normalizeBrowserUrl()` (`src/services/browser.ts`) accepts strict `http:`/`https:` only - `file:`, `javascript:`, `chrome:` and `data:` are blocked.
+- **Screenshots (DECIDED):** no base64 data URLs inside `BrowserResult` - they bloat SQLite chat history and LLM context. A scoped backend media route `/api/workbench/screenshots/:id` validates magic-byte MIME (`png`/`jpeg`/`webp`) with a strict byte cap (<= 2 MB), registers the file under an opaque `screenshotId` with bounded cleanup (zero host paths leaked), and `BrowserResult` carries `{ screenshotId, mimeType, bytes }`; the route serves with `X-Content-Type-Options: nosniff` and `web/src/tools/browser/ui.tsx` renders the image with a graceful expired fallback. This replaces the raw-path stdout scrape and the hardcoded `image/png`.
+- **WebSocket listener:** `bindListener()` (`src/services/server-listener.ts`) passes `(req, server)` to `fetch` and configures the `websocket` handlers; the upgrade branch runs BEFORE Hono delegation - `server.upgrade(req, { data })` for the relay path, every other request goes to the Hono fetch. Bun runs `async websocket.message` CONCURRENTLY, so inbound per-socket messages are explicitly serialized in JS; `maxPayloadLength` is `64 * 1024` (client control/ack JSON) and `backpressureLimit` `2 * 1024 * 1024`; every `ws.send()` return is checked (`-1` = backpressure, `0` = dropped); a `1001` close is handled cleanly when `restartListener()` reconnects. The listener pins `websocket: { idleTimeout: 120, sendPings: true }` SEPARATELY from HTTP's `idleTimeout: 240`, and P3a still probes a relay socket idled past 4+ minutes to prove it stays alive. The upgrade Origin check reuses the HTTP CORS policy's own served-port set - `isAllowedCorsOrigin(origin, servedPagePorts())` (`src/config/cors.ts:121`, `src/routes/index.ts:80`; there is no `getServedPorts()`) - so the 20 s `REPLACED_PORT_TRUST_WINDOW_MS` prevents a 403 reconnect loop after `restartListener()`.
+- **Shutdown:** `runShutdown()` (`src/server.ts`) calls `browserSessionManager.shutdownAll()` AFTER `openCodeServerManager.shutdown()` and `chatRuns.awaitSettled()` and BEFORE `db.close(true)` (verified anchors: `chatRuns.awaitSettled()` at :583, `db.close(true)` at :691; the HTTP listener stops first at :524 by design); `rollbackStartup()` does the same; a shutdown latch in `BrowserSessionManager` blocks new spawns once teardown starts.
+- **Direct:** `contextSchema` carrying `conversationId` on `browser` and `browser_action` in `src/tools/index.ts`, preserving `browser_action: "user-approval"` at `src/routes/chat/execute-direct-stream.ts:457`.
+- **OpenCode:** `src/services/opencode/genuiProvisioning.ts` non-destructively merges the plugin config into `OPENCODE_CONFIG_CONTENT` and emits a self-contained plugin module in `DATA_DIR`; P3c first probes an import-free export against pinned `opencode.exe 2.6.1`, and only if that shape is rejected is `@opencode/plugin` added as an approved real dependency.
+
 **Invisible browser lifecycle (no manual Start/Stop).** Opening a URL or clicking a link starts the project's agent-browser Chromium session automatically; there are no Start/Stop daemon buttons. Hiding the panel (§5.1) is UI-only: it pauses WS streaming while preserving tabs and the session. Chromium closes by itself - freeing RAM while the project's `--profile` stays on disk - when the last browser tab closes (`x` per page; the last one ends the browser), on the 20-minute idle timeout, on LRU eviction beyond the 4-daemon cap, or on app exit.
 
 **Browser chrome.** Navigation: Home (dev servers), Back, Forward, Reload / Stop loading, plus Hard Reload. Smart address bar: host highlighted and path dimmed (OpenChamber), a bare `localhost:5173` prepends `http://`, a blank tab focuses the input (never showing `about:blank`), a single click selects all while a drag selects a substring (Codeg), project history autocompletes with keyboard navigation and a forget item, and an inline zoom pill (`110%`, click to reset). In-bar and row actions auto-fold into a `⋯` overflow when narrow: Send to Chat / Page Handoff (pick an element, capture/annotate a screenshot, or send console errors into the active chat composer as an editable attachment - the existing Fix-with-AI pattern), Copy URL (toast/check feedback), Open in External Browser, and the viewport/device bar (Fit default, Desktop, Tablet, Mobile + a Light/Dark page toggle). The overflow menu holds: Copy Page HTML/Code, Find in Page, Hard Reload, Zoom In/Out, Clear Project Cache/Cookies (this project only), and Close All Tabs.
@@ -447,13 +457,13 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 
 - Agent Browser exposes a per-session WebSocket stream server (frames, messages and input). The local 0.45.1 help confirms latest-first frames, ack/push pacing, `maxFps`, and input scaling via the frame's `metadata.deviceWidth`/`metadata.deviceHeight`; the exact frame payload and schema must be captured from the installed binary in P0.
 - TBAi's frontend connects only to TBAi's own loopback backend WebSocket endpoint (same backend origin in web dev; in packaged Tauri the webview origin is platform-specific and the loopback WS is cross-origin but CSP-allowed). The backend resolves the authenticated/local caller to the already-owned session and proxies to the private loopback Agent Browser stream port. The renderer must never receive or choose an arbitrary upstream loopback port.
-- Bind upstream stream ports to loopback. Never publish them to LAN or the internet. Enforce Origin checks against the known frontend origins (the dev origin plus the actual packaged Tauri webview origin(s) observed in P0 - never a hardcoded guess) and a per-workspace capability/token on the TBAi endpoint; reject cross-project session IDs.
+- Bind upstream stream ports to loopback. Never publish them to LAN or the internet. Enforce the Origin check above on the TBAi endpoint; reject cross-project session IDs.
 - Use acknowledgement/frame pacing or equivalent bounded backpressure. Keep only the latest useful frame; do not queue an unbounded history of JPEG frames. Cap frame rate/resolution/quality and allow the stream to pause when no viewer is attached while leaving the browser session itself alive.
 - Render frames into a `<canvas>` in the Browser panel. Map pointer/wheel/keyboard input into Agent Browser input messages. Coordinate conversion must use the latest frame's `metadata.deviceWidth` and `metadata.deviceHeight`, not just the configured viewport dimensions.
 - Use ResizeObserver to negotiate a bounded viewport size. Test DPR, browser zoom, scroll offsets, HiDPI displays and panel resize.
 - Handle reconnect, browser crash, session not installed, stream disabled, closed tab and stale frame states visibly. A hidden/unmounted React panel must not kill a session or lose backend-owned operations.
 
-**Relay contract (simple, local-first).** The TBAi WebSocket endpoint is the only thing the renderer talks to: the backend maps the pane's `WorkspaceRef` to its own owned session and proxies to the loopback upstream; the renderer never receives an upstream port, session id or state path. The upgrade checks Origin against the known frontend origins (the dev origin plus the packaged Tauri webview origin(s) observed in P0) and rejects an unknown scope. No token-rotation or replay machinery - the socket lives exactly as long as its tab. Log by stable ids only.
+**Relay contract (simple, local-first).** The TBAi WebSocket endpoint is the only thing the renderer talks to: the backend maps the pane's `WorkspaceRef` to its own owned session and proxies to the loopback upstream; the renderer never receives an upstream port, session id or state path. The upgrade requires a strict non-empty `Origin` header validated by `isAllowedCorsOrigin()` (`src/config/cors.ts`, reusing `PACKAGED_APP_ORIGINS` + `loopbackOriginsForPort(port)` - no duplicate origin list), plus read-only `WorkspaceRef` validation through P2's `scopeResolver.ts`; an unknown scope is rejected. No token rotation or replay machinery - the socket lives exactly as long as its tab. Log by stable ids only.
 
 **Browser pane scope vs page scope.** A Browser pane's destination scope (which project owns the tab and its composer target) is separate from the scope of the page it displays; they can differ (a Project A pane reading Project B's docs) and a pane is never silently retargeted by what it browses.
 
@@ -574,32 +584,49 @@ Every phase ends with a repository/code/test review before the next starts. No p
 4. **Inline-code URLs validated with `normalizeBrowserUrl`:** replace the case-sensitive `INLINE_URL_PATTERN` with a whitespace guard plus `normalizeBrowserUrl` (uppercase `HTTPS://` works; malformed `http://bad:port:extra` stays plain code); `MarkdownLink`'s scheme checks become case-insensitive. DOM proof for both.
 5. **WAI-ARIA APG Tabs Pattern:** never nest the close `<button>` inside `role="tab"` - each tab is a non-interactive wrapper holding a sibling `role="tab"` button (`aria-selected`, `aria-controls`, `tabIndex`) and a sibling close button (`tabIndex={-1}`); the active content container gets `role="tabpanel"`, `id` and `aria-labelledby`; the tablist handles `Home`/`End`/`Delete` alongside the arrows. DOM tests cover the structure and the keys.
 
-### P3 — Agent Browser integration and tabbed live Browser
+### P3 - Agent Browser integration and live Browser (split into P3a / P3b / P3c)
 
-**Goal:** make the right Browser a full human-visible and AI-controlled browser surface.
+**Goal:** make the right Browser a full human-visible and AI-controlled browser surface, delivered in three independently testable sub-phases - each with its own green gate before the next starts.
+
+#### P3a - Backend browser core, relay and security
 
 **Work:**
 
-- Implement the managed Agent Browser install/diagnostic and version policy from P0.
+- Implement the managed Agent Browser install/diagnostic and version policy from P0 (decision 9: local/managed binary path, live health check, visible missing-CLI/Chrome recovery).
 - Add a backend `BrowserSessionManager` keyed to `WorkspaceRef`, stable hashed session names, unique per-scope profile directories and the install namespace.
-- Implement real native page tab list/new/select/close and URL/history/status data. The frontend mirrors actual Agent Browser tab IDs.
-- Add typed browser tool context so AI calls target the same project session and same active page the user sees.
-- Implement the backend WebSocket relay, stream frame pacing and Canvas viewport with mouse/keyboard/wheel mapping. Connect upstream with `?pacing=ack&maxFps=10` (URL params cover the opening frame), cap frames with `AGENT_BROWSER_STREAM_MAX_WIDTH`/`MAX_HEIGHT` to the panel width, forward renderer acks, and drive live URL/tab/status/console state from the stream's own messages - no CLI polling for live state.
-- Default the Browser viewport to Fit-to-panel on open and tab switch, with quick Desktop/Mobile presets - never a fixed 1280x720 revert (agent-browser#2235, still open).
-- Reuse the Mermaid "Fix with AI" pattern (e84e5c9) for Browser errors: one click sends a console error (with URL and tab) from the WS `console` stream to the active chat.
-- Follow-up when Point & Fix/annotation is built (not in v1): keep Element/Region annotation armed across multiple marks until Esc or Send instead of tearing down after one (OpenChamber #7580 lesson).
-- Wire the Browser callers of the P2 `focusPanel` hook (the active project's agent can surface Browser output; background scopes are ignored).
-- Add project-scoped history, active-tab restore behavior, busy/ownership status, crash reconnect and visible missing-binary/Chrome states.
-- Render browser screenshot tool results as bounded images (typed MIME/size checks) instead of bare file paths.
-- Bound daemon resources: the 4-daemon LRU cap, the idle reaper, and a shutdown hook that leaves zero orphan agent-browser/Chrome processes (§5.6).
-- Implement the invisible browser lifecycle: auto-start on URL/link open, NO Start/Stop daemon buttons, and auto-close on last tab / idle timeout / LRU eviction / app exit while preserving the project `--profile` (§5.6).
-- Implement the browser chrome: Home (dev servers), back/forward/reload-stop + hard reload, the smart address bar (host highlight, `http://` auto-prepend, blank-tab focus, select-all vs drag, history autocomplete with forget, zoom pill), the device bar (Fit default + presets + light/dark page toggle), and the folding action row with `⋯` overflow (Send to Chat / Page Handoff, Copy URL, Open External, Copy Page HTML/Code, Find in Page, Zoom, Clear Project Cache/Cookies, Close All Tabs).
-- Preserve approval for AI interactive operations and document the DECIDED URL/local-network posture (§5.6) instead of re-deciding it in P0.
-- Route OpenCode browser tool calls through the P0-proven plugin path (sessionID -> conversation -> scope -> BrowserSessionManager), so Direct and OpenCode share one manager but not one tool assembly.
+- Implement real native page tab list/new/select/close and URL/history/status data, keyed by `targetId` (decision 10: `t<N>` is the ephemeral CLI selector mapped from the live `tabs` list and reconciled after a daemon restart).
+- Add typed browser tool context (`contextSchema` carrying `conversationId`) so AI calls target the same project session and same active page the user sees (Direct here; OpenCode in P3c).
+- Implement the backend WebSocket relay through `Bun.serve`'s `fetch(req, server)` upgrade + `websocket` handlers, with the pinned Origin validation, read-only scope validation, generation-scoped frames/actions, frame pacing and ack forwarding. Connect upstream with `?pacing=ack&maxFps=10`, and drive live URL/tab/status/console state from the stream's own messages - no CLI polling. (`AGENT_BROWSER_STREAM_MAX_WIDTH`/`MAX_HEIGHT` are daemon-wide, startup-read ceilings; Fit is a debounced `set viewport`; sniff the frame format.)
+- Hardening per §5.6: strict `http(s)` `normalizeBrowserUrl`, magic-byte screenshot MIME with a byte cap and zero host paths, per-socket message serialization, payload/backpressure limits, `ws.send()` return checks, `1001` handling on reconnect.
+- Bound daemon resources: 4-daemon LRU, 20-minute reaper (+ `AGENT_BROWSER_IDLE_TIMEOUT_MS` backstop), shutdown hook/latch in the verified shutdown order, and the pinned runtime isolation flags (§5.6).
+- Invisible lifecycle at the backend level: auto-start on URL/link open, auto-close on last tab / idle / LRU / app exit, profile preserved (§5.6).
+- Preserve approval for AI interactive operations and document the DECIDED URL/local-network posture (§5.6).
 
-**Tests:** live browser E2E for web + Tauri, tab identity, user-to-agent and agent-to-user state synchronization, tab closing/recovery, session isolation between two projects and simple chats, cold restart and profile reuse, policy rejection, cross-origin/forged session WebSocket rejection, browser crash, missing CLI, bounded output, prompt-injection boundaries, race handling, focus/input ownership, relay generation invalidation, stale-generation rejection, hidden-panel pause, pane destination scope pinned while browsing another project's page, tab owner recorded with agent tabs marked, stale agent action dropped after user tab selection, auto-start on link open, auto-close on last tab / idle / LRU / exit with the profile preserved, scoped cookie/cache clear touching only that scope, Fit applied on open and tab switch, resize keeping input coordinates correct (scaled by the frame's metadata.deviceWidth/deviceHeight), and Fix with AI sending only the active scope's context with no duplicate send.
+**Tests:** session manager (scope mapping, LRU, reaper, latch and shutdown ordering), relay (Origin accept/reject, scope reject, generation invalidation, port privacy), URL and screenshot hardening, tab-id mapping and restart reconciliation, and no orphan daemons after shutdown.
 
-**Acceptance:** one real browser session is shared by the visible panel and AI tools; sessions do not cross projects; the upstream port is never exposed to the renderer/network; the relay connects under the packaged CSP.
+#### P3b - Live tabbed Browser UI and chrome
+
+**Work:**
+
+- Canvas viewport rendering ack-paced frames, coordinate mapping via `frame.metadata.deviceWidth/deviceHeight`, mouse/keyboard/wheel forwarding, reconnect states.
+- Fit-to-panel default on open and tab switch via debounced `set viewport` from `ResizeObserver`, with Desktop/Mobile presets - never a fixed 1280x720 revert (agent-browser#2235).
+- Native tab mirroring in the workbench tab strip, busy/ownership status, crash reconnect, missing-binary/Chrome states, project-scoped history and active-tab reopen.
+- Smart address bar (host highlight, `http://` auto-prepend, blank-tab focus, select-all vs drag, history autocomplete with forget, zoom pill), navigation buttons, device bar, folding action row + `⋯` overflow (Send to Chat / Page Handoff, Copy URL, Open External, Copy Page HTML/Code, Find in Page, Zoom, Clear Project Cache/Cookies, Close All Tabs).
+- Fix with AI on Browser console errors (reuse e84e5c9), sending only the active scope's context with no duplicate send.
+- Wire the Browser callers of the P2 `focusPanel` hook (background scopes ignored).
+- Follow-up when Point & Fix/annotation ships (not v1): keep annotation armed across multiple marks until Esc or Send (OpenChamber #7580 lesson).
+
+**Tests:** DOM/UI tests for viewport coordinate mapping, Fit on open/tab switch, resize coordinates, tab mirroring, chrome actions, Fix with AI scope and no duplicate send, focus/input ownership, hidden-panel pause, tab owner marking and stale agent action drop; live browser E2E for web + Tauri covering user-to-agent sync, session isolation, crash, missing CLI, bounded output and prompt-injection boundaries.
+
+#### P3c - OpenCode plugin, diagnostics and packaged E2E
+
+**Work:**
+
+- Provision the OpenCode V2 plugin (§5.6): non-destructively merge the plugin config into `OPENCODE_CONFIG_CONTENT`, emit the module in `DATA_DIR`, and resolve `(service owner, sessionID)` -> conversation -> `WorkspaceRef` -> the same `BrowserSessionManager`. P3c first probes an IMPORT-FREE export against the pinned `opencode.exe 2.6.1`; if that shape is rejected, adding `@opencode/plugin` as a real dependency is approved.
+- Missing-CLI/Chrome recovery UI and diagnostics.
+- Packaged Tauri WebView2 origin verification (G1) - a GATED step that requires `tauri-driver` + `msedgedriver` (currently skipped by decision) - and the full cross-scope E2E.
+
+**Acceptance:** one real browser session is shared by the visible panel and AI tools; sessions do not cross projects; the upstream port is never exposed to the renderer/network; the relay connects under the packaged CSP; each sub-phase has its own green gate before the next starts.
 
 ### P4 - On-demand Artifact tabs (html/svg first, then tsx/react)
 
@@ -727,7 +754,7 @@ Any proposed dependency must be reviewed against `AGENTS.md` dependency/context 
 | Project resolution | folder ID and conversation ID resolve server-side; no client absolute path; missing/unavailable folder fails closed |
 | Browser session | project sessions distinct; simple-chat sessions distinct; same-session human/AI tab state matches; no personal Chrome profile import; pane destination scope stays pinned while the page scope differs |
 | Browser UI tabs | actual Agent Browser tab IDs; new/select/close; active page state; closed/vanished tab recovery; tab owner (user/agent) recorded and agent-opened tabs marked |
-| Browser stream | private upstream port; TBAi-owned loopback relay with Origin checks; auth/capability checks; frame backpressure; coordinate mapping; resize/DPR; reconnect |
+| Browser stream | private upstream port; TBAi-owned loopback relay with the pinned Origin check and read-only scope validation; frame backpressure; coordinate mapping; resize/DPR; reconnect |
 | Browser security | URL scheme rules (http/https only, no file:); typed commands; action approval; content boundaries; bounded output; no secret logs; raw port/session/profile never exposed; explicit not-an-egress-firewall disclosure |
 | File tree/viewer | traversal/symlink rejection; bounded response; large tree; missing files; project scope pinned to source |
 | Preview process | command shown and approved; process ownership; port collision/readiness; restart/stop/cleanup; loopback-only bind |
@@ -749,7 +776,7 @@ All new tests live under `tests/`. Each security guard needs a test that proves 
 | Chat tabs appear in both TabStrip and Dockview | Medium | Migrate behavior, then retire duplicate strip only after parity tests |
 | Browser page state crosses project boundaries | Critical | WorkspaceRef-to-session mapping and cross-project isolation E2E |
 | Shared session lets the agent see/change user-opened pages in scope | Medium (accepted) | Decided pair-browsing trade-off (decision 15, §5.6): owner marking, approval gate, content boundaries, scope isolation; no egress-firewall claim |
-| Browser stream port is exposed or hijacked | Critical | Backend-only upstream port, loopback bind, TBAi-owned relay with Origin checks and capability auth |
+| Browser stream port is exposed or hijacked | Critical | Backend-only upstream port, loopback bind, TBAi-owned relay with the pinned Origin check and read-only scope validation |
 | Persisted browser login state vs strict network allowlist | Resolved 2026-12-17 | Persistent per-project profile chosen; no egress proxy or domain allowlist (§5.6). The controls are documented as not an egress firewall |
 | AI page content injects instructions | High | Untrusted content boundaries, policy, approvals, bounded output; explicit limitation |
 | React app preview executes untrusted project scripts | Critical | User approval, project-root process supervisor, loopback bind, privilege warning; defer until ready |
@@ -773,9 +800,9 @@ These recommendations are part of this draft but require owner approval and an A
 6. **Preview execution:** approve user-confirmed local project scripts with visible command/privilege disclosure, or defer full app preview until a sandbox exists.
 7. **Initial workbench scope:** **RESOLVED 2026-12-17** - Browser tabs + on-demand Artifact tabs in the first release; Files/Viewer, Editor and Terminal later.
 8. **Narrow-window behavior:** **RESOLVED** - collapse into drawers/overlays, float the workbench over the chat, and keep a >= 400 px chat floor. Do not force three columns at 480 px.
-9. **Agent Browser install contract:** approve the pinned version and managed-install policy produced by P0 (pinned package vs optional managed install vs bundled resource).
-10. **Browser tab identity:** approve the canonical stored tab ref from P0 evidence (CDP target id where stable vs session-local `t<N>` with restart reconciliation).
-11. **Browser relay model:** **RESOLVED 2026-12-17** - one loopback TBAi WS endpoint with an Origin check and known-scope validation; no token rotation or replay machinery.
+9. **Agent Browser install contract:** **RESOLVED 2026-12-18** - local/managed `agent-browser` binary path + a live health/diagnostic check + a visible missing-CLI/Chrome recovery UI. Bundling the ~150 MB Chrome inside the Tauri installer is deferred.
+10. **Browser tab identity:** **RESOLVED 2026-12-18** - stored/UI tabs are keyed by `targetId` (the stable 32-hex CDP target id); `t<N>` is the ephemeral CLI selector mapped from the live `tabs` list and reconciled after a daemon restart.
+11. **Browser relay model:** **RESOLVED 2026-12-17** - one loopback TBAi WS endpoint with an Origin check (`isAllowedCorsOrigin()` in `src/config/cors.ts`, reusing the packaged + loopback origin sets) and read-only scope validation; no token rotation or replay machinery.
 12. **Agent workbench control:** the tiny active-scope `focusPanel(scopeKey, target)` hook is approved - the active project's agent may surface a Browser or Artifact tab in the currently displayed workbench scope; background scopes can never hijack the screen.
 13. **Browser engine:** **RESOLVED 2026-12-17** - Agent Browser + Chromium only; Obscura, Lightpanda, Playwright MCP and Browser Use are not adopted.
 14. **Browser integration sequencing:** **RESOLVED 2026-12-17** - no full Agent Browser overhaul before the workspace foundation; harden the existing integration inside the Browser phase (session isolation, portable install, lifecycle, screenshot rendering) instead of redesigning it.
