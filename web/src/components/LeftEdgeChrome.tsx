@@ -6,6 +6,8 @@ import { isPlainEscape } from "../lib/ime";
 import { sidebarConfig } from "../config/sidebar";
 import { historyConfig } from "../config/history";
 import { useDesktopLayout } from "../features/desktop/state/desktopLayout";
+import { resolveRightPanelLayout } from "../features/right-panel/layout";
+import { useViewportWidth } from "../features/right-panel/useViewportWidth";
 
 /**
  * Top-LEFT floating corner cluster (mirrors codeg's `LeftEdgeChrome`): the
@@ -23,6 +25,11 @@ export function LeftEdgeChrome() {
   const sidebarVisible = useDesktopLayout((s) => s.sidebarVisible);
   const toggleSidebar = useDesktopLayout((s) => s.toggleSidebar);
   const setSidebar = useDesktopLayout((s) => s.setSidebar);
+  const rightPanelVisible = useDesktopLayout((s) => s.rightPanelVisible);
+  const sidebarWidth = useDesktopLayout((s) => s.sidebarWidth);
+  const rightPanelWidth = useDesktopLayout((s) => s.rightPanelWidth);
+  const narrowPriority = useDesktopLayout((s) => s.narrowPriority);
+  const windowWidth = useViewportWidth();
   const searchOpen = useDesktopLayout((s) => s.searchOpen);
   const searchInput = useDesktopLayout((s) => s.searchInput);
   const searchFocusRequest = useDesktopLayout((s) => s.searchFocusRequest);
@@ -42,6 +49,23 @@ export function LeftEdgeChrome() {
     setSearchOpen(false);
     setSearchQuery("");
   };
+
+  // EFFECTIVE, not just preferred: a floating workbench with the narrow
+  // priority transiently takes the navigator's column, so the sidebar is not
+  // on screen even while `sidebarVisible` is true. The same pure resolver the
+  // shell uses decides it; the toggle must not claim a hidden sidebar.
+  const sidebarShown =
+    sidebarVisible &&
+    !(
+      rightPanelVisible &&
+      resolveRightPanelLayout({
+        windowWidth,
+        sidebarVisible,
+        sidebarWidth,
+        rightPanelWidth,
+        narrowPriority,
+      }).collapseSidebar
+    );
 
   // Focus the input on open / shortcut request (the overlay re-renders, so
   // autoFocus alone is not enough for repeat shortcut presses).
@@ -77,10 +101,10 @@ export function LeftEdgeChrome() {
   return (
     <div className="flex h-full w-full items-center gap-1 pl-3">
       <TooltipIconButton
-        tooltip={sidebarVisible ? copy.hideSidebar : copy.showSidebar}
+        tooltip={sidebarShown ? copy.hideSidebar : copy.showSidebar}
         side="bottom"
         onClick={toggleSidebar}
-        aria-pressed={sidebarVisible}
+        aria-pressed={sidebarShown}
       >
         <PanelLeft className="size-3.5" />
       </TooltipIconButton>

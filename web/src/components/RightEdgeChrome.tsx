@@ -1,6 +1,8 @@
 import { PanelBottom, PanelRight } from "lucide-react";
 import { useDesktopLayout } from "../features/desktop/state/desktopLayout";
 import { rightPanelConfig } from "../features/right-panel/config";
+import { resolveRightPanelLayout } from "../features/right-panel/layout";
+import { useViewportWidth } from "../features/right-panel/useViewportWidth";
 import { cn } from "../lib/utils";
 
 /**
@@ -21,6 +23,25 @@ export function RightEdgeChrome() {
   const toggleStatusBar = useDesktopLayout((s) => s.toggleStatusBar);
   const rightPanelVisible = useDesktopLayout((s) => s.rightPanelVisible);
   const toggleRightPanel = useDesktopLayout((s) => s.toggleRightPanel);
+  const sidebarVisible = useDesktopLayout((s) => s.sidebarVisible);
+  const sidebarWidth = useDesktopLayout((s) => s.sidebarWidth);
+  const rightPanelWidth = useDesktopLayout((s) => s.rightPanelWidth);
+  const narrowPriority = useDesktopLayout((s) => s.narrowPriority);
+  const windowWidth = useViewportWidth();
+
+  // EFFECTIVE, not just preferred: at a narrow width the navigator can hold
+  // the priority, in which case the workbench renders nothing while
+  // `rightPanelVisible` stays true. The same pure resolver the shell and the
+  // panel use decides it; the button must not claim a pane that is not there.
+  const workbenchVisible =
+    rightPanelVisible &&
+    !resolveRightPanelLayout({
+      windowWidth,
+      sidebarVisible,
+      sidebarWidth,
+      rightPanelWidth,
+      narrowPriority,
+    }).suppressWorkbench;
 
   return (
     <div className="flex h-full items-center pr-3">
@@ -34,11 +55,11 @@ export function RightEdgeChrome() {
           onClick={toggleRightPanel}
           title={`${rightPanelConfig.copy.toggle} (${rightPanelConfig.copy.shortcut})`}
           aria-label={rightPanelConfig.copy.toggle}
-          aria-pressed={rightPanelVisible}
+          aria-pressed={workbenchVisible}
           aria-keyshortcuts="Control+Shift+B Meta+Shift+B"
           className={cn(
             "rounded p-1 transition-colors hover:bg-muted",
-            rightPanelVisible ? "text-foreground" : "text-muted-foreground",
+            workbenchVisible ? "text-foreground" : "text-muted-foreground",
           )}
         >
           <PanelRight className="h-4 w-4" />

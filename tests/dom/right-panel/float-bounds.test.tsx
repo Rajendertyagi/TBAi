@@ -94,10 +94,40 @@ function sidebar(): HTMLElement | null {
   return container.querySelector<HTMLElement>('[aria-label="Resize sidebar"]');
 }
 
-/** The sidebar header band (the drag filler's parent). */
+/** The sidebar header band (the locate-active button's parent). */
 function sidebarHeader(): HTMLElement | null {
-  const drag = sidebar()?.parentElement?.querySelector<HTMLElement>("[data-tauri-drag-region]");
-  return drag?.parentElement ?? null;
+  return (
+    container.querySelector<HTMLElement>('button[title="Locate active conversation"]')
+      ?.parentElement ?? null
+  );
+}
+
+/** The always-mounted workbench toggle in the top-right chrome cluster. */
+function workbenchToggle(): HTMLElement {
+  const button = container.querySelector<HTMLElement>('button[aria-label="Toggle workbench"]');
+  if (!button) throw new Error("workbench toggle not rendered");
+  return button;
+}
+
+/** The top-left sidebar toggle (its accessible name is the sr-only tooltip). */
+function sidebarToggle(): HTMLElement | null {
+  return (
+    [...container.querySelectorAll<HTMLElement>("button[aria-pressed]")].find((button) =>
+      button.textContent?.toLowerCase().includes("sidebar"),
+    ) ?? null
+  );
+}
+
+function click(element: HTMLElement): void {
+  act(() => element.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+}
+
+function pressShortcut(): void {
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "b", ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+  });
 }
 
 /** What the device-local layout actually persisted (the transient signal must not be here). */
@@ -284,5 +314,60 @@ describe("last action wins at a narrow viewport", () => {
     expect(sidebar()).toBeNull();
     expect(panel()).not.toBeNull();
     expect(useDesktopLayout.getState().narrowPriority).toBe("workbench");
+  });
+});
+
+describe("the workbench toggle restores a suppressed workbench in one click", () => {
+  /**
+   * The suppressed state: the workbench preference is true, but the navigator
+   * holds the narrow priority, so nothing renders. The toggle used to flip the
+   * preference off (a no-visible-effect click) and need a second click to show
+   * anything; it must instead mean "bring it back" in one click, exactly like
+   * the sidebar toggle, without writing a preference.
+   */
+  function mountSuppressed(): void {
+    useDesktopLayout.setState({
+      sidebarVisible: true,
+      rightPanelVisible: true,
+      rightPanelWidth: RIGHT_PANEL_MAX_WIDTH,
+      narrowPriority: "sidebar",
+    });
+    setWindowWidth(NARROW_WINDOW_WIDTH);
+    mountShell();
+    expect(panel()).toBeNull();
+    expect(useDesktopLayout.getState().rightPanelVisible).toBe(true);
+  }
+
+  it("restores it from the top-bar toggle without touching preferences", () => {
+    mountSuppressed();
+    // The button reports EFFECTIVE visibility, not the stored preference.
+    expect(workbenchToggle().getAttribute("aria-pressed")).toBe("false");
+    expect(sidebarToggle()!.getAttribute("aria-pressed")).toBe("true");
+
+    click(workbenchToggle());
+
+    expect(panel()).not.toBeNull();
+    expect(panel()!.getAttribute("data-floating")).toBe("true");
+    // One click: the preference stayed true; only the transient priority moved.
+    expect(useDesktopLayout.getState().rightPanelVisible).toBe(true);
+    expect(useDesktopLayout.getState().narrowPriority).toBe("workbench");
+    expect(workbenchToggle().getAttribute("aria-pressed")).toBe("true");
+    // The navigator now yields for this frame; its toggle says so too.
+    expect(sidebar()).toBeNull();
+    expect(sidebarToggle()!.getAttribute("aria-pressed")).toBe("false");
+    // Persisted preferences are unchanged - the priority is session-only.
+    expect(persistedLayout().rightPanelVisible).toBe(true);
+    expect(persistedLayout().narrowPriority).toBeUndefined();
+  });
+
+  it("restores it with one Ctrl+Shift+B press", () => {
+    mountSuppressed();
+
+    pressShortcut();
+
+    expect(panel()).not.toBeNull();
+    expect(useDesktopLayout.getState().rightPanelVisible).toBe(true);
+    expect(useDesktopLayout.getState().narrowPriority).toBe("workbench");
+    expect(persistedLayout().rightPanelVisible).toBe(true);
   });
 });

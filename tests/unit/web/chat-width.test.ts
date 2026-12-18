@@ -54,10 +54,23 @@ describe("migratePersisted carries only the device-local layout fields", () => {
     });
     expect(migrated).toEqual({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      rightPanelVisible: true,
+      rightPanelVisible: false,
       rightPanelTab: "preview",
       rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     });
+  });
+
+  it("resolves a null or corrupt payload to the closed workbench default", () => {
+    // The workbench is closed by default on a fresh launch, so an unreadable
+    // payload must not open it either - an upgrade is not an invitation.
+    for (const bad of [null, undefined, "nope", 42]) {
+      expect(migratePersisted(bad).rightPanelVisible).toBe(false);
+    }
+  });
+
+  it("resolves a payload without the visibility field to the closed default", () => {
+    // A v2 payload predates the field; the default must match defaultState().
+    expect(migratePersisted({ sidebarWidth: 300 }).rightPanelVisible).toBe(false);
   });
 
   it("preserves valid persisted values", () => {
@@ -73,6 +86,10 @@ describe("migratePersisted carries only the device-local layout fields", () => {
     expect(migrated.rightPanelWidth).toBe(600);
   });
 
+  it("preserves a persisted open workbench", () => {
+    expect(migratePersisted({ rightPanelVisible: true }).rightPanelVisible).toBe(true);
+  });
+
   it("clamps invalid widths", () => {
     expect(migratePersisted({ sidebarWidth: 99999 }).sidebarWidth).toBeLessThanOrEqual(480);
     expect(migratePersisted({ sidebarWidth: -1 }).sidebarWidth).toBeGreaterThanOrEqual(180);
@@ -82,7 +99,7 @@ describe("migratePersisted carries only the device-local layout fields", () => {
 
   it("rejects an unknown right-panel tab and a non-boolean visibility", () => {
     expect(migratePersisted({ rightPanelTab: "files" }).rightPanelTab).toBe("preview");
-    expect(migratePersisted({ rightPanelVisible: "yes" }).rightPanelVisible).toBe(true);
+    expect(migratePersisted({ rightPanelVisible: "yes" }).rightPanelVisible).toBe(false);
   });
 
   it("survives a corrupt payload", () => {

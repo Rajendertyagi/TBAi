@@ -177,11 +177,17 @@
 
   /* Chrome geometry. These are FIRST-PAINT FALLBACKS only: `syncChromeVars`
      (web/src/lib/chrome-vars.ts) is authoritative after mount. The numbers
-     mirror RIGHT_PANEL_DEFAULT_WIDTH / SIDEBAR_DEFAULT_WIDTH in
+     mirror RIGHT_PANEL_DEFAULT_WIDTH / SIDEBAR_DEFAULT_WIDTH /
+     TITLE_BAR_HEIGHT / LEFT_CHROME_CLUSTER / RIGHT_CHROME_CLUSTER in
      web/src/lib/window-chrome.ts, and tests/unit/web/prepaint-chrome-defaults.test.ts
-     pins both halves so they cannot drift apart. */
+     pins both halves so they cannot drift apart. The top-bar values matter
+     before mount: `--title-bar-height` sizes the bar itself, so an undefined
+     variable would collapse it on the first paint. */
   --right-panel-width: 420px;
   --sidebar-width: 224px;
+  --title-bar-height: 40px;
+  --left-chrome-width: 80px;
+  --right-chrome-reserve: 64px;
 
   color-scheme: light;
 

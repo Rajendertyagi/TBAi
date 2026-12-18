@@ -6,8 +6,10 @@ const HEADER_BUTTON_CLASS =
   "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
 /**
- * The sidebar's fixed `h-10` header (codeg geometry): a window-drag filler
- * plus locate-active, expand/collapse-all, and the view-options menu.
+ * The sidebar's fixed `h-10` header (codeg geometry): a spacer that pushes the
+ * controls right, plus locate-active, expand/collapse-all, and the view-options
+ * menu. The full-width top bar owns the window's top edge, so this band is not
+ * a drag region.
  */
 export function SidebarHeader({
   listRef,
@@ -27,8 +29,9 @@ export function SidebarHeader({
 
   return (
     <div className="flex h-[var(--title-bar-height)] shrink-0 items-center gap-0.5 border-b border-sidebar-border py-0 pr-2">
-      {/* Draggable filler — the header is the window's top edge here. */}
-      <div data-tauri-drag-region className="h-full min-w-0 flex-1" />
+      {/* Spacer: pushes the controls to the right edge. Not a drag region -
+          the full-width top bar above owns the window's top edge. */}
+      <div className="h-full min-w-0 flex-1" />
       <button
         type="button"
         onClick={scrollToActive}

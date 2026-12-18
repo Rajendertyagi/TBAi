@@ -168,7 +168,7 @@ export function migratePersisted(persisted: unknown): PersistedLayoutLocal {
   if (typeof persisted !== "object" || persisted === null) {
     return {
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      rightPanelVisible: true,
+      rightPanelVisible: false,
       rightPanelTab: "preview",
       rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     };
@@ -179,7 +179,7 @@ export function migratePersisted(persisted: unknown): PersistedLayoutLocal {
       typeof p.sidebarWidth === "number" && Number.isFinite(p.sidebarWidth)
         ? clamp(p.sidebarWidth, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
         : SIDEBAR_DEFAULT_WIDTH,
-    rightPanelVisible: typeof p.rightPanelVisible === "boolean" ? p.rightPanelVisible : true,
+    rightPanelVisible: typeof p.rightPanelVisible === "boolean" ? p.rightPanelVisible : false,
     rightPanelTab: isRightPanelTab(p.rightPanelTab) ? p.rightPanelTab : "preview",
     rightPanelWidth:
       typeof p.rightPanelWidth === "number" && Number.isFinite(p.rightPanelWidth)
@@ -210,6 +210,32 @@ function sidebarIsTransientlyCollapsed(
     rightPanelWidth: s.rightPanelWidth,
     narrowPriority: s.narrowPriority,
   }).collapseSidebar;
+}
+
+/**
+ * True when the workbench currently renders nothing even though its persisted
+ * visibility is true - the navigator holds the narrow priority. The workbench
+ * toggle must then mean "bring it back", not "hide the preference that is
+ * already true".
+ *
+ * Mirrors `sidebarIsTransientlyCollapsed`: reads the live viewport because the
+ * contest only exists at narrow widths; without a window (unit tests) nothing
+ * is ever transiently suppressed.
+ */
+function rightPanelIsTransientlySuppressed(
+  s: Pick<
+    DesktopLayoutState,
+    "sidebarVisible" | "sidebarWidth" | "rightPanelVisible" | "rightPanelWidth" | "narrowPriority"
+  >,
+): boolean {
+  if (typeof window === "undefined") return false;
+  return resolveRightPanelLayout({
+    windowWidth: window.innerWidth,
+    sidebarVisible: s.sidebarVisible,
+    sidebarWidth: s.sidebarWidth,
+    rightPanelWidth: s.rightPanelWidth,
+    narrowPriority: s.narrowPriority,
+  }).suppressWorkbench;
 }
 
 export const useDesktopLayout = create<DesktopLayoutState>()(
@@ -252,6 +278,13 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
       // Hiding it writes no priority. Both stay UI-only.
       toggleRightPanel: () =>
         set((s) => {
+          // Narrow + floating: the navigator may hold the priority, so the
+          // workbench renders nothing while its preference stays true. One
+          // click restores it by switching the priority - no preference is
+          // written, and it is not a second toggle. Mirrors toggleSidebar.
+          if (s.rightPanelVisible && rightPanelIsTransientlySuppressed(s)) {
+            return { narrowPriority: "workbench" };
+          }
           const rightPanelVisible = !s.rightPanelVisible;
           return rightPanelVisible
             ? { rightPanelVisible, narrowPriority: "workbench" }
