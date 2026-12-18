@@ -35,8 +35,9 @@ describe("buildRehypePlugins", () => {
     // No origin key at all: this is what keeps DOM-less imports working.
     expect("defaultOrigin" in options).toBe(false);
     expect(options.allowDataImages).toBe(false);
-    expect(options.allowedProtocols).toEqual(["https", "mailto"]);
-    // The D6 link posture is unchanged (our `a` owns routing).
+    expect(options.allowedProtocols).toEqual(["http", "https", "mailto"]);
+    // The D6 link posture is unchanged (our `a` owns routing; http was added
+    // so local dev-server links survive to that router).
     expect(options.allowedLinkPrefixes).toEqual(["*"]);
   });
 

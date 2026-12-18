@@ -16,7 +16,8 @@ import { RIGHT_PANEL_DEFAULT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from "@web/lib/windo
 /**
  * Guards for the chat-width preference and local desktop layout persistence.
  * Shared desktop fields are SQLite-authoritative; only the sidebar and
- * workbench geometry (widths, visibility, active tab) persists locally.
+ * workbench geometry (widths and visibility) persists locally - per-scope
+ * workbench tabs live in `rightPanelStore`, not here.
  */
 
 describe("chat width settings", () => {
@@ -55,7 +56,6 @@ describe("migratePersisted carries only the device-local layout fields", () => {
     expect(migrated).toEqual({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
       rightPanelVisible: false,
-      rightPanelTab: "preview",
       rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     });
   });
@@ -77,12 +77,10 @@ describe("migratePersisted carries only the device-local layout fields", () => {
     const migrated = migratePersisted({
       sidebarWidth: 300,
       rightPanelVisible: false,
-      rightPanelTab: "browser",
       rightPanelWidth: 600,
     });
     expect(migrated.sidebarWidth).toBe(300);
     expect(migrated.rightPanelVisible).toBe(false);
-    expect(migrated.rightPanelTab).toBe("browser");
     expect(migrated.rightPanelWidth).toBe(600);
   });
 
@@ -97,9 +95,26 @@ describe("migratePersisted carries only the device-local layout fields", () => {
     expect(migratePersisted({ rightPanelWidth: -1 }).rightPanelWidth).toBe(340);
   });
 
-  it("rejects an unknown right-panel tab and a non-boolean visibility", () => {
-    expect(migratePersisted({ rightPanelTab: "files" }).rightPanelTab).toBe("preview");
+  it("rejects a non-boolean visibility", () => {
     expect(migratePersisted({ rightPanelVisible: "yes" }).rightPanelVisible).toBe(false);
+  });
+
+  it("drops the retired rightPanelTab from a v3 payload (v3 -> v4)", () => {
+    // v3 persisted a scaffold tab switcher; v4 owns tabs per scope in
+    // rightPanelStore, so the field must not survive the migration.
+    const v3 = {
+      sidebarWidth: 300,
+      rightPanelVisible: true,
+      rightPanelTab: "browser",
+      rightPanelWidth: 600,
+    };
+    const migrated = migratePersisted(v3);
+    expect(migrated).toEqual({
+      sidebarWidth: 300,
+      rightPanelVisible: true,
+      rightPanelWidth: 600,
+    });
+    expect("rightPanelTab" in migrated).toBe(false);
   });
 
   it("survives a corrupt payload", () => {

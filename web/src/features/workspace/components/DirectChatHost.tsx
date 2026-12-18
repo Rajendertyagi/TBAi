@@ -4,6 +4,7 @@ import { threadListAdapter } from "../../../app/adapter";
 import { useAppChatRuntime } from "../../../runtime";
 import { ChatWindow } from "../../../components/ChatWindow";
 import { ChatHeader } from "../../chat/components/ChatHeader";
+import { OriginatingConversationProvider } from "../../chat/context/originatingConversation";
 import { createDirectAuiConfig, DirectDataUIs, DirectHostProvider } from "./directHost";
 
 // Stable identity: a fresh closure each render can cause needless runtime
@@ -57,7 +58,12 @@ function DirectChatInner({ threadId, isDraft }: { threadId: string; isDraft: boo
           <ChatHeader threadId={threadId} />
         </div>
         <div className="min-h-0 flex-1">
-          <ChatWindow isDraft={isDraft} />
+          {/* Message-originating identity: a link clicked in THIS host targets
+              this chat's workbench scope, never whichever chat is active. A
+              draft has no conversation id yet. */}
+          <OriginatingConversationProvider conversationId={isDraft ? null : threadId}>
+            <ChatWindow isDraft={isDraft} />
+          </OriginatingConversationProvider>
         </div>
       </div>
     </AssistantRuntimeProvider>

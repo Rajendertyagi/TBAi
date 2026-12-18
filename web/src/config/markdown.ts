@@ -169,7 +169,8 @@ export function normalizeImageHosts(hosts: readonly string[]): string[] {
  *
  * Passing `rehypePlugins` REPLACES Streamdown's defaults, so every native step
  * is kept explicitly and only `harden`'s policy is narrowed:
- * - protocols: https/mailto (links are click-routed by our `a` anyway);
+ * - protocols: http/https/mailto (http is required so local dev-server links
+ *   such as `http://localhost:5173` survive to the click router);
  * - no data images;
  * - images only from `hosts`, never the `"*"` default.
  *
@@ -206,7 +207,7 @@ export function buildRehypePlugins(
       {
         ...hardenOptions,
         allowDataImages: false,
-        allowedProtocols: ["https", "mailto"],
+        allowedProtocols: ["http", "https", "mailto"],
         allowedImagePrefixes,
         ...(origin !== null && allowedImagePrefixes.length > 0 ? { defaultOrigin: origin } : {}),
       },

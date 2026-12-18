@@ -55,6 +55,10 @@ const { useRightPanelShortcut } = await import(
   "@web/features/right-panel/state/useRightPanelShortcut.ts"
 );
 const { useDesktopLayout } = await import("@web/features/desktop/state/desktopLayout.ts");
+const { useRightPanelStore } = await import("@web/features/right-panel/state/rightPanelStore.ts");
+const { openWorkbenchContent } = await import(
+  "@web/features/right-panel/state/workbenchContent.ts"
+);
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { useFoldersStore } = await import("@web/features/folders/state/foldersStore.ts");
 const { PROBE_RETRY_DELAYS_MS } = await import(
@@ -134,9 +138,9 @@ beforeEach(() => {
   useDesktopLayout.setState({
     sidebarVisible: true,
     rightPanelVisible: true,
-    rightPanelTab: "preview",
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
   });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
   useChatTabsStore.setState({
     localActiveKey: undefined,
     hasLocalDraft: false,
@@ -153,46 +157,61 @@ afterEach(() => {
 });
 
 describe("the workbench renders and hides", () => {
-  it("renders the workbench with Preview active by default", () => {
+  it("renders the workbench with an empty unified tab strip by default", () => {
     mount();
     const aside = panel();
     expect(aside).not.toBeNull();
     expect(aside!.getAttribute("aria-label")).toBe("Workbench");
-    expect(container.querySelector('[data-testid="right-panel-preview"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="right-panel-empty"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="right-panel-browser"]')).toBeNull();
-
-    const tabs = [...container.querySelectorAll('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent)).toEqual(["Preview", "Browser"]);
-    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-    expect(tabs[1]!.getAttribute("aria-selected")).toBe("false");
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    // One tab strip owner: the workbench's own, never a second chat strip.
+    expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
   });
 
-  it("switches tabs through the store and unmounts the inactive surface", () => {
+  it("opens a Browser tab from the empty state and persists it under the chat scope", async () => {
+    nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
     mount();
-    const browserTab = container.querySelector<HTMLElement>("#right-panel-tab-browser")!;
-    act(() => browserTab.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await settle();
 
-    expect(useDesktopLayout.getState().rightPanelTab).toBe("browser");
+    const open = container.querySelector<HTMLButtonElement>(
+      '[data-testid="right-panel-empty"] button',
+    )!;
+    expect(open.disabled).toBe(false);
+    act(() => open.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+
     expect(container.querySelector('[data-testid="right-panel-browser"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="right-panel-preview"]')).toBeNull();
-    expect(container.querySelector("#right-panel-tab-browser")!.getAttribute("aria-selected")).toBe(
-      "true",
-    );
-
-    // Device-local persistence: the choice survives a reload of the store.
-    const persisted = JSON.parse(localStorage.getItem("tbai:desktopLayout") ?? "{}") as {
-      state?: { rightPanelTab?: string };
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    // Device-local persistence of the per-scope model, under its own key.
+    const persisted = JSON.parse(localStorage.getItem("tbai:rightPanelStore") ?? "{}") as {
+      state?: { scopes?: Record<string, unknown> };
     };
-    expect(persisted.state?.rightPanelTab).toBe("browser");
+    expect(Object.keys(persisted.state?.scopes ?? {})).toEqual(["conversation:conv-1"]);
+    // The retired scaffold field is not persisted by desktopLayout anymore.
+    const desktop = JSON.parse(localStorage.getItem("tbai:desktopLayout") ?? "{}") as {
+      state?: Record<string, unknown>;
+    };
+    expect(desktop.state).not.toBeUndefined();
+    expect(desktop.state?.rightPanelTab).toBeUndefined();
   });
 
-  it("moves between tabs with the arrow keys", () => {
+  it("moves between tabs with the arrow keys", async () => {
+    nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+    const scope = { kind: "conversation", conversationId: "conv-1" } as const;
+    openWorkbenchContent(scope, { kind: "browser", url: "https://a.example/" });
+    openWorkbenchContent(scope, { kind: "browser", url: "https://b.example/" });
     mount();
-    const previewTab = container.querySelector<HTMLElement>("#right-panel-tab-preview")!;
-    act(() => {
-      previewTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    });
-    expect(useDesktopLayout.getState().rightPanelTab).toBe("browser");
+    await settle();
+
+    const tablist = container.querySelector<HTMLElement>('[role="tablist"]')!;
+    act(() =>
+      tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })),
+    );
+    const bucket = useRightPanelStore.getState().scopes["conversation:conv-1"];
+    const active = bucket?.tabs.find((tab) => tab.id === bucket.activeTabId);
+    expect(active?.kind === "browser" ? active.url : null).toBe("https://a.example/");
   });
 });
 
@@ -318,13 +337,13 @@ describe("the scope pill reads the active conversation's project", () => {
     expect(scopePill()?.textContent).toBe("Payments");
   });
 
-  it("reads Global for a simple chat", async () => {
+  it("reads Chat for a simple chat - never Global", async () => {
     nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
     useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
     mount();
     await settle();
 
-    expect(scopePill()?.textContent).toBe("Global");
+    expect(scopePill()?.textContent).toBe("Chat");
   });
 
   it("never reads Global while the probe for the active conversation is pending", async () => {
@@ -367,10 +386,14 @@ describe("the scope pill reads the active conversation's project", () => {
     expect(scopePill()?.textContent).toBe("Project A");
   });
 
-  it("reads Global with no active conversation or a draft", async () => {
+  it("reads the neutral no-chat label with no active conversation or a draft", async () => {
     mount();
     await settle();
-    expect(scopePill()?.textContent).toBe("Global");
+    expect(scopePill()?.textContent).toBe("No chat");
+
+    act(() => useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: "chat:new" }));
+    await settle();
+    expect(scopePill()?.textContent).toBe("No chat");
   });
 });
 
@@ -386,14 +409,14 @@ describe("an undetermined probe is never treated as Global", () => {
     expect(scopePill()?.textContent).not.toBe("Global");
   });
 
-  it("resolves Global only for a confirmed gone conversation", async () => {
+  it("resolves the neutral label only for a confirmed gone conversation", async () => {
     nextProbe = { status: "gone", data: null };
     useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
     mount();
     await settle();
 
     expect(scopePill()?.getAttribute("data-scope-pending")).toBeNull();
-    expect(scopePill()?.textContent).toBe("Global");
+    expect(scopePill()?.textContent).toBe("No chat");
     // A confirmed answer ends the chain: no retry is scheduled.
     expect(probeCalls).toEqual(["conv-1"]);
   });
@@ -452,7 +475,7 @@ describe("an undetermined probe is never treated as Global", () => {
 
       expect(probeCalls).toHaveLength(2);
       expect(scopePill()?.getAttribute("data-scope-pending")).toBeNull();
-      expect(scopePill()?.textContent).toBe("Global");
+      expect(scopePill()?.textContent).toBe("Chat");
     } finally {
       jest.useRealTimers();
     }
@@ -470,7 +493,7 @@ describe("an undetermined probe is never treated as Global", () => {
     nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
     act(() => useChatTabsStore.setState({ localActiveKey: "chat:conv-2" }));
     await settle();
-    expect(scopePill()?.textContent).toBe("Global");
+    expect(scopePill()?.textContent).toBe("Chat");
 
     // The old conversation's probe finally answers with a project. It belongs
     // to a ref that is no longer active: it must not disturb this pill.
@@ -484,7 +507,90 @@ describe("an undetermined probe is never treated as Global", () => {
     await settle();
 
     expect(scopePill()?.getAttribute("data-scope-pending")).toBeNull();
-    expect(scopePill()?.textContent).toBe("Global");
+    expect(scopePill()?.textContent).toBe("Chat");
+  });
+});
+
+describe("pin vs follow", () => {
+  it("pins the displayed scope and returns to following the active chat", async () => {
+    nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+    mount();
+    await settle();
+
+    const pin = container.querySelector<HTMLElement>('[data-testid="right-panel-pin"]')!;
+    expect(pin.getAttribute("aria-pressed")).toBe("false");
+
+    act(() => pin.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
+      kind: "conversation",
+      conversationId: "conv-1",
+    });
+    expect(
+      container
+        .querySelector('[data-testid="right-panel-scope-group"]')!
+        .getAttribute("data-scope-pinned"),
+    ).toBe("true");
+    expect(pin.getAttribute("aria-pressed")).toBe("true");
+
+    // Switching the active chat does not retarget the pin.
+    act(() => useChatTabsStore.setState({ localActiveKey: "chat:conv-2" }));
+    await settle();
+    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
+      kind: "conversation",
+      conversationId: "conv-1",
+    });
+
+    act(() => pin.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
+    expect(pin.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("clears a stale project pin once the folder registry confirms the list", async () => {
+    useRightPanelStore.setState({
+      pinnedScopeRef: { kind: "project", folderId: "folder-gone" },
+    });
+    useFoldersStore.setState({ foldersLoaded: true, folders: [] });
+    mount();
+    await settle();
+
+    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
+  });
+
+  it("keeps a project pin while the folder list is unloaded or still contains it", async () => {
+    useRightPanelStore.setState({
+      pinnedScopeRef: { kind: "project", folderId: "folder-1" },
+    });
+    useFoldersStore.setState({ foldersLoaded: false, folders: [] });
+    mount();
+    await settle();
+    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
+      kind: "project",
+      folderId: "folder-1",
+    });
+
+    useFoldersStore.setState({
+      foldersLoaded: true,
+      folders: [
+        {
+          id: "folder-1",
+          name: "Project A",
+          alias: null,
+          path: "D:/Temp/project-a",
+          color: "#ef4444",
+          isOpen: true,
+          sortOrder: 0,
+          kind: "regular",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+    await settle();
+    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
+      kind: "project",
+      folderId: "folder-1",
+    });
   });
 });
 
@@ -541,7 +647,7 @@ describe("the workbench is not a second thread surface", () => {
   it("renders no chat tab strip, thread rows or workspace surfaces", () => {
     mount();
     expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
-    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
     expect(container.querySelector('[data-testid="workspace-surface"]')).toBeNull();
     expect(container.querySelector('[data-testid="route-surface"]')).toBeNull();
     expect(container.querySelector("[data-thread-row]")).toBeNull();

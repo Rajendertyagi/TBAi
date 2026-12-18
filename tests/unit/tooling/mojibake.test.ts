@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { REPO_ROOT } from "../../helpers/repo-root";
 
@@ -46,13 +48,40 @@ function trackedTextFiles(): string[] {
     .filter((file) => file !== "" && TEXT_EXTENSIONS.has(path.extname(file).toLowerCase()));
 }
 
+/**
+ * Scans repository-relative text files for mojibake under `root`, returning
+ * the offenders. A tracked path can be absent from the working tree (an
+ * uncommitted deletion): it has no bytes to scan and is skipped, while every
+ * file that does exist is still checked.
+ */
+async function findMojibakeOffenders(files: string[], root: string): Promise<string[]> {
+  const offenders: string[] = [];
+  for (const file of files) {
+    const source = Bun.file(path.join(root, file));
+    if (!(await source.exists())) continue;
+    if (MOJIBAKE.test(await source.text())) offenders.push(file);
+  }
+  return offenders;
+}
+
 describe("no double-encoded utf-8", () => {
   it("finds no mojibake in tracked text files", async () => {
-    const offenders: string[] = [];
-    for (const file of trackedTextFiles()) {
-      const text = await Bun.file(path.join(REPO_ROOT, file)).text();
-      if (MOJIBAKE.test(text)) offenders.push(file);
+    expect(await findMojibakeOffenders(trackedTextFiles(), REPO_ROOT)).toEqual([]);
+  });
+
+  it("flags a double-encoded sample and tolerates a tracked path deleted from disk", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "tbai-mojibake-"));
+    try {
+      writeFileSync(path.join(root, "clean.ts"), 'const dash = "\u2014";\n');
+      writeFileSync(path.join(root, "mojibake.ts"), 'const dash = "\u00E2\u20AC\u201D";\n');
+      // "deleted.ts" stands for a tracked file with an uncommitted deletion.
+      const offenders = await findMojibakeOffenders(
+        ["clean.ts", "deleted.ts", "mojibake.ts"],
+        root,
+      );
+      expect(offenders).toEqual(["mojibake.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(offenders).toEqual([]);
   });
 });

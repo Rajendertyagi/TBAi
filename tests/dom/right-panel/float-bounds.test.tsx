@@ -143,7 +143,6 @@ beforeEach(() => {
   useDesktopLayout.setState({
     sidebarVisible: true,
     rightPanelVisible: true,
-    rightPanelTab: "preview",
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     narrowPriority: "workbench",
   });

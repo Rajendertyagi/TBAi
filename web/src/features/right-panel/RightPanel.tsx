@@ -1,13 +1,27 @@
 import type { CSSProperties } from "react";
+import { Layers } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { rightPanelConfig } from "./config";
 import { useDesktopLayout } from "../desktop/state/desktopLayout";
 import { resolveRightPanelLayout } from "./layout";
 import { useViewportWidth } from "./useViewportWidth";
-import { RightPanelChrome } from "./components/RightPanelChrome";
+import {
+  RIGHT_PANEL_TABPANEL_ID,
+  RightPanelChrome,
+  rightPanelTabDomId,
+} from "./components/RightPanelChrome";
 import { RightPanelResizeHandle } from "./components/RightPanelResizeHandle";
-import { PreviewSurface } from "./components/PreviewSurface";
 import { BrowserSurface } from "./components/BrowserSurface";
+import { ArtifactSurface } from "./components/ArtifactSurface";
+import { useRightPanelStore } from "./state/rightPanelStore";
+import {
+  scopeKeyOf,
+  scopeRefOf,
+  useDisplayedWorkbenchScope,
+  useWorkbenchScopePruning,
+  type ActiveWorkbenchScope,
+} from "./state/useActiveWorkbenchScope";
+import { openWorkbenchContent } from "./state/workbenchContent";
 
 /**
  * Hoisted right workbench - a flex sibling of `<main>` in `AppShell`, never
@@ -26,17 +40,53 @@ import { BrowserSurface } from "./components/BrowserSurface";
  * suppresses the workbench - neither writes a persisted preference.
  */
 export function RightPanel() {
+  // Confirmed-only project pruning runs even while the panel is hidden: it is
+  // driven by the folder registry's authoritative list, never by visibility.
+  useWorkbenchScopePruning();
   const visible = useDesktopLayout((s) => s.rightPanelVisible);
   return visible ? <RightPanelPane /> : null;
 }
 
+/** Empty state for a scope with no tabs: offers the first Browser tab. */
+function EmptyWorkbench({ scope }: { scope: ActiveWorkbenchScope }) {
+  const scopeRef = scopeRefOf(scope);
+  return (
+    <div
+      data-testid="right-panel-empty"
+      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center"
+    >
+      <Layers aria-hidden="true" className="size-6 text-muted-foreground/60" />
+      <h2 className="text-sm font-medium text-foreground">{rightPanelConfig.copy.emptyTitle}</h2>
+      <p className="max-w-60 text-xs text-muted-foreground">
+        {rightPanelConfig.copy.emptyDescription}
+      </p>
+      <button
+        type="button"
+        disabled={!scopeRef}
+        onClick={() => {
+          if (scopeRef) openWorkbenchContent(scopeRef, { kind: "browser", url: "" });
+        }}
+        className="rounded-md border border-border/60 bg-background px-3 py-1 text-xs text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40"
+      >
+        {rightPanelConfig.copy.openNewTab}
+      </button>
+    </div>
+  );
+}
+
 function RightPanelPane() {
   const rightPanelWidth = useDesktopLayout((s) => s.rightPanelWidth);
-  const rightPanelTab = useDesktopLayout((s) => s.rightPanelTab);
   const sidebarVisible = useDesktopLayout((s) => s.sidebarVisible);
   const sidebarWidth = useDesktopLayout((s) => s.sidebarWidth);
   const narrowPriority = useDesktopLayout((s) => s.narrowPriority);
   const windowWidth = useViewportWidth();
+
+  const { scope, pinned } = useDisplayedWorkbenchScope();
+  const scopeKey = scopeKeyOf(scope);
+  const bucket = useRightPanelStore((s) => (scopeKey ? s.scopes[scopeKey] : undefined));
+  const activeTab = bucket
+    ? (bucket.tabs.find((tab) => tab.id === bucket.activeTabId) ?? bucket.tabs[0])
+    : undefined;
 
   const layout = resolveRightPanelLayout({
     windowWidth,
@@ -56,6 +106,25 @@ function RightPanelPane() {
   // touched.
   if (layout.suppressWorkbench) return null;
 
+  const surface =
+    activeTab?.kind === "browser" ? (
+      <BrowserSurface tab={activeTab} />
+    ) : activeTab?.kind === "artifact" ? (
+      <ArtifactSurface tab={activeTab} />
+    ) : (
+      <EmptyWorkbench scope={scope} />
+    );
+
+  // APG Tabs: the active content is the tabpanel the tab strip controls. The
+  // empty state has no tab to label it, so it stays a plain region.
+  const tabPanelProps = activeTab
+    ? {
+        role: "tabpanel" as const,
+        id: RIGHT_PANEL_TABPANEL_ID,
+        "aria-labelledby": rightPanelTabDomId(activeTab.id),
+      }
+    : {};
+
   return (
     <aside
       data-testid="right-panel"
@@ -68,9 +137,9 @@ function RightPanelPane() {
       )}
     >
       <RightPanelResizeHandle />
-      <RightPanelChrome />
-      <div className="flex min-h-0 flex-1 flex-col">
-        {rightPanelTab === "preview" ? <PreviewSurface /> : <BrowserSurface />}
+      <RightPanelChrome scope={scope} pinned={pinned} />
+      <div className="flex min-h-0 flex-1 flex-col" {...tabPanelProps}>
+        {surface}
       </div>
     </aside>
   );

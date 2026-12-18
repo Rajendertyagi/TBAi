@@ -26,6 +26,7 @@ import memoriesApp from "./memories";
 import quickMessagesApp from "./quick-messages";
 import workspaceApp from "./workspace";
 import foldersApp from "./folders";
+import workbenchApp from "./workbench";
 import opencodeApp from "./opencode";
 import serverApp from "./server";
 import preferencesApp from "./preferences";
@@ -200,6 +201,10 @@ app.route("/api/server", serverApp);
 
 // Shared workspace preferences (authoritative snapshot + CAS mutations).
 app.route("/api/preferences", preferencesApp);
+
+// Workbench scope resolution (project-aware workspace identity; read-only,
+// never returns an absolute path to the renderer).
+app.route("/api/workbench", workbenchApp);
 
 // Error handler — classify once for safe structured fields and user copy.
 // Raw exception text never crosses either boundary.

@@ -155,6 +155,32 @@ const identifierSchema = z.string().min(1).max(200);
 export const openCodeSessionIdSchema = identifierSchema;
 
 /**
+ * `WorkspaceRef` at the Hono boundary: a workspace named by IDENTITY only.
+ *
+ * The type itself is shared with the frontend (`src/shared/workspaceRef.ts`);
+ * this schema is the wire contract. Both variants are strict, so an unknown
+ * key (a client-supplied `path`, a stray id from the other variant) is a 400
+ * rather than silently stripped - a scope is never widened by extra input.
+ */
+export const workspaceRefSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("project"), folderId: identifierSchema }).strict(),
+  z.object({ kind: z.literal("conversation"), conversationId: identifierSchema }).strict(),
+]);
+export type WorkspaceRefPayload = z.infer<typeof workspaceRefSchema>;
+
+/** `GET /api/workbench/scope` query - the conversation whose scope to resolve. */
+export const workbenchScopeQuerySchema = z.object({
+  conversationId: identifierSchema,
+});
+export type WorkbenchScopeQuery = z.infer<typeof workbenchScopeQuerySchema>;
+
+/** `POST /api/workbench/root` body - the ref whose root to resolve server-side. */
+export const workbenchRootBodySchema = z.object({
+  ref: workspaceRefSchema,
+});
+export type WorkbenchRootBody = z.infer<typeof workbenchRootBodySchema>;
+
+/**
  * `POST /api/opencode/session/activity` body. The pair is checked against the
  * conversation row before any OpenCode request, so a caller cannot probe a
  * session it does not own.

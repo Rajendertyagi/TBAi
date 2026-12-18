@@ -1,0 +1,413 @@
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import type { WorkspaceRef } from "@shared/workspaceRef";
+import {
+  normalizeBrowserUrl,
+  parseWorkspaceRef,
+  parseWorkspaceRefKey,
+  workspaceRefKey,
+} from "./scopeRef";
+
+/**
+ * The right workbench's own tab/scope model - UI state only.
+ *
+ * Ownership: one bucket per `WorkspaceRef` (`project:<folderId>` or
+ * `conversation:<id>`), never per chat tab and never per Dockview panel. Two
+ * chats in one registered project therefore share a bucket; every simple chat
+ * has its own. `desktopLayout` owns only the panel's visibility and width: a
+ * corrupt payload here resets THIS store and never touches that one.
+ *
+ * Persistence is versioned and device-local, and hydration is strict: unknown
+ * scope keys, malformed tabs and dangling active-tab ids are dropped rather
+ * than reinterpreted. Pruning of stale scopes happens only after CONFIRMED
+ * server answers (see `pruneProjectScopes` / `pruneConversationScope`), never
+ * during hydration.
+ */
+
+/** Stable identity of one artifact popped out of a chat message. */
+export interface ArtifactRef {
+  conversationId: string;
+  messageId: string;
+  partId: string;
+}
+
+/** Visual/Code view for the selected artifact. */
+export type ArtifactView = "visual" | "code";
+
+/** A Browser tab record. `agentBrowserTabRef` is filled by P3 (Agent Browser). */
+export interface BrowserTabRecord {
+  /** `workbench:<uuid>` - this store's own id, never a Dockview/chat id. */
+  id: string;
+  kind: "browser";
+  /** http(s) URL, or "" for a blank new tab. */
+  url: string;
+  title?: string;
+  agentBrowserTabRef?: string;
+}
+
+/** An Artifact tab, bound to one message part of one conversation. */
+export interface ArtifactTabRecord {
+  /** `artifact:<conversationId>/<messageId>/<partId>` (encoded). */
+  id: string;
+  kind: "artifact";
+  artifactRef: ArtifactRef;
+  title?: string;
+}
+
+export type WorkbenchTab = BrowserTabRecord | ArtifactTabRecord;
+
+export interface ScopeBucket {
+  tabs: WorkbenchTab[];
+  activeTabId: string | null;
+}
+
+export interface BrowserTabInput {
+  url: string;
+  title?: string;
+  /** Agent Browser's native tab ref (P3); focuses an existing record when set. */
+  agentBrowserTabRef?: string;
+  /** Explicit new instance: skip the same-URL reuse. */
+  newTab?: boolean;
+}
+
+export interface RightPanelState {
+  /** Open tabs per scope key. A scope absent from here has no tabs. */
+  scopes: Record<string, ScopeBucket>;
+  /** Explicit pin, or null for Follow active chat. */
+  pinnedScopeRef: WorkspaceRef | null;
+  artifactView: ArtifactView;
+
+  /**
+   * Open/focus a Browser tab in `scope`; returns its tab id, or null when a
+   * non-empty URL is not a valid http(s) URL (a blank tab is always allowed).
+   */
+  openBrowserTab: (scope: WorkspaceRef, input: BrowserTabInput) => string | null;
+  /** Open/focus an Artifact tab in `scope`; returns its tab id. */
+  openArtifactTab: (scope: WorkspaceRef, ref: ArtifactRef, title?: string) => string;
+  /** Activate an existing tab; a no-op for an unknown id. */
+  activateTab: (scope: WorkspaceRef, tabId: string) => void;
+  /** Close one tab; the neighbour becomes active when it was the active one. */
+  closeTab: (scope: WorkspaceRef, tabId: string) => void;
+  setArtifactView: (view: ArtifactView) => void;
+  pinScope: (ref: WorkspaceRef) => void;
+  unpinScope: () => void;
+  /**
+   * CONFIRMED-ONLY pruning: call after the folder registry has loaded an
+   * authoritative list. Removes project scopes absent from `confirmedFolderIds`
+   * and clears a pin that points at one of them. Never call on a failed load.
+   */
+  pruneProjectScopes: (confirmedFolderIds: readonly string[]) => void;
+  /**
+   * CONFIRMED-ONLY pruning: call only when the server proved a conversation
+   * gone (404). Removes THAT simple chat's bucket and pin; a project bucket is
+   * shared with sibling chats and is deliberately never touched here.
+   */
+  pruneConversationScope: (conversationId: string) => void;
+}
+
+export const RIGHT_PANEL_STORE_KEY = "tbai:rightPanelStore";
+export const RIGHT_PANEL_STORE_VERSION = 1;
+
+/** Persisted subset: tabs, pin and artifact view. Nothing transient. */
+export interface PersistedRightPanel {
+  scopes: Record<string, ScopeBucket>;
+  pinnedScopeRef: WorkspaceRef | null;
+  artifactView: ArtifactView;
+}
+
+export function emptyScopeBucket(): ScopeBucket {
+  return { tabs: [], activeTabId: null };
+}
+
+export function defaultPersistedRightPanel(): PersistedRightPanel {
+  return { scopes: {}, pinnedScopeRef: null, artifactView: "visual" };
+}
+
+/** Canonical Artifact tab id - the ref IS the identity, so it can never drift. */
+export function artifactTabId(ref: ArtifactRef): string {
+  return `artifact:${encodeURIComponent(ref.conversationId)}/${encodeURIComponent(
+    ref.messageId,
+  )}/${encodeURIComponent(ref.partId)}`;
+}
+
+/** A fresh Browser tab id. Local to this store; never enters chat/Dockview. */
+function createBrowserTabId(): string {
+  return `workbench:${crypto.randomUUID()}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** Validate one persisted tab; invalid entries are dropped, never coerced. */
+function parseTab(value: unknown): WorkbenchTab | null {
+  if (!isRecord(value)) return null;
+  if (value.kind === "browser") {
+    if (typeof value.id !== "string" || !value.id.startsWith("workbench:")) return null;
+    if (typeof value.url !== "string") return null;
+    // The URL policy is re-validated on hydration: a persisted `file:` /
+    // `javascript:` entry is dropped rather than hydrated into the
+    // external-open button, and a valid URL is stored normalized so tab
+    // identity survives a reload unchanged.
+    const url = value.url.trim() === "" ? "" : normalizeBrowserUrl(value.url);
+    if (url === null) return null;
+    const title = optionalString(value.title);
+    const agentBrowserTabRef = optionalString(value.agentBrowserTabRef);
+    return {
+      id: value.id,
+      kind: "browser",
+      url,
+      ...(title ? { title } : {}),
+      ...(agentBrowserTabRef ? { agentBrowserTabRef } : {}),
+    };
+  }
+  if (value.kind === "artifact") {
+    const raw = value.artifactRef;
+    if (!isRecord(raw)) return null;
+    const conversationId = raw.conversationId;
+    const messageId = raw.messageId;
+    const partId = raw.partId;
+    if (
+      typeof conversationId !== "string" ||
+      typeof messageId !== "string" ||
+      typeof partId !== "string" ||
+      !conversationId ||
+      !messageId ||
+      !partId
+    ) {
+      return null;
+    }
+    const artifactRef: ArtifactRef = { conversationId, messageId, partId };
+    const title = optionalString(value.title);
+    // The id is recomputed from the ref: a persisted id can never point the
+    // tab at a different message than the one it claims.
+    return {
+      id: artifactTabId(artifactRef),
+      kind: "artifact",
+      artifactRef,
+      ...(title ? { title } : {}),
+    };
+  }
+  return null;
+}
+
+/** Validate one persisted scope bucket. */
+function parseBucket(value: unknown): ScopeBucket | null {
+  if (!isRecord(value) || !Array.isArray(value.tabs)) return null;
+  const tabs: WorkbenchTab[] = [];
+  const seen = new Set<string>();
+  for (const rawTab of value.tabs) {
+    const tab = parseTab(rawTab);
+    if (!tab || seen.has(tab.id)) continue;
+    seen.add(tab.id);
+    tabs.push(tab);
+  }
+  const activeTabId =
+    typeof value.activeTabId === "string" && tabs.some((tab) => tab.id === value.activeTabId)
+      ? value.activeTabId
+      : (tabs[0]?.id ?? null);
+  return { tabs, activeTabId };
+}
+
+/**
+ * Validate a persisted right-panel payload.
+ *
+ * A payload that is not an object - or whose `scopes` is not an object - is
+ * treated as corrupt and resolves to the empty default store. Individual
+ * invalid buckets/tabs are dropped while valid siblings survive, so one bad
+ * entry cannot erase unrelated scopes.
+ */
+export function parsePersistedRightPanel(value: unknown): PersistedRightPanel {
+  if (!isRecord(value)) return defaultPersistedRightPanel();
+  if (value.scopes !== undefined && !isRecord(value.scopes)) {
+    return defaultPersistedRightPanel();
+  }
+  const scopes: Record<string, ScopeBucket> = {};
+  for (const [key, rawBucket] of Object.entries(isRecord(value.scopes) ? value.scopes : {})) {
+    if (!parseWorkspaceRefKey(key)) continue;
+    const bucket = parseBucket(rawBucket);
+    if (bucket) scopes[key] = bucket;
+  }
+  return {
+    scopes,
+    pinnedScopeRef: parseWorkspaceRef(value.pinnedScopeRef),
+    artifactView: value.artifactView === "code" ? "code" : "visual",
+  };
+}
+
+/** Replace one scope's bucket, keeping every other scope untouched. */
+function withBucket(
+  scopes: Record<string, ScopeBucket>,
+  key: string,
+  bucket: ScopeBucket,
+): Record<string, ScopeBucket> {
+  return { ...scopes, [key]: bucket };
+}
+
+/** Neighbour to activate after closing `tabId`: the next tab, else previous. */
+function neighbourTabId(tabs: WorkbenchTab[], tabId: string): string | null {
+  const index = tabs.findIndex((tab) => tab.id === tabId);
+  if (index < 0) return null;
+  return (tabs[index + 1] ?? tabs[index - 1])?.id ?? null;
+}
+
+export const useRightPanelStore = create<RightPanelState>()(
+  persist<RightPanelState, [], [], PersistedRightPanel>(
+    (set) => ({
+      ...defaultPersistedRightPanel(),
+
+      openBrowserTab: (scope, input) => {
+        const key = workspaceRefKey(scope);
+        const normalized = normalizeBrowserUrl(input.url);
+        // URL policy lives at the boundary: only http(s) (or a blank tab) can
+        // ever enter a Browser record, so no `file:` page becomes a tab.
+        if (input.url.trim() !== "" && normalized === null) return null;
+        let tabId = "";
+        set((state) => {
+          const bucket = state.scopes[key] ?? emptyScopeBucket();
+          const reuse =
+            (input.agentBrowserTabRef
+              ? bucket.tabs.find(
+                  (tab) =>
+                    tab.kind === "browser" && tab.agentBrowserTabRef === input.agentBrowserTabRef,
+                )
+              : undefined) ??
+            (!input.newTab && normalized
+              ? bucket.tabs.find(
+                  (tab) =>
+                    tab.kind === "browser" &&
+                    normalizeBrowserUrl(tab.url) === normalized &&
+                    // A tab carrying a different native ref is a different page
+                    // instance; only the same (or absent) ref is reused.
+                    (!input.agentBrowserTabRef ||
+                      tab.agentBrowserTabRef === input.agentBrowserTabRef),
+                )
+              : undefined);
+          if (reuse) {
+            tabId = reuse.id;
+            return { scopes: withBucket(state.scopes, key, { ...bucket, activeTabId: reuse.id }) };
+          }
+          const tab: BrowserTabRecord = {
+            id: createBrowserTabId(),
+            kind: "browser",
+            url: normalized ?? input.url.trim(),
+            ...(input.title ? { title: input.title } : {}),
+            ...(input.agentBrowserTabRef ? { agentBrowserTabRef: input.agentBrowserTabRef } : {}),
+          };
+          tabId = tab.id;
+          return {
+            scopes: withBucket(state.scopes, key, {
+              tabs: [...bucket.tabs, tab],
+              activeTabId: tab.id,
+            }),
+          };
+        });
+        return tabId === "" ? null : tabId;
+      },
+
+      openArtifactTab: (scope, ref, title) => {
+        const key = workspaceRefKey(scope);
+        const id = artifactTabId(ref);
+        set((state) => {
+          const bucket = state.scopes[key] ?? emptyScopeBucket();
+          if (bucket.tabs.some((tab) => tab.id === id)) {
+            return { scopes: withBucket(state.scopes, key, { ...bucket, activeTabId: id }) };
+          }
+          const tab: ArtifactTabRecord = {
+            id,
+            kind: "artifact",
+            artifactRef: ref,
+            ...(title ? { title } : {}),
+          };
+          return {
+            scopes: withBucket(state.scopes, key, {
+              tabs: [...bucket.tabs, tab],
+              activeTabId: tab.id,
+            }),
+          };
+        });
+        return id;
+      },
+
+      activateTab: (scope, tabId) => {
+        const key = workspaceRefKey(scope);
+        set((state) => {
+          const bucket = state.scopes[key];
+          if (!bucket) return state;
+          if (!bucket.tabs.some((tab) => tab.id === tabId)) return state;
+          if (bucket.activeTabId === tabId) return state;
+          return { scopes: withBucket(state.scopes, key, { ...bucket, activeTabId: tabId }) };
+        });
+      },
+
+      closeTab: (scope, tabId) => {
+        const key = workspaceRefKey(scope);
+        set((state) => {
+          const bucket = state.scopes[key];
+          if (!bucket) return state;
+          if (!bucket.tabs.some((tab) => tab.id === tabId)) return state;
+          const tabs = bucket.tabs.filter((tab) => tab.id !== tabId);
+          const activeTabId =
+            bucket.activeTabId === tabId ? neighbourTabId(bucket.tabs, tabId) : bucket.activeTabId;
+          return {
+            scopes: withBucket(state.scopes, key, {
+              tabs,
+              activeTabId: tabs.length === 0 ? null : activeTabId,
+            }),
+          };
+        });
+      },
+
+      setArtifactView: (view) => set({ artifactView: view }),
+
+      pinScope: (ref) => set({ pinnedScopeRef: ref }),
+      unpinScope: () => set({ pinnedScopeRef: null }),
+
+      pruneProjectScopes: (confirmedFolderIds) => {
+        const confirmed = new Set(confirmedFolderIds);
+        set((state) => {
+          const scopes: Record<string, ScopeBucket> = {};
+          for (const [key, bucket] of Object.entries(state.scopes)) {
+            const ref = parseWorkspaceRefKey(key);
+            if (ref?.kind === "project" && !confirmed.has(ref.folderId)) continue;
+            scopes[key] = bucket;
+          }
+          const pinned = state.pinnedScopeRef;
+          const pinnedStale = pinned?.kind === "project" && !confirmed.has(pinned.folderId);
+          if (Object.keys(scopes).length === Object.keys(state.scopes).length && !pinnedStale) {
+            return state;
+          }
+          return { scopes, pinnedScopeRef: pinnedStale ? null : pinned };
+        });
+      },
+
+      pruneConversationScope: (conversationId) => {
+        const key = `conversation:${conversationId}`;
+        set((state) => {
+          const pinned = state.pinnedScopeRef;
+          const pinnedStale =
+            pinned?.kind === "conversation" && pinned.conversationId === conversationId;
+          if (!(key in state.scopes) && !pinnedStale) return state;
+          const scopes = { ...state.scopes };
+          delete scopes[key];
+          return { scopes, pinnedScopeRef: pinnedStale ? null : pinned };
+        });
+      },
+    }),
+    {
+      name: RIGHT_PANEL_STORE_KEY,
+      version: RIGHT_PANEL_STORE_VERSION,
+      migrate: (persisted) => parsePersistedRightPanel(persisted),
+      partialize: (state) => ({
+        scopes: state.scopes,
+        pinnedScopeRef: state.pinnedScopeRef,
+        artifactView: state.artifactView,
+      }),
+      merge: (persisted, current) => ({ ...current, ...parsePersistedRightPanel(persisted) }),
+    },
+  ),
+);

@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { AssistantRuntimeProvider, AuiConfig, Tools } from "@assistant-ui/react";
 import { DevToolsGate } from "@/components/DevToolsGate";
 import { ChatWindow } from "@/components/ChatWindow";
+import { OriginatingConversationProvider } from "@/features/chat/context/originatingConversation";
 import { ThreadBootSkeleton } from "@/components/assistant-ui/elements/thread-boot-skeleton";
 import { appToolkit } from "@/tools/toolkit";
 import { OPENCODE_INIT_TIMEOUT_MS } from "@/features/opencode/config";
@@ -371,30 +372,34 @@ function AgentRuntime({
             <OpenCodeSessionRow />
             <OpenCodePermissions />
             <div className="min-h-0 flex-1">
-              <ChatWindow
-                mode="agent"
-                composerExtras={{
-                  // Interactive: natural height, above the reserved row.
-                  interactive: <OpenCodeQuestions />,
-                  // Status: transient presentations only — the primary owns the
-                  // active turn, the notice states what the reuse verified.
-                  // Primary first so it occupies the top line when the row wraps.
-                  status: (
-                    <>
-                      <OpenCodePrimaryStatus />
-                      <OpenCodeLifecycleNotice />
-                      <OpenCodeRecoveryNotice
-                        key={sessionId}
-                        reusedExistingSession={reusedExistingSession}
-                        sessionId={sessionId}
-                      />
-                    </>
-                  ),
-                  // The connection heart keeps its own constant-height row
-                  // outside the reserved status row; its popover is an overlay.
-                  below: <OpenCodeStatus compact onReconnect={reconnect} />,
-                }}
-              />
+              {/* Message-originating identity: a link clicked in this session
+                  targets this conversation's workbench scope. */}
+              <OriginatingConversationProvider conversationId={conversationId}>
+                <ChatWindow
+                  mode="agent"
+                  composerExtras={{
+                    // Interactive: natural height, above the reserved row.
+                    interactive: <OpenCodeQuestions />,
+                    // Status: transient presentations only — the primary owns the
+                    // active turn, the notice states what the reuse verified.
+                    // Primary first so it occupies the top line when the row wraps.
+                    status: (
+                      <>
+                        <OpenCodePrimaryStatus />
+                        <OpenCodeLifecycleNotice />
+                        <OpenCodeRecoveryNotice
+                          key={sessionId}
+                          reusedExistingSession={reusedExistingSession}
+                          sessionId={sessionId}
+                        />
+                      </>
+                    ),
+                    // The connection heart keeps its own constant-height row
+                    // outside the reserved status row; its popover is an overlay.
+                    below: <OpenCodeStatus compact onReconnect={reconnect} />,
+                  }}
+                />
+              </OriginatingConversationProvider>
             </div>
           </div>
           <DevToolsGate />

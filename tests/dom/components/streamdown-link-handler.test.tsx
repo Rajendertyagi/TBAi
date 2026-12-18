@@ -1,11 +1,15 @@
 /**
- * Phase 1 fix-round proof for the PRODUCTION link handler (module-scope
- * `a` in `markdown-text.tsx`, via `MarkdownText`) and the platform
+ * Link routing proof for the PRODUCTION link handler (module-scope `a` in
+ * `markdown-text.tsx`, via `MarkdownText`) and the platform
  * `openExternalUrl` browser path:
- *  - https/mailto open (stubbed `window.open`), http/relative blocked,
- *    `#` untouched, middle-click (auxclick) same treatment;
- *  - `openExternalUrl` nulls the opener after a successful open and
- *    throws only on a genuine block (`window.open` → null).
+ *  - outside a chat identity provider every linkable scheme (http/https/mailto)
+ *    falls back to the OS browser (stubbed `window.open`), relative stays
+ *    blocked, `#` is untouched, middle-click gets the same treatment;
+ *  - `openExternalUrl` nulls the opener after a successful open and throws only
+ *    on a genuine block (`window.open` → null).
+ *
+ * The workbench-routing half (a real conversation context) lives in
+ * `tests/dom/components/markdown-workbench-links.test.tsx`.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
@@ -97,7 +101,7 @@ function stubOpen(impl: (url: string) => unknown): void {
 }
 
 describe("production MarkdownLink handler (D6)", () => {
-  it("opens https/mailto, blocks http/relative, leaves # untouched, auxclick same path", async () => {
+  it("falls back to the OS browser for http/https/mailto, blocks relative, leaves # untouched", async () => {
     stubOpen(() => ({ opener: null }));
     const container = document.createElement("div");
     document.body.append(container);
@@ -116,7 +120,7 @@ describe("production MarkdownLink handler (D6)", () => {
     }
 
     const dispatch = (href: string, type: string, button = 0): boolean => {
-      const anchor = anchors.find((el) => el.getAttribute("href") === href);
+      const anchor = anchors.find((el) => (el.getAttribute("href") ?? "").startsWith(href));
       expect(anchor, `anchor for ${href}`).toBeDefined();
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
       return anchor!.dispatchEvent(event);
@@ -127,25 +131,21 @@ describe("production MarkdownLink handler (D6)", () => {
     expect(dispatch("mailto:a@b.com", "click")).toBe(false);
     expect(openCalls).toEqual(["https://example.com/page", "mailto:a@b.com"]);
 
-    expect(dispatch("http://example.com/", "click")).toBe(false);
+    // http is now a supported markdown protocol (local dev-server links), so
+    // it routes like https rather than being stripped.
+    expect(dispatch("http://example.com", "click")).toBe(false);
+    expect(openCalls).toHaveLength(3);
+    expect(openCalls[2]!.startsWith("http://example.com")).toBe(true);
+
     expect(dispatch("/local/path", "click")).toBe(false);
-    expect(openCalls).toEqual(["https://example.com/page", "mailto:a@b.com"]);
+    expect(openCalls).toHaveLength(3);
 
     expect(dispatch("#section", "click")).toBe(true);
-    expect(openCalls).toEqual(["https://example.com/page", "mailto:a@b.com"]);
+    expect(openCalls).toHaveLength(3);
 
     expect(dispatch("https://example.com/page", "auxclick", 1)).toBe(false);
-    expect(openCalls).toEqual([
-      "https://example.com/page",
-      "mailto:a@b.com",
-      "https://example.com/page",
-    ]);
-    expect(dispatch("http://example.com/", "auxclick", 1)).toBe(false);
-    expect(openCalls).toEqual([
-      "https://example.com/page",
-      "mailto:a@b.com",
-      "https://example.com/page",
-    ]);
+    expect(openCalls).toHaveLength(4);
+    expect(openCalls[3]).toBe("https://example.com/page");
   }, 30000);
 });
 

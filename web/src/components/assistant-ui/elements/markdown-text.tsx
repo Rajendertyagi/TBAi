@@ -15,11 +15,11 @@ import {
   type ComponentPropsWithoutRef,
   type FC,
   type MouseEvent,
+  type ReactNode,
   memo,
   useDeferredValue,
   useMemo,
 } from "react";
-import { toast } from "sonner";
 
 import { StreamdownCode } from "@/components/assistant-ui/elements/streamdownCode";
 import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
@@ -29,8 +29,9 @@ import {
   useStreamdownPlugins,
 } from "@/components/assistant-ui/elements/streamdownPlugins";
 import { buildRehypePlugins, MARKDOWN_IMAGE_HOSTS } from "@/config/markdown";
-import { logger } from "@/lib/logger";
-import { openExternalUrl } from "@/lib/platform";
+import { useOriginatingConversationId } from "@/features/chat/context/originatingConversation";
+import { openChatLink } from "@/features/right-panel/state/openChatLink";
+import { normalizeBrowserUrl } from "@/features/right-panel/state/scopeRef";
 import { cn } from "@/lib/utils";
 
 /**
@@ -107,16 +108,18 @@ function followFragment(event: MouseEvent<HTMLAnchorElement>, anchor: HTMLAnchor
 }
 
 /**
- * D6 link routing (module scope — a fresh `a` identity per render would
+ * D6 link routing (module scope - a fresh `a` identity per render would
  * defeat block memoization). Renders no `target`/`rel`. In-page `#` links go
- * through {@link followFragment}; https/mailto are prevented and opened
- * synchronously (Tauri `openUrl` via the platform helper, browser
- * `window.open` fallback); every other scheme and relative URL is prevented
- * with no navigation. Middle-click (`auxclick`, button 1) gets the same
- * treatment. `openUrl` rejection / blocked popup is caught and surfaced
- * (toast + logger), never unhandled.
+ * through {@link followFragment}; http(s) links are prevented and routed to the
+ * ORIGINATING chat's workbench Browser tab (Ctrl/Cmd+Click or middle-click goes
+ * to the OS browser instead); mailto stays external; every other scheme and
+ * relative URL is prevented with no navigation.
+ *
+ * Exported for tests: the sanitizer blocks an uppercase-scheme href before the
+ * renderer ever sees it, so the case-insensitive scheme check is proven on the
+ * component directly.
  */
-const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
+export const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
   className,
   href,
   onClick,
@@ -126,18 +129,24 @@ const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
   node: _node,
   ...props
 }) => {
+  const conversationId = useOriginatingConversationId();
+
   const handle = (event: MouseEvent<HTMLAnchorElement>): boolean => {
     if (followFragment(event, event.currentTarget)) return true;
     const url = href ?? "";
     if (url.startsWith("#")) return false;
     event.preventDefault();
-    if (url.startsWith("https://") || url.startsWith("mailto:")) {
-      openExternalUrl(url).catch((cause: unknown) => {
-        logger.error("chat", "link_open_failed", {
-          url,
-          error: cause instanceof Error ? cause.message : String(cause),
-        });
-        toast.error("Could not open link.");
+    // Scheme checks are case-insensitive: a markdown-authored `HTTPS://` is
+    // still a web URL, and the workbench normalizes it before opening.
+    const lowerUrl = url.toLowerCase();
+    if (
+      lowerUrl.startsWith("http://") ||
+      lowerUrl.startsWith("https://") ||
+      lowerUrl.startsWith("mailto:")
+    ) {
+      openChatLink(url, {
+        conversationId,
+        external: event.ctrlKey || event.metaKey || event.button === 1,
       });
     }
     return true;
@@ -218,11 +227,66 @@ const LINK_SAFETY = { enabled: false } as const;
  * markup, which keeps upstream classes and attributes in sync.
  */
 const DefaultCodePart = streamdownDefaultComponents.code;
-const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = ({ className, ...props }) => (
-  // `aui-md-inline-code` is merged on top of the native inline className; the
-  // native component still adds its own styling classes.
-  <DefaultCodePart {...props} className={cn("aui-md-inline-code", className)} />
-);
+
+/** A whole inline code span that is exactly one browsable URL, or null. */
+function inlineCodeUrl(children: ReactNode): string | null {
+  // A span containing whitespace is a command or prose fragment, never a URL.
+  if (typeof children !== "string" || /\s/.test(children)) return null;
+  // The scheme policy is the Browser's own (http(s), case-insensitive), so an
+  // uppercase `HTTPS://` works and a malformed `http://bad:port:extra` stays
+  // plain code.
+  return normalizeBrowserUrl(children);
+}
+
+/**
+ * The documented inline-code slot. Ordinary inline code stays plain code; a
+ * span whose ENTIRE text is one http(s) URL becomes a link routed exactly like
+ * a markdown link (originating chat's workbench, Ctrl/Cmd+Click external). A
+ * fragment of a command or prose is never linkified.
+ */
+const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = ({
+  className,
+  children,
+  ...props
+}) => {
+  const conversationId = useOriginatingConversationId();
+  const url = inlineCodeUrl(children);
+
+  const open = (event: MouseEvent<HTMLAnchorElement>): void => {
+    event.preventDefault();
+    if (!url) return;
+    openChatLink(url, {
+      conversationId,
+      external: event.ctrlKey || event.metaKey || event.button === 1,
+    });
+  };
+
+  return (
+    // `aui-md-inline-code` is merged on top of the native inline className; the
+    // native component still adds its own styling classes.
+    <DefaultCodePart {...props} className={cn("aui-md-inline-code", className)}>
+      {url ? (
+        <a
+          href={url}
+          data-inline-url="true"
+          className="text-link underline underline-offset-2 hover:text-link-hover"
+          onClick={(event) => {
+            // Middle-click arrives as auxclick; ignore it here to avoid a
+            // double open if a browser also fires click for button 1.
+            if (event.button !== 1) open(event);
+          }}
+          onAuxClick={(event) => {
+            if (event.button === 1) open(event);
+          }}
+        >
+          {children}
+        </a>
+      ) : (
+        children
+      )}
+    </DefaultCodePart>
+  );
+};
 
 /**
  * The markdown component map. Module scope: entries are components, and a

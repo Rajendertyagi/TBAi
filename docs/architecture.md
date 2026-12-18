@@ -609,8 +609,14 @@ MessagePrimitive.GroupedParts (official groupPartByType)
   incomplete fences render plain until settled, then highlight.
 - Security: markdown renders through Streamdown's hardened pipeline;
   external links route through the module-scope `a` override (D6: no
-  target/rel rendered; https/mailto open externally, other schemes and
-  relative URLs blocked).
+  target/rel rendered). http/https/mailto are the allowed protocols (http is
+  needed for local dev-server links); http(s) links and URL-shaped http(s)
+  inline code spans open a Browser tab in the originating chat's workbench
+  scope (the conversation id arrives through the memoized
+  `OriginatingConversationProvider`), while Ctrl/Cmd+Click, middle-click and
+  `mailto:` go to the OS browser, and other schemes and relative URLs are
+  blocked. Remote markdown images stay denied (empty host allowlist, no
+  `data:` images).
 - Tool names: MCP tools exposed as mcp__<serverId>__<toolName> render as
   "server - tool" (rendering-glue.ts).
 - Native tools (11) follow the assistant-ui Toolkit architecture

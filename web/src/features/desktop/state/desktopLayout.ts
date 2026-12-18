@@ -29,20 +29,12 @@ function patchDesktop(desktop: Record<string, unknown>): void {
     .catch(() => {});
 }
 
-/** The workbench views the right panel can show. Preview and Browser are scaffolds in P1. */
-export type RightPanelTab = "preview" | "browser";
-
-/** Type guard for persisted payloads and UI input. */
-export function isRightPanelTab(value: unknown): value is RightPanelTab {
-  return value === "preview" || value === "browser";
-}
-
 /**
  * Desktop chrome layout + sidebar view preferences.
  * SQLite is authoritative for shared portable desktop fields; this store holds
  * current UI state and patches SQLite on user changes. `sidebarWidth` and the
- * right workbench's visibility/tab/width are persisted locally
- * (device-specific). Before hydration, defaults are used.
+ * right workbench's visibility/width are persisted locally (device-specific).
+ * Before hydration, defaults are used.
  */
 interface DesktopLayoutState {
   sidebarVisible: boolean;
@@ -51,8 +43,6 @@ interface DesktopLayoutState {
   sidebarWidth: number;
   /** Right workbench visibility (device-local). UI-only: never touches chat state. */
   rightPanelVisible: boolean;
-  /** Last workbench view (device-local; per-scope state arrives with P2). */
-  rightPanelTab: RightPanelTab;
   /** Right workbench width in px (device-local, clamped to the token bounds). */
   rightPanelWidth: number;
   /**
@@ -80,7 +70,6 @@ interface DesktopLayoutState {
   setSidebarWidth: (w: number) => void;
   toggleRightPanel: () => void;
   setRightPanelVisible: (v: boolean) => void;
-  setRightPanelTab: (tab: RightPanelTab) => void;
   setRightPanelWidth: (w: number) => void;
   setChatWidth: (w: ChatWidth) => void;
   setSidebarSort: (sort: SidebarSortMode) => void;
@@ -98,11 +87,15 @@ interface DesktopLayoutState {
 interface PersistedLayoutLocal {
   sidebarWidth: number;
   rightPanelVisible: boolean;
-  rightPanelTab: RightPanelTab;
   rightPanelWidth: number;
 }
 
-const STORE_VERSION = 3;
+/**
+ * v4 retired the P1 scaffold `rightPanelTab`: per-scope tab identity now lives
+ * in `right-panel/state/rightPanelStore.ts`, and this store owns only the
+ * panel's visibility and width.
+ */
+const STORE_VERSION = 4;
 
 let searchSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -121,7 +114,6 @@ function defaultState(): Omit<
   | "setSidebarWidth"
   | "toggleRightPanel"
   | "setRightPanelVisible"
-  | "setRightPanelTab"
   | "setRightPanelWidth"
   | "setChatWidth"
   | "setSidebarSort"
@@ -142,7 +134,6 @@ function defaultState(): Omit<
     // Closed by default on a fresh launch (chat starts full-width, like Codeg);
     // opening it is a user action, restored per device.
     rightPanelVisible: false,
-    rightPanelTab: "preview",
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     // Transient intent, never persisted: a fresh launch favours the workbench.
     narrowPriority: "workbench",
@@ -169,7 +160,6 @@ export function migratePersisted(persisted: unknown): PersistedLayoutLocal {
     return {
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
       rightPanelVisible: false,
-      rightPanelTab: "preview",
       rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     };
   }
@@ -180,7 +170,6 @@ export function migratePersisted(persisted: unknown): PersistedLayoutLocal {
         ? clamp(p.sidebarWidth, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
         : SIDEBAR_DEFAULT_WIDTH,
     rightPanelVisible: typeof p.rightPanelVisible === "boolean" ? p.rightPanelVisible : false,
-    rightPanelTab: isRightPanelTab(p.rightPanelTab) ? p.rightPanelTab : "preview",
     rightPanelWidth:
       typeof p.rightPanelWidth === "number" && Number.isFinite(p.rightPanelWidth)
         ? clampRightPanelWidth(p.rightPanelWidth)
@@ -292,7 +281,6 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
         }),
       setRightPanelVisible: (v) =>
         set(v ? { rightPanelVisible: v, narrowPriority: "workbench" } : { rightPanelVisible: v }),
-      setRightPanelTab: (tab) => set({ rightPanelTab: tab }),
       setRightPanelWidth: (w) => set({ rightPanelWidth: clampRightPanelWidth(w) }),
       setChatWidth: (w) => {
         set({ chatWidth: w });
@@ -359,7 +347,6 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
       partialize: (s) => ({
         sidebarWidth: s.sidebarWidth,
         rightPanelVisible: s.rightPanelVisible,
-        rightPanelTab: s.rightPanelTab,
         rightPanelWidth: s.rightPanelWidth,
       }),
       merge: (persisted, current) => {
