@@ -330,7 +330,7 @@ Backend: `http`, `ai`, `chat`, `tool`, `mcp`, `scheduler`, `credential`,
 `opencode`, `server`, `db`, `workspace`, `conversations`.
 
 Client: `app`, `chat`, `composer`, `availability`, `opencode`, `approval`,
-`quick-messages.ui`, `mcp.ui`, `folders.ui`.
+`quick-messages.ui`, `mcp.ui`, `folders.ui`, `right-panel`.
 
 Notes:
 - `chat` and `opencode` appear on BOTH planes on purpose: one scope name means a

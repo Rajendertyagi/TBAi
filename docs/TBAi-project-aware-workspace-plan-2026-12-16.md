@@ -1,12 +1,11 @@
 # TBAi — Project-Aware Workbench Architecture and Implementation Plan
 
-**Status:** Draft plan only — not implementation authorization.  
-**Date:** 2026-12-16  
+**Status:** Draft plan only - not implementation authorization.  
+**Date:** 2026-12-16 (workspace/browser phases and P4-P6 specs revised through 2026-12-19)  
 **Repository:** `Rajendertyagi/TBAi`  
 **Branch audited:** `ui-foundation-upgrade`  
-**Verified remote HEAD:** `8f778aa991c012454b3a2374ab4e8e39868bd054`  
-**Local HEAD at latest review:** `bc31b02` (12 commits ahead of the audited baseline; the delta is GenUI/Mermaid/docs only - no workspace, browser, shell, storage or route changes - verified with `git diff --name-only 8f778aa..bc31b02`)  
-**Parent:** `a1b03a0df834f7f36cf19c0c48ded3f832702043`  
+**Audited baseline (2026-12-16):** `8f778aa991c012454b3a2374ab4e8e39868bd054` (parent `a1b03a0df834f7f36cf19c0c48ded3f832702043`)  
+**Latest reviewed HEAD:** `ebdc788` - 27 commits ahead of that baseline (workspace shell P1, right panel P2, browser P3a-P3c, plan revisions). The 2026-12-16 source audit applies to the baseline; re-verify claims against current HEAD before relying on them.  
 **Research mode:** Read-only GitHub source inspection + official product/API documentation + open-source implementation study.  
 **Code changes made:** None.  
 **Independent review:** Required before implementation.
@@ -133,9 +132,9 @@ A `WorkspaceRef` used as a workbench/browser scope is only ever produced by one 
 
 ---
 
-## 3. Current TBAi source audit
+## 3. Historical baseline source audit (8f778aa, 2026-12-16)
 
-All source claims below were checked against `ui-foundation-upgrade` at `8f778aa991c012454b3a2374ab4e8e39868bd054` on 2026-12-16. The branch tip's parent diff is a test-formatting change; no workspace feature change is present in that tip commit.
+All source claims below were checked against `ui-foundation-upgrade` at `8f778aa991c012454b3a2374ab4e8e39868bd054` on 2026-12-16. The branch tip's parent diff at that time was a test-formatting change; no workspace feature change was present in that tip commit. The branch has since advanced (see the header); re-verify these claims against current HEAD before implementation decisions rely on them.
 
 ### 3.1 Shell and chat navigation
 
@@ -339,7 +338,7 @@ The right workbench is a **hoisted sibling pane** (`web/src/features/right-panel
 
 The workbench has its own feature-owned model:
 
-- `web/src/features/right-panel/state/rightPanelStore.ts` (Zustand, UI state only): per-scope open tabs - Browser pages (local records `{ id: workbench:<uuid>, kind: "browser", url, title?, agentBrowserTabRef? }`, the ref filled by P3) and Artifact tabs (keyed by the stable source ref `conversationId + messageId + partId`) - plus the active tab id, `pinnedScopeRef: WorkspaceRef | null` (null = Follow active chat), and the artifact Visual/Code view; `desktopLayout.ts` owns only `rightPanelVisible` and `rightPanelWidth` (retiring P1's scaffold `rightPanelTab`).
+- `web/src/features/right-panel/state/rightPanelStore.ts` (Zustand, UI state only): per-scope open tabs - Browser pages (local records `{ id: workbench:<uuid>, kind: "browser", url, title?, agentBrowserTabRef? }`, the ref filled by P3) and Artifact tabs (keyed by the stable source ref `conversationId + messageId + partId`) - plus the active tab id, `pinnedScopeRef: WorkspaceRef | null` (null = Follow active chat), and a per-Artifact-tab Visual/Code view (never one global `artifactView`); `desktopLayout.ts` owns only `rightPanelVisible` and `rightPanelWidth` (retiring P1's scaffold `rightPanelTab`).
 - Scope labels: `project` -> folder name + color dot; `conversation` -> the simple-chat label ("Chat"), never "Global"; `none` -> neutral no-chat state; `pending` -> loading.
 - Any stable per-item ids the store needs are its own (`workbench:<uuid>`), never Dockview panel ids: they never enter Dockview params, `chatTabs`, or the chat URL.
 - Persistence is versioned and device-local. Ownership stays clean on corruption: a corrupt `rightPanelStore` entry resets to the empty default store state without touching `desktopLayout`, while a corrupt `desktopLayout` payload falls back to `rightPanelVisible: false` (panel closed). Stale scopes are pruned ONLY after confirmed server answers (a `project:<folderId>` scope only after `foldersStore` has loaded a confirmed list omitting `folderId`; a `conversation:<id>` scope only on a confirmed 404/`gone` response, never during raw localStorage hydration or on `unknown`/network errors).
@@ -354,6 +353,16 @@ Requirements:
 - Tab switching is a small feature-owned browser-style tab strip inside the pane - not a second layout engine and not a second Dockview.
 
 Acceptance tests: focusing/closing workbench content leaves `localActiveKey`, the route and chat membership untouched; two projects keep distinct right-panel state across restart; a stale scope is pruned without disturbing chat.
+
+#### Artifact identity and version contract (documented now; registry NOT implemented yet)
+
+- **Source pointer (immutable):** `ArtifactRef = { conversationId, messageId, partId }` identifies the exact message part. Source code stays in conversation storage and is never copied into Zustand.
+- **Stable artifact identity:** `artifactId` (a store-owned id, e.g. `artifact:<uuid>`) names one logical artifact across turns. A later code block becomes a NEW artifact by default; the user may explicitly choose **Update current artifact** to append it.
+- **Version identity:** each version is the immutable `ArtifactRef` it came from, recorded in order (`versions: ArtifactRef[]`) with its ordinal. No version is ever rewritten in place; no heuristic matching by title or proximity.
+- **Persistence (rightPanelStore v2):** an Artifact tab record stores `{ id, kind: "artifact", artifactId, versions, selectedVersionIndex, view }` - refs and small scalars only, never code bodies. The per-tab `view` ("visual" | "code") is the ONLY view state: switching tabs or scopes never changes another tab's view.
+- **Migration from v1:** a persisted v1 tab id (`artifact:<enc conv>/<enc msg>/<enc part>`) migrates to `artifactId` = that id, `versions` = [its ref], `selectedVersionIndex` = 0, `view` = the old global `artifactView` value; the global field is then retired from persisted state. Unknown/malformed records are dropped by the existing strict parse.
+- **Staleness:** a version whose part no longer resolves renders an explicit unavailable state carrying its ref; the tab is not silently dropped.
+- The artifact registry that assigns `artifactId` and manages version selection is P4 work.
 
 ### 5.3 Layout persistence and tab persistence
 
@@ -426,7 +435,7 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 - **URL:** `normalizeBrowserUrl()` (`src/services/browser.ts`) accepts strict `http:`/`https:` only - `file:`, `javascript:`, `chrome:` and `data:` are blocked.
 - **Screenshots (DECIDED):** no base64 data URLs inside `BrowserResult` - they bloat SQLite chat history and LLM context. A scoped backend media route `/api/workbench/screenshots/:id` validates magic-byte MIME (`png`/`jpeg`/`webp`) with a strict byte cap (<= 2 MB), registers the file under an opaque `screenshotId` with bounded cleanup (zero host paths leaked), and `BrowserResult` carries `{ screenshotId, mimeType, bytes }`; the route serves with `X-Content-Type-Options: nosniff` and `web/src/tools/browser/ui.tsx` renders the image with a graceful expired fallback. This replaces the raw-path stdout scrape and the hardcoded `image/png`.
 - **WebSocket listener:** `bindListener()` (`src/services/server-listener.ts`) passes `(req, server)` to `fetch` and configures the `websocket` handlers; the upgrade branch runs BEFORE Hono delegation - `server.upgrade(req, { data })` for the relay path, every other request goes to the Hono fetch. Bun runs `async websocket.message` CONCURRENTLY, so inbound per-socket messages are explicitly serialized in JS; `maxPayloadLength` is `64 * 1024` (client control/ack JSON) and `backpressureLimit` `2 * 1024 * 1024`; every `ws.send()` return is checked (`-1` = backpressure, `0` = dropped); a `1001` close is handled cleanly when `restartListener()` reconnects. The listener pins `websocket: { idleTimeout: 120, sendPings: true }` SEPARATELY from HTTP's `idleTimeout: 240`, and P3a still probes a relay socket idled past 4+ minutes to prove it stays alive. The upgrade Origin check reuses the HTTP CORS policy's own served-port set - `isAllowedCorsOrigin(origin, servedPagePorts())` (`src/config/cors.ts:121`, `src/routes/index.ts:80`; there is no `getServedPorts()`) - so the 20 s `REPLACED_PORT_TRUST_WINDOW_MS` prevents a 403 reconnect loop after `restartListener()`.
-- **Shutdown:** `runShutdown()` (`src/server.ts`) calls `browserSessionManager.shutdownAll()` AFTER `openCodeServerManager.shutdown()` and `chatRuns.awaitSettled()` and BEFORE `db.close(true)` (verified anchors: `chatRuns.awaitSettled()` at :583, `db.close(true)` at :691; the HTTP listener stops first at :524 by design); `rollbackStartup()` does the same; a shutdown latch in `BrowserSessionManager` blocks new spawns once teardown starts.
+- **Shutdown:** `runShutdown()` (`src/server.ts`) calls `browserSessionManager.shutdownAll()` AFTER `openCodeServerManager.shutdown()` and `chatRuns.awaitSettled()` and BEFORE `db.close(true)` (ordering verified at audit time; line anchors drift, so check the symbol order in `src/server.ts` at current HEAD - the HTTP listener stops first by design); `rollbackStartup()` does the same; a shutdown latch in `BrowserSessionManager` blocks new spawns once teardown starts.
 - **Direct:** `contextSchema` carrying `conversationId` on `browser` and `browser_action` in `src/tools/index.ts`, preserving `browser_action: "user-approval"` at `src/routes/chat/execute-direct-stream.ts:457`.
 - **OpenCode:** `src/services/opencode/genuiProvisioning.ts` non-destructively merges the plugin config into `OPENCODE_CONFIG_CONTENT` and emits a self-contained plugin module in `DATA_DIR`; P3c first probes an import-free export against pinned `opencode.exe 2.6.1`, and only if that shape is rejected is `@opencode/plugin` added as an approved real dependency.
 
@@ -487,12 +496,12 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 - Before execution, pick the script from the project's own `package.json`, display the exact command, and ask for a ONE-TIME project-level confirmation - not a per-run popup. It executes with the user's app privileges until a separate sandbox boundary exists, and the UI says so.
 - Bind preview servers to loopback only and open the active scope's registered preview URL in the Browser. Do not broadly allow arbitrary private network or local ports merely because a preview feature exists. The managed static server serves only files under the resolved project root (no directory listing outside it, explicit MIME map, bounded sizes). Any new origin (preview port, WS relay) requires an explicit Tauri CSP/`connect-src` review (`frame-src` for the Preview iframe, `ws://127.0.0.1:* ws://localhost:*` for the relay) before it is enabled.
 - Artifact tabs render interactively IMMEDIATELY on open - no safe-mode default and no per-edit "Enable scripts" re-approval gate. Isolation is the iframe sandbox alone: `<iframe srcDoc sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-modals">` - deliberately WITHOUT `allow-same-origin` and without `allow-top-navigation`, so buggy AI code cannot touch TBAi's DOM, storage or localhost APIs. An `event.source`-validated `postMessage` bridge forwards console output and structured errors (ring-buffered, capped, per-render token). Never put AI-generated HTML into the parent TBAi DOM with `dangerouslySetInnerHTML`, unsandboxed `srcdoc`, `file://`, or a new unrestricted React runtime.
-- Offline, zero-CDN runtime for a high first-try hit rate: a read-only local `GET /api/workbench/preview-libs/*` endpoint serves TBAi's bundled ESM builds with `Access-Control-Allow-Origin: *` (required: a `srcDoc` iframe without `allow-same-origin` has an opaque `null` origin and ES module imports enforce CORS), content-hashed URLs and immutable cache headers. A native `<script type="importmap">` + `<script type="module">` exposes `react`, `react-dom`, `react/jsx-runtime`, `lucide-react`, `recharts`, `clsx`, `tailwind-merge` and `@tailwindcss/browser` (the Tailwind v4 browser runtime), so React and Tailwind work 100% offline. HTML artifacts may additionally load external CDN scripts/styles/fonts (Chart.js, D3, Three.js, Google Fonts, ...) so standard AI-generated HTML works out of the box.
+- Offline, zero-CDN runtime for a high first-try hit rate: a read-only local `GET /api/workbench/preview-libs/*` endpoint serves TBAi's bundled ESM builds with `Access-Control-Allow-Origin: *` (required: a `srcDoc` iframe without `allow-same-origin` has an opaque `null` origin and ES module imports enforce CORS), content-hashed URLs and immutable cache headers. A native `<script type="importmap">` + `<script type="module">` exposes `react`, `react-dom`, `react/jsx-runtime`, `lucide-react`, `recharts`, `clsx`, `tailwind-merge` and `@tailwindcss/browser` (the Tailwind v4 browser runtime), so React and Tailwind work 100% offline. `@tailwindcss/browser` is officially a development-only browser runtime: it is preview-only here (never a production build path), a compiled stylesheet replaces it if it proves unreliable or slow, and plain CSS must always work without Tailwind. HTML artifacts may additionally load external CDN scripts/styles/fonts (Chart.js, D3, Three.js, Google Fonts, ...) so standard AI-generated HTML works out of the box.
 - TSX/JSX is transpiled by TBAi's own Bun backend at `POST /api/workbench/artifacts/transpile` - no browser-side transpiler and 0 KB added to the frontend bundle. The endpoint uses Bun's built-in transpiler APIs: in-memory `Bun.build()` over a virtual file (`files`) with `target: "browser"`, `format: "esm"`, `external: [<preview module names>]` and `jsx: { runtime: "automatic", importSource: "react" }` (verified on bun 1.4.5: the output imports `{ jsx } from "react/jsx-runtime"`; a bare `Bun.Transpiler.transformSync` does NOT resolve the JSX runtime), plus `Bun.Transpiler.scan(code)` for the exact non-type `exports`/`imports` metadata that drives the forgiving auto-mount and clear "unsupported package" errors. A small content-hashed compile cache avoids recompiling identical artifacts, and only the latest version is compiled while streaming (latest-wins cancellation).
 - Forgiving execution: an auto-mount resolver prefers `export default`, then a named `App` / `Component`, then the first PascalCase export, then the last top-level PascalCase function component. Mounted React artifacts are wrapped in an ErrorBoundary, and `window.onerror` + `unhandledrejection` inside the iframe post structured payloads to the host (validated by the per-render token). Runtime/transpile errors render cleanly in the artifact pane with one-click **Fix with AI** that prefills the chat composer with the error and the artifact reference.
 - Required CSP note: a `srcDoc` iframe inherits the parent's `script-src`, so `src-tauri/tauri.conf.json` must allow `http://127.0.0.1:* http://localhost:* blob:` for local preview modules to run in WebView2 (proven in the P4b gate).
 - Artifact kinds: HTML/CSS/JS, React/TSX, SVG, Markdown (rendered), JSON (formatted), and Mermaid (reusing TBAi's existing renderer).
-- Durable artifact UX: stable Artifact tabs with **v1 / v2 / v3** version switching as the AI iterates, a **Preview | Code | Split** view toggle, and the full toolbar (Reload, Copy, Download as a standalone file, Fullscreen, Open in new window (pop-out), Open External, Console/Error drawer with one-click Fix with AI). Viewport presets (Desktop, Tablet 768x1024, Phone 390x844, Fit) are remembered per tab with an honest scale note when the pane is narrower than the preset. Saving edited code back to the message is a P4+ note.
+- Durable artifact UX: stable Artifact tabs with **v1 / v2 / v3** version switching, a **Preview | Code | Split** view toggle, and the full toolbar (Reload, Copy, Download as a standalone file, Fullscreen, Open in new window (pop-out), Open External, Console/Error drawer with one-click Fix with AI). A later code block is a NEW artifact by default; the user may choose **Update current artifact** to append that source ref as the next version - never heuristic matching by title or proximity. Versions are immutable refs to their original message parts; source stays in conversation storage, never duplicated into Zustand. Viewport presets (Desktop, Tablet 768x1024, Phone 390x844, Fit) are remembered per tab with an honest scale note when the pane is narrower than the preset. Saving edited code back to the message is a P4+ note.
 - One parameterized harness builder: it injects the React import map and `@tailwindcss/browser` only for TSX/JSX artifacts and Tailwind-bearing snippets, so a plain SVG or a self-contained HTML artifact is never cluttered. The iframe is reused across version switches by updating `srcdoc` (no remount).
 - Link-routing polish: a right-click menu on chat/workbench links (**Open in Built-in Browser**, **Open in External Browser**, **Copy URL**) and a one-time dismissible link-routing toast on the first built-in open.
 - Deferred out of P4: agent-tab activity trail, multi-profile pickers, and remote port bridges.
@@ -553,7 +562,7 @@ Every phase ends with a repository/code/test review before the next starts. No p
 **Work:**
 
 - Restructure the shell into a full-width 40 px top bar above the columns: `LeftEdgeChrome` | one chat tab strip + drag region | `RightEdgeChrome` + `WindowControls` (Tauri). Mount the hoisted `RightPanel` sibling BELOW that bar (outside Dockview and the transcript) with a resize handle, persisted width [340, 1100] px, >= 400 px chat floor, float-over when narrow, scope pill, a browser-style tab-strip scaffold and the `Ctrl+Shift+B` toggle. `rightPanelVisible` defaults to **false** (fresh launch is full-width chat).
-- Update `src-tauri/tauri.conf.json` CSP for the new surfaces: `connect-src` gains `ws://127.0.0.1:* ws://localhost:*`; `frame-src 'self' blob: data:` for the Artifact iframe. Keep every existing origin. `connect-src` covers only the backend relay (Agent Browser page traffic uses the browser's own network stack), and `frame-src` behavior for `srcdoc` is confirmed by the WebView2 smoke test - adjust the policy only with that evidence.
+- Update `src-tauri/tauri.conf.json` CSP for the new surfaces: `connect-src` gains `ws://127.0.0.1:* ws://localhost:*`; `frame-src 'self' blob: data:` for the Artifact iframe. Keep every existing origin. `connect-src` covers only the backend relay (Agent Browser page traffic uses the browser's own network stack), and `frame-src` behavior for `srcdoc` is confirmed by the WebView2 smoke test - adjust the policy only with that evidence. (The ws/http `connect-src`, `frame-src` and `img-src` entries are in place; the P4b `script-src` addition remains OPEN until its packaged gate proves it.)
 - Fix `RIGHT_CHROME_CLUSTER` to the actual two-button width (workbench + status toggles plus padding) and remove the dead right-edge spacer from `<main>`; the top bar owns the window chrome now.
 - P1 ships the `RightPanel` shell with scaffold state only; P2 owns the canonical persisted per-scope model (pruning/fallback rules).
 - Panel Hide/Unhide is UI-only: the top-bar toggle, the panel collapse button and `Ctrl+Shift+B` collapse the panel (full-width chat) and pause Browser WS frame streaming without killing a daemon or losing Preview state.
@@ -629,7 +638,7 @@ Every phase ends with a repository/code/test review before the next starts. No p
 - **Fix with AI:** the exact e84e5c9 pattern - active-runtime dispatch (Direct and OpenCode), live running/offline/send-disabled gates, a synchronous ref guard against duplicate sends, and a pure prompt builder carrying ONLY the active scope's console error, URL and tab.
 - Follow-up when Point & Fix/annotation ships (not v1): keep annotation armed across multiple marks until Esc or Send (OpenChamber #7580 lesson).
 
-**Tests:** all `/api/workbench/browser/*` routes (scope rejection, strict URL validation, scoped cookie clear, last-tab session close, zero host paths); `resolveWsUrl()` in web and Tauri modes; canvas coordinate scaling across resize/zoom/DPR, generation stamping, ack-after-paint coalescing, format sniffing, `1001` reconnect vs `upstream_closed`, hidden-panel unmount pause; Fit on open/tab switch/resize; native tab mirroring (`targetId`), agent-tab marking, sibling Artifact preservation, blank-tab lazy lifecycle, pane scope pinned while browsing another project's URL; smart address bar behaviors, history autocomplete + forget, overflow actions; Fix with AI (active-scope-only context, no duplicate send). Plus live browser E2E for web + Tauri covering user-to-agent sync, session isolation, crash, missing CLI, bounded output and prompt-injection boundaries.
+**Tests:** all `/api/workbench/browser/*` routes (scope rejection, strict URL validation, scoped cookie clear, last-tab session close, zero host paths); `resolveWsUrl()` in web and Tauri modes; canvas coordinate scaling across resize/zoom/DPR, generation stamping, ack-after-paint coalescing, format sniffing, `1001` reconnect vs `upstream_closed`, hidden-panel unmount pause; Fit on open/tab switch/resize; native tab mirroring (`targetId`), agent-tab marking, sibling Artifact preservation, blank-tab lazy lifecycle, pane scope pinned while browsing another project's URL; smart address bar behaviors, history autocomplete + forget, overflow actions; Fix with AI (active-scope-only context, no duplicate send). Plus live browser E2E in web mode for user-to-agent sync, session isolation, crash, missing CLI, bounded output and prompt-injection boundaries (the packaged Tauri/WebView2 G1 check is a gated P3c step and must not be reported as P3b-complete).
 
 #### P3c - OpenCode plugin, diagnostics and packaged E2E
 
@@ -650,7 +659,7 @@ Every phase ends with a repository/code/test review before the next starts. No p
 **Work:**
 - Artifact tab shell in the RightPanel keyed by source ref (conversation + message + partId); inline chat artifacts keep Copy Code + Pop out, and Pop out opens the tab.
 - Instant interactive `<iframe srcDoc>` render of HTML/CSS/JS and SVG with the §5.7 sandbox (no `allow-same-origin`, no `allow-top-navigation`), the source-validated console/error bridge, and NO script-approval gate. Markdown renders with TBAi's existing markdown renderer, JSON is formatted, and Mermaid reuses TBAi's existing renderer.
-- Version history (v1/v2/... when the AI updates an artifact in later turns), Preview | Code | Split toggle, and the full toolbar: Reload, Copy, Download, Fullscreen, Open in new window (pop-out), Open in External Browser when applicable, Console/Error drawer with one-click Fix with AI (saving edited code back to the message is a P4+ note).
+- Version history: each version is an immutable ref to its original message part. A later code block opens as a NEW artifact by default; the user explicitly chooses **Update current artifact** to append it as the next version. Preview | Code | Split toggle, and the full toolbar: Reload, Copy, Download, Fullscreen, Open in new window (pop-out), Open in External Browser when applicable, Console/Error drawer with one-click Fix with AI (saving edited code back to the message is a P4+ note).
 - The parameterized harness builder (§5.7), with the iframe reused across version switches via `srcdoc` updates.
 - Viewport presets (Fit, Desktop, Tablet, Phone) remembered per tab with the honest scale note.
 - Error capture (iframe onerror/unhandledrejection, token-validated) + Fix with AI prefilling the composer with the error and artifact reference.
@@ -665,7 +674,7 @@ Every phase ends with a repository/code/test review before the next starts. No p
 **Work:**
 - The read-only `/api/workbench/preview-libs/*` endpoint (CORS `*`, content-hashed URLs, immutable cache, bounded, no path traversal) serving the bundled ESM modules listed in §5.7 plus `@tailwindcss/browser`.
 - Import-map + module harness; the backend `POST /api/workbench/artifacts/transpile` endpoint (Bun's built-in transpiler: in-memory `Bun.build()` with the automatic `react` JSX runtime + `Bun.Transpiler.scan()` metadata, content-hashed compile cache, latest-wins cancellation); the forgiving auto-mount resolver with ErrorBoundary and structured error posting.
-- `src-tauri/tauri.conf.json` `script-src` CSP update for local preview modules.
+- `src-tauri/tauri.conf.json` `script-src` CSP update for local preview modules (OPEN until the packaged WebView2 gate proves it).
 
 **Tests:** transpile keeps ES imports/exports; the import map resolves every exposed module offline; auto-mount preference order; ErrorBoundary catches and posts; the CORS header is present; traversal is rejected; the compile cache returns identical output and a stale compile is cancelled.
 
@@ -685,20 +694,23 @@ Every phase ends with a repository/code/test review before the next starts. No p
 
 ### P6 - Browser-based project Preview and managed dev-server lifecycle
 
-**Goal:** render complete AI-created HTML/React applications through the Browser.
+**Goal:** render complete AI-created HTML/React applications through the Browser, with one small, honest process owner.
 
 **Work:**
 
-- Add a project-scoped Preview manager with explicit process ownership and no orphaned child process.
-- Provide run/stop/restart from the project's own scripts with a one-time project-level confirmation (no per-run popup); show the exact command and that it runs with local-user privileges unless separately sandboxed.
-- Support a bounded static HTML server and the project's selected dev-server script. Detect readiness and expose one registered loopback URL.
-- Open/reuse a Browser page tab labelled Preview and allow the AI and user to interact with the same page.
-- Show bounded server output and failure diagnostics in a Console/Problems workbench tab or section.
-- Review the Tauri CSP/`connect-src` for every new origin (WS relay, preview port) before enabling it; register preview URLs with the Browser URL policy before navigation. No `file://`, no `srcdoc` in the TBAi DOM, and no parent-context access from preview content.
+- **Package manager:** detect from `package.json`'s `packageManager` field first, else the lockfile (`bun.lock`/`bun.lockb` -> bun, `pnpm-lock.yaml` -> pnpm, `yarn.lock` -> yarn, `package-lock.json` -> npm). Supported: bun, npm, pnpm, yarn. An unknown manager is shown and refused with a clear message. Never install dependencies silently: when `node_modules` is missing or the lockfile disagrees, offer an explicit "Install dependencies" action showing the exact command.
+- **Start command:** read the project's own `package.json` scripts and present `dev`, `start`, `preview` (in that preference order) as choices; always show the exact command (`<pm> run <script>`), the working directory and that it runs with local-user privileges. One-time project-level confirmation per project + script (no per-run popup); changing the script asks again. A bounded static file server is the fallback for a plain HTML project with no scripts.
+- **Readiness:** prefer the URL/port the process actually prints; otherwise probe the chosen loopback URL (any HTTP answer = listening, connection refused = keep waiting) until a 60 s deadline (named constant). Timeout keeps the logs, reports "did not become ready within N s" with the last output, and offers Retry / Stop / Change script. An early exit reports the exit code and bounded output tail - never "running".
+- **Port conflicts:** never reuse a server TBAi did not start. If the port already answers, offer "Open the existing server" (an ordinary Browser tab) or "Start ours on another port"; if it collides with another TBAi preview, let the user stop that one or pick a port.
+- **Lifecycle:** one managed process per `WorkspaceRef`. Start refuses while one runs (offer focus/restart). Stop terminates the process TREE (Windows Job Object; POSIX process group on other platforms), waits bounded for exit, then force-kills, and marks stopped only after exit. Restart = stop then start the same script. State is explicit: `stopped -> starting -> ready | failed`, plus `stopping`. App shutdown stops every owned process through the existing shutdown path; a TBAi crash leaves no orphan.
+- **No automatic restart:** after an application restart the server is reported stopped and the user must deliberately press Start again - project scripts are never silently re-run.
+- Open/reuse an ordinary Browser tab for the ready URL so the AI and user share the same page.
+- Show bounded server output and failure diagnostics in a Console/Problems section.
+- Review the Tauri CSP/`connect-src` for every new origin (WS relay, preview port) before enabling it. No `file://`, no `srcdoc` in the TBAi DOM, and no parent-context access from preview content.
 
-**Tests:** project A/B process isolation, command approval, malicious/unknown script handling, port collision, readiness timeout, crash/restart, stop/close/restart app cleanup, loopback-only bind, preview URL allow policy, Browser cookie/state isolation, project-root containment.
+**Tests:** project A/B process isolation, package-manager detection per lockfile, unknown manager refusal, missing-dependencies explicit install, command approval (one-time, re-asked on change), malicious/unknown script handling, port collision with an existing server, readiness timeout, early exit reporting, crash/restart, stop kills the tree, app-restart never auto-runs, loopback-only bind, Browser cookie/state isolation, project-root containment.
 
-**Acceptance:** an approved project HTML/React app appears in Browser, updates on reload/hot reload where the selected dev server supports it, and cannot silently run from another project.
+**Acceptance:** an approved project HTML/React app appears in Browser, updates on reload/hot reload where the selected dev server supports it, cannot silently run from another project, and leaves no orphan process.
 
 ### P7 - Editor (separate decision)
 
@@ -826,12 +838,12 @@ All new tests live under `tests/`. Each security guard needs a test that proves 
 
 These recommendations are part of this draft but require owner approval and an ADR where noted.
 
-1. **Three-area default:** approve permanent Projects/Threads left, chat center, project workbench right.
+1. **Three-area default:** **RESOLVED 2026-12-17** - permanent Projects/Threads left, chat center, project workbench right (shipped in P1).
 2. **Layout engine:** **RESOLVED 2026-12-17** - Dockview owns the center chat only; the right workbench is a hoisted sibling pane in `AppShell.tsx`, outside Dockview and the transcript. The left navigator remains outside.
-3. **Project navigation:** group registered folders and conversations by existing folder IDs; simple chats remain separate; no new project database in v1.
-4. **Browser session sharing:** approve one Agent Browser session per registered project, shared by conversations within that project; simple chats get isolated sessions. No personal Chrome profile import.
+3. **Project navigation:** **RESOLVED 2026-12-17** - group registered folders and conversations by existing folder IDs; simple chats remain separate; no new project database in v1 (shipped in P1/P2).
+4. **Browser session sharing:** **RESOLVED 2026-12-17** - one Agent Browser session per registered project, shared by conversations within that project; simple chats get isolated sessions; no personal Chrome profile import (shipped in P3).
 5. **Browser persistence/security:** **RESOLVED 2026-12-17** - one persistent Chrome profile per project scope; no egress proxy and no strict `--allowed-domains` allowlist (§5.6).
-6. **Preview execution:** approve user-confirmed local project scripts with visible command/privilege disclosure, or defer full app preview until a sandbox exists.
+6. **Preview execution:** **RESOLVED 2026-12-19** - user-confirmed local project scripts with visible command/privilege disclosure: one-time project-level confirmation, no per-run popup (§6 P6).
 7. **Initial workbench scope:** **RESOLVED 2026-12-17** - Browser tabs + on-demand Artifact tabs in the first release; Files/Viewer, Editor and Terminal later.
 8. **Narrow-window behavior:** **RESOLVED** - collapse into drawers/overlays, float the workbench over the chat, and keep a >= 400 px chat floor. Do not force three columns at 480 px.
 9. **Agent Browser install contract:** **RESOLVED 2026-12-18** - local/managed `agent-browser` binary path + a live health/diagnostic check + a visible missing-CLI/Chrome recovery UI. Bundling the ~150 MB Chrome inside the Tauri installer is deferred.
@@ -847,7 +859,7 @@ These recommendations are part of this draft but require owner approval and an A
 
 ## 12. Current CI baseline — implementation blocker
 
-Latest verified state (2026-12-17, checked on the repository's Actions page): the CI baseline is **chronically red** - every `Verify` run on `ui-foundation-upgrade` from #277 through #301 has FAILED, including #298 (`2c1560f`, run `50043518794`), #299 (`0a9f021`), #300 (`bc31b02`) and #301 (`6ef58ba`, run `50068131392`). Do not assume any pushed commit - including the latest - is CI-green. This is a base-repository condition to classify before workspace implementation, not a failure caused by this plan.
+Latest verified state (2026-12-19, checked on the repository's Actions page): the CI baseline is **chronically red** - every `Verify` run on `ui-foundation-upgrade` from #277 through #313 has FAILED, including #298 (`2c1560f`, run `50043518794`), #301 (`6ef58ba`), and #313 (`ebdc788`, the latest reviewed HEAD). Do not assume any pushed commit - including the latest - is CI-green. This is a base-repository condition to classify before workspace implementation, not a failure caused by this plan.
 
 Run #298 is the page-verified example:
 
@@ -863,6 +875,16 @@ Observed failed jobs/steps (from the run page):
 Note: the LOCAL full `bun run verify` on this machine is green (6523 unit+integration pass, 1150 DOM pass, exit 0), so the failures are CI-environment/version specific (OpenCode binary 2.2.6 in CI) unless proven otherwise.
 
 Before implementation, the owner/agent must inspect the current workflow run again, classify each failure as code regression/environment/fixture issue, and establish the project's required green baseline or explicitly isolate an approved exception. Do not mix unrelated baseline fixes into the workspace feature branch without an agreed work plan.
+
+### Open gates (not completed work)
+
+| Gate | Status | Owner / evidence required |
+|---|---|---|
+| CI baseline green | **OPEN** | Classify Verify #313's failures; the remote baseline is red (#277-#313) while the local full verify is green. |
+| G1 packaged WebView2 origin verification | **BLOCKED** | Requires `tauri-driver` + `msedgedriver`; automated allowlist/CSP tests cover the invariants meanwhile. |
+| Relay socket idle probe (4+ min) | **OPEN** | Manual probe; `websocket: { idleTimeout: 120, sendPings: true }` is the configured answer. |
+| P4b packaged TSX/Tailwind/Lucide/Recharts render | **OPEN** | Packaged WebView2 gate after the `script-src` CSP update. |
+| Live OpenCode model turn + permission prompt | **OPEN** | Needs a configured provider/model. |
 
 ---
 

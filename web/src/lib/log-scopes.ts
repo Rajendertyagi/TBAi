@@ -27,6 +27,8 @@ export const CLIENT_LOG_SCOPES = [
   "quick-messages.ui",
   "mcp.ui",
   "folders.ui",
+  /** Right workbench: panel lifecycle, browser relay and tab actions. */
+  "right-panel",
 ] as const;
 
 export type ClientLogScope = (typeof CLIENT_LOG_SCOPES)[number];
