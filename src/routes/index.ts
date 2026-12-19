@@ -28,6 +28,7 @@ import workspaceApp from "./workspace";
 import foldersApp from "./folders";
 import workbenchApp from "./workbench";
 import opencodeApp from "./opencode";
+import opencodeBridgeApp from "./opencodeBridge";
 import serverApp from "./server";
 import preferencesApp from "./preferences";
 
@@ -194,6 +195,10 @@ app.route("/api/scheduler", schedulerApp);
 
 // OpenCode agent mode: managed server proxy + session lifecycle seam.
 app.route("/api/opencode", opencodeApp);
+
+// Internal loopback bridge the provisioned OpenCode plugin calls for browser
+// tools (token-authenticated; resolves its session pair to a workspace scope).
+app.route("/api/internal/opencode-browser", opencodeBridgeApp);
 
 // Single application server identity + explicit port restart.
 app.route("/api/server", serverApp);

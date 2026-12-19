@@ -46,6 +46,7 @@ import {
   type OpenCodeShutdownResult,
 } from "./connectionState";
 import { genuiProvisioningEnv } from "./genuiProvisioning";
+import { browserPluginProvisioningEnv } from "./browserPluginProvisioning";
 /** Appends a chunk to a bounded tail buffer, keeping only the last `maxBytes`. Pure. */
 export function appendTail(tail: string, chunk: string, maxBytes: number): string {
   const next = tail + chunk;
@@ -784,6 +785,12 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     // GenUI guidance for EVERY workspace folder: files provisioned into
     // TBAi's data dir, delivered through a MERGED OPENCODE_CONFIG_CONTENT.
     const genuiEnv = genuiProvisioningEnv();
+    // The browser plugin merge CHAINS on GenUI's result: both write the same
+    // env key, so merging each from process.env independently would let the
+    // later spread erase the earlier one.
+    const browserPluginEnv = browserPluginProvisioningEnv(
+      genuiEnv.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT,
+    );
     const argv = buildOpenCodeServeArgs(resolvedBinary, this.config);
     const commandLine = argv.map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" ");
 
@@ -793,7 +800,7 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
         cwd: this.config.serverHomeDir,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, ...profileEnv, ...genuiEnv },
+        env: { ...process.env, ...profileEnv, ...genuiEnv, ...browserPluginEnv },
         detached: true,
       });
       return child;
@@ -802,7 +809,10 @@ export class OpenCodeServerManager implements ManagedChildStopProvider {
     const result = spawnSuspendedIntoJob({
       commandLine,
       cwd: this.config.serverHomeDir,
-      env: { ...process.env, ...profileEnv, ...genuiEnv } as Record<string, string>,
+      env: { ...process.env, ...profileEnv, ...genuiEnv, ...browserPluginEnv } as Record<
+        string,
+        string
+      >,
     });
 
     // Adapt to Subprocess-like shape.

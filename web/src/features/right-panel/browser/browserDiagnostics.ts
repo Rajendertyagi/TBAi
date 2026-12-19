@@ -28,6 +28,17 @@ export interface BrowserInstallDiagnostic {
   installHint: string | null;
   version: string | null;
   failedChecks: string[];
+  /** Category per failed check id (`browser`, `cli`, …); unknown ids are absent. */
+  failedCheckCategories: Record<string, string>;
+}
+
+/** Project a JSON object to its string-valued entries, dropping everything else. */
+function stringRecord(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const entries = Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string",
+  );
+  return Object.fromEntries(entries);
 }
 
 /** Validate an unknown diagnostics body; null when it is not a diagnostic. */
@@ -44,7 +55,38 @@ export function parseBrowserDiagnostic(value: unknown): BrowserInstallDiagnostic
     installHint: typeof value.installHint === "string" ? value.installHint : null,
     version: typeof value.version === "string" ? value.version : null,
     failedChecks,
+    failedCheckCategories: stringRecord(value.failedCheckCategories),
   };
+}
+
+/**
+ * Outcome of the latest diagnostics read per scope.
+ *
+ * The relay hook owns the diagnostic value itself; this only records whether
+ * the last read resolved a body, so the surface can tell a failed re-check from
+ * an unchanged one instead of silently keeping the old card. A failed read is
+ * never treated as an authoritative answer.
+ */
+const readFailed = new Map<string, boolean>();
+const readListeners = new Set<() => void>();
+
+function setReadFailed(scopeKey: string, failed: boolean): void {
+  if ((readFailed.get(scopeKey) ?? false) === failed) return;
+  readFailed.set(scopeKey, failed);
+  for (const listener of readListeners) listener();
+}
+
+/** Subscribe to diagnostics read outcomes; returns the unsubscribe function. */
+export function subscribeDiagnosticsReads(listener: () => void): () => void {
+  readListeners.add(listener);
+  return () => {
+    readListeners.delete(listener);
+  };
+}
+
+/** True when the latest diagnostics read for the scope failed (or was unreadable). */
+export function diagnosticsReadFailed(scopeKey: string | null): boolean {
+  return scopeKey !== null && readFailed.get(scopeKey) === true;
 }
 
 /**
@@ -67,14 +109,18 @@ export async function fetchBrowserDiagnostics(
         scopeKey,
         status: response.status,
       });
+      setReadFailed(scopeKey, true);
       return null;
     }
-    return parseBrowserDiagnostic(await response.json());
+    const diagnostic = parseBrowserDiagnostic(await response.json());
+    setReadFailed(scopeKey, diagnostic === null);
+    return diagnostic;
   } catch (error: unknown) {
     logger.warn("right-panel", "browser_diagnostics_failed", {
       scopeKey,
       error: error instanceof Error ? error.message : String(error),
     });
+    setReadFailed(scopeKey, true);
     return null;
   }
 }

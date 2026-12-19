@@ -6,6 +6,34 @@
  * (same feature, one owner) avoids editing it mid-flight. They can be folded
  * into `rightPanelConfig.copy` when the P3 browser slices converge.
  */
+import type { BrowserInstallState } from "./browserDiagnostics";
+
+/**
+ * Recovery copy per install state. The state is the switch - never the
+ * server's message text - so a hostile or changed message cannot rename a
+ * state's guidance.
+ */
+export const diagnosticStateCopy: Record<BrowserInstallState, { title: string; guidance: string }> =
+  {
+    ready: {
+      title: "Browser stream unavailable",
+      guidance: "The browser installation looks healthy. Retry to reconnect the stream.",
+    },
+    cli_missing: {
+      title: "Agent Browser is not installed",
+      guidance: "Install the Agent Browser CLI, then check again.",
+    },
+    chrome_missing: {
+      title: "Chrome is missing",
+      guidance:
+        "Agent Browser is installed, but its Chrome browser is missing. Install it, then check again.",
+    },
+    doctor_failed: {
+      title: "Browser setup check failed",
+      guidance: "Fix the failing checks below, then check again.",
+    },
+  };
+
 export const browserViewportCopy = {
   viewportLabel: "Browser viewport",
   connecting: "Connecting to the browser stream…",
@@ -19,11 +47,16 @@ export const browserViewportCopy = {
   agentDriving: "The agent is using this browser.",
   takeControl: "Take control",
   dismiss: "Dismiss",
-  diagnosticsTitle: "Browser setup needs attention",
   diagnosticsLoading: "Checking the browser installation…",
-  diagnosticsUnknown: "The browser installation could not be checked.",
+  diagnosticsUnknownTitle: "Browser setup could not be checked",
+  diagnosticsFailed: "The last check failed - showing the previous result.",
+  diagnosticsNeverChecked: "The check failed. Try again.",
   checkAgain: "Check again",
+  checking: "Checking…",
   installHint: "Suggested fix",
+  versionLabel: "Agent Browser",
+  failedChecksLabel: "Failing checks",
+  retryGuidance: "Retry reconnects the stream; Check again re-reads the installation.",
   live: "Live",
   waitingForFrames: "Waiting for the first frame…",
   blankPage: "about:blank",

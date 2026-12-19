@@ -10,6 +10,7 @@ import {
   type RelaySocketData,
 } from "./browser/relay";
 import { isPortEnvLocked, persistConfiguredPort } from "./server-port";
+import { browserBridgePointer } from "./opencode/browserPluginProvisioning";
 
 export type BunServer = ReturnType<typeof Bun.serve>;
 export type FetchHandler = (req: Request) => Response | Promise<Response>;
@@ -185,6 +186,28 @@ function setActive(server: BunServer, port: number): void {
 }
 
 /**
+ * Mirrors the live listener origin into the browser bridge pointer.
+ *
+ * The port is the one the socket actually bound (`server.port`), falling back
+ * to the requested port for fake servers without one. Best-effort like the
+ * port mirror file: a pointer failure is logged and never breaks the listener.
+ */
+function publishBridgePointer(server: BunServer, requestedPort: number): void {
+  const livePort =
+    typeof server.port === "number" && server.port >= 1 && server.port <= 65535
+      ? server.port
+      : requestedPort;
+  if (!Number.isInteger(livePort) || livePort < 1) return;
+  try {
+    browserBridgePointer.write(livePort);
+  } catch (err) {
+    logger.warn("opencode", "opencode.browser_bridge_pointer_write_failed", {
+      ...normalizeError(err),
+    });
+  }
+}
+
+/**
  * Boot bind with self-heal: an explicitly configured port (PORT env) that is
  * occupied is an operator conflict and fails honestly; anything else scans
  * upward and persists the winner so the mirror file, the next boot, and the
@@ -197,6 +220,7 @@ export function bindBootPort(port: number): { server: BunServer; port: number } 
   try {
     const server = bindListener(port);
     setActive(server, port);
+    publishBridgePointer(server, port);
     return { server, port };
   } catch (err) {
     if (!isAddrInUse(err) || isPortEnvLocked()) throw err;
@@ -208,6 +232,7 @@ export function bindBootPort(port: number): { server: BunServer; port: number } 
         });
         const server = bindListener(next);
         setActive(server, next);
+        publishBridgePointer(server, next);
         return { server, port: next };
       } catch (healErr) {
         if (!isAddrInUse(healErr)) throw healErr;
@@ -250,6 +275,9 @@ export async function restartListener(port: number): Promise<{ port: number; res
     throw new Error(`port_persist_failed: ${(err as Error)?.message ?? err}`, { cause: err });
   }
   setActive(next, port);
+  // The listener moved: rewrite the bridge pointer so the plugin follows the
+  // live origin. The bearer token is per-launch and deliberately unchanged.
+  publishBridgePointer(next, port);
   // The page that triggered this restart is still on the old port, and it asks
   // the new origin whether it is up. That request is cross-origin, so the new
   // listener has to trust the old page's origin (see `src/config/cors.ts`) —

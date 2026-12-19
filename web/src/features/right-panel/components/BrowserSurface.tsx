@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { WorkspaceRef } from "@shared/workspaceRef";
 import {
   ArrowLeft,
@@ -16,7 +16,12 @@ import { rightPanelConfig } from "../config";
 import { isBrowserTabLive, type BrowserTabRecord } from "../state/rightPanelStore";
 import { workspaceRefKey } from "../state/scopeRef";
 import { useFocusPanel } from "../state/useFocusPanel";
-import { browserViewportCopy as copy } from "../browser/browserCopy";
+import { browserViewportCopy as copy, diagnosticStateCopy } from "../browser/browserCopy";
+import {
+  diagnosticsReadFailed,
+  subscribeDiagnosticsReads,
+  type BrowserInstallDiagnostic,
+} from "../browser/browserDiagnostics";
 import { useBrowserRelay, type BrowserRelayView } from "../browser/useBrowserRelay";
 import {
   useBrowserChrome,
@@ -56,51 +61,138 @@ function relayLabel(relay: BrowserRelayView): string {
   }
 }
 
-/** Centered state card over the viewport for the terminal/unavailable states. */
-function RelayStateCard({ relay }: { relay: BrowserRelayView }) {
-  if (relay.phase === "unavailable") {
-    const diagnostic = relay.diagnostics;
-    return (
-      <div
-        data-testid="browser-diagnostics"
-        data-install-state={diagnostic?.state ?? "unknown"}
-        className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/95 p-6 text-center"
-      >
-        <h2 className="text-sm font-medium text-foreground">{copy.diagnosticsTitle}</h2>
-        <p className="max-w-80 text-xs text-muted-foreground">
-          {diagnostic?.message ??
-            (relay.diagnosticsLoading ? copy.diagnosticsLoading : copy.diagnosticsUnknown)}
+/**
+ * Failed checks as the DTO's stable facts: check id plus its category. The
+ * CLI's own `fix` text is not part of the allowlisted DTO and is never shown.
+ */
+function FailedCheckList({ diagnostic }: { diagnostic: BrowserInstallDiagnostic }) {
+  if (diagnostic.failedChecks.length === 0) return null;
+  return (
+    <div data-testid="browser-diagnostics-failed-checks" className="max-w-80 text-left">
+      <p className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+        {copy.failedChecksLabel}
+      </p>
+      <ul className="mt-0.5 flex flex-col gap-0.5">
+        {diagnostic.failedChecks.map((id) => {
+          const category = diagnostic.failedCheckCategories[id];
+          return (
+            <li
+              key={id}
+              data-testid="browser-diagnostics-failed-check"
+              className="flex items-center gap-1.5 font-mono text-2xs text-muted-foreground"
+            >
+              <span className="truncate">{id}</span>
+              {category ? (
+                <span className="shrink-0 rounded border border-border/60 px-1 uppercase">
+                  {category}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Recovery card for an unusable stream: install state guidance, the
+ * allowlisted diagnostic facts, and the two recovery actions. "Check again"
+ * re-reads the installation; "Retry" reconnects the relay, and the card
+ * disappears by itself when the relay reports streaming again.
+ */
+function DiagnosticsCard({
+  relay,
+  checkFailed,
+}: {
+  relay: BrowserRelayView;
+  checkFailed: boolean;
+}) {
+  const diagnostic = relay.diagnostics;
+  const busy = relay.diagnosticsLoading;
+  const stateCopy = diagnostic ? diagnosticStateCopy[diagnostic.state] : null;
+  const title = stateCopy?.title ?? (busy ? copy.diagnosticsLoading : copy.diagnosticsUnknownTitle);
+  return (
+    <div
+      data-testid="browser-diagnostics"
+      data-install-state={diagnostic?.state ?? "unknown"}
+      aria-busy={busy || undefined}
+      className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/95 p-6 text-center"
+    >
+      <h2 className="text-sm font-medium text-foreground">{title}</h2>
+      {diagnostic?.message ? (
+        <p
+          data-testid="browser-diagnostics-message"
+          className="max-w-80 text-xs text-muted-foreground"
+        >
+          {diagnostic.message}
         </p>
-        {diagnostic?.installHint ? (
-          <code
-            data-testid="browser-diagnostics-hint"
-            className="max-w-80 truncate rounded-md border border-border/60 bg-muted/30 px-2 py-1 font-mono text-xs"
-            title={diagnostic.installHint}
-          >
-            {diagnostic.installHint}
-          </code>
-        ) : null}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="browser-diagnostics-refresh"
-            disabled={relay.diagnosticsLoading}
-            onClick={relay.refreshDiagnostics}
-            className={ACTION_CLASS}
-          >
-            {copy.checkAgain}
-          </button>
-          <button
-            type="button"
-            data-testid="browser-relay-retry"
-            onClick={relay.retry}
-            className={ACTION_CLASS}
-          >
-            {copy.retry}
-          </button>
-        </div>
+      ) : null}
+      {stateCopy ? (
+        <p
+          data-testid="browser-diagnostics-guidance"
+          className="max-w-80 text-xs text-muted-foreground"
+        >
+          {stateCopy.guidance}
+        </p>
+      ) : null}
+      {diagnostic?.version ? (
+        <p data-testid="browser-diagnostics-version" className="text-2xs text-muted-foreground/80">
+          {copy.versionLabel} {diagnostic.version}
+        </p>
+      ) : null}
+      {diagnostic ? <FailedCheckList diagnostic={diagnostic} /> : null}
+      {diagnostic?.installHint ? (
+        <code
+          data-testid="browser-diagnostics-hint"
+          className="max-w-80 truncate rounded-md border border-border/60 bg-muted/30 px-2 py-1 font-mono text-xs"
+          title={diagnostic.installHint}
+        >
+          {diagnostic.installHint}
+        </code>
+      ) : null}
+      {busy ? (
+        <p data-testid="browser-diagnostics-loading" className="text-2xs text-muted-foreground">
+          {copy.diagnosticsLoading}
+        </p>
+      ) : null}
+      {checkFailed && !busy ? (
+        <p
+          role="alert"
+          data-testid="browser-diagnostics-error"
+          className="max-w-80 text-2xs text-destructive"
+        >
+          {diagnostic ? copy.diagnosticsFailed : copy.diagnosticsNeverChecked}
+        </p>
+      ) : null}
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="browser-diagnostics-refresh"
+          disabled={busy}
+          onClick={relay.refreshDiagnostics}
+          className={ACTION_CLASS}
+        >
+          {busy ? copy.checking : copy.checkAgain}
+        </button>
+        <button
+          type="button"
+          data-testid="browser-relay-retry"
+          onClick={relay.retry}
+          className={ACTION_CLASS}
+        >
+          {copy.retry}
+        </button>
       </div>
-    );
+      <p className="max-w-80 text-2xs text-muted-foreground/80">{copy.retryGuidance}</p>
+    </div>
+  );
+}
+
+/** Centered state card over the viewport for the terminal/unavailable states. */
+function RelayStateCard({ relay, checkFailed }: { relay: BrowserRelayView; checkFailed: boolean }) {
+  if (relay.phase === "unavailable") {
+    return <DiagnosticsCard relay={relay} checkFailed={checkFailed} />;
   }
   if (relay.phase === "closed") {
     return (
@@ -507,6 +599,11 @@ export function BrowserSurface({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const relay = useBrowserRelay({ tab, scopeRef, canvasRef });
   const chrome = useBrowserChrome({ tab, scopeRef, relay, live });
+  // Whether the latest diagnostics read failed - the relay hook keeps the last
+  // good diagnostic, so this is what lets the card say the result is stale.
+  const checkFailed = useSyncExternalStore(subscribeDiagnosticsReads, () =>
+    diagnosticsReadFailed(scopeKey),
+  );
 
   // One notice per agent-owned tab: dismissing it on tab A does not hide it
   // when the agent moves to tab B.
@@ -563,7 +660,7 @@ export function BrowserSurface({
               onContextMenu={(event) => event.preventDefault()}
               className="max-h-full max-w-full object-contain outline-none focus-visible:ring-1 focus-visible:ring-ring"
             />
-            <RelayStateCard relay={relay} />
+            <RelayStateCard relay={relay} checkFailed={checkFailed} />
             <ReconnectBanner relay={relay} />
             {showAgentNotice ? (
               <div

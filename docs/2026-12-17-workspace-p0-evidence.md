@@ -251,3 +251,158 @@ removed token or Origin check flips a test rather than passing quietly.
   app instance, presented at upgrade) is a P3 decision.
 - The relay's no-Origin acceptance is a spike simplification, not a final
   security posture.
+
+## P3c - G1 packaged-origin verification status (2026-12-19, HEAD e8b1876)
+
+**G1 status: GATED, not run.** `bun run verify:packaged-origin` drives the
+packaged Tauri WebView through `tauri-driver` paired with the `msedgedriver`
+that matches the installed WebView2 runtime. Neither is installed on this
+machine, so the live origin observation stays skipped by decision 8; nothing
+was installed for it.
+
+What is verified in process instead (`tests/unit/config/`):
+
+- `packaged-origin-allowlist.test.ts` (10 tests) - `PACKAGED_APP_ORIGINS` is the
+  exact set the CORS policy trusts when no page port is served: it contains
+  `EXPECTED_PACKAGED_ORIGIN` (`http://app.localhost`, imported from the G1 script
+  so the allowlist and the verifier cannot drift), every entry is a bare
+  localhost origin with no wildcard/path/query/fragment, every entry is accepted
+  by `isAllowedCorsOrigin(origin, [])`, a loopback origin is trusted only for a
+  served port, and foreign origins (`https://evil.example`,
+  `http://app.localhost.evil.example`, `http://app.localhost:80`,
+  `http://app.localhost/evil`, an opaque `null`, an empty Origin) are refused.
+- `tauri-csp.test.ts` (4 tests) - parses `app.security.csp` from
+  `src-tauri/tauri.conf.json` into directives and asserts, tolerant of
+  formatting/order, that no directive is declared twice; `connect-src` allows
+  `'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*`
+  (the Browser relay WS, with no bare `ws:`/`*`); `frame-src` allows
+  `'self' blob: data:` (the sandboxed Artifact iframe); and `img-src` allows
+  `http://127.0.0.1:* http://localhost:*` (the screenshot media route
+  `/api/workbench/screenshots/:id`).
+
+| Check | Result |
+|---|---|
+| `bun test --isolate tests/unit/config/packaged-origin-allowlist.test.ts tests/unit/config/tauri-csp.test.ts` | **14 pass, 0 fail**, 68 `expect()` calls, 2 files |
+| Guard-failure proof: same tests in a scratch detached worktree with `http://app.localhost` removed from the allowlist and `ws://localhost:*`, `frame-src data:` and the `img-src` loopback pair removed from the CSP | exactly those 4 tests fail (**10 pass / 4 fail**); worktree removed afterwards |
+| `bun run typecheck` | **exit 0** |
+| `bun run lint` | **exit 0** - 1553 files, 1 pre-existing info: `tests/dom/components/streamdown-mermaid-multi.test.tsx:284` |
+| `bun run format:check` | **exit 0** - 1553 files |
+
+What a future G1 run must do, once the drivers exist (Windows machine with a
+packaged app):
+
+```
+bun run verify:packaged-origin
+```
+
+With defaults it drives `TBAi-windows-x64-portable/TBAi.exe`; otherwise pass
+`--app=<exe>`, `--driver=<tauri-driver>` and `--native-driver=<msedgedriver>`
+(or `TAURI_DRIVER` / `EDGEDRIVER`). It must observe the WebView origin exactly
+`http://app.localhost`, read `GET /api/server/instance` from inside that
+origin, and match its instance id against the direct `127.0.0.1` read.
+
+## P3c - OpenCode browser plugin delivery probe (2026-12-19, HEAD e8b1876)
+
+Finding 1 of the P3c audit: the delivery path through the merged
+`OPENCODE_CONFIG_CONTENT` was not proven end to end - the automated suites
+import the emitted module directly - and the recorded evidence was
+contradictory (`plugin list --standalone` printed "No plugins found" while the
+debug log showed `loading plugin`). This probe closes that with a REAL
+isolated `opencode serve` started with the exact env TBAi's managed child gets.
+
+### Command and environment
+
+Binary: `D:\Coding\OpenCode\opencode.exe`, **`opencode v2.6.3`** (the server's
+`/api/info` also reports `"version":"2.6.3"`). Scratch script outside the repo
+(nothing added to the tree), bun 1.4.5, Windows.
+
+- `DATA_DIR` = a fresh temp dir. The script imports
+  `browserPluginProvisioningEnv()` and passes the resulting
+  `OPENCODE_CONFIG_CONTENT` to the child. In the chained run it first calls
+  `genuiProvisioningEnv()` and merges the browser plugin ONTO that value,
+  exactly as `serverManager.ts` does.
+- Isolated `OPENCODE_CONFIG_DIR`, `OPENCODE_DATA_DIR`, `OPENCODE_CACHE_DIR`,
+  `XDG_{CONFIG,DATA,CACHE,STATE}_HOME` under the same temp dir.
+- Inherited `OPENCODE_CONFIG`, `OPENCODE_PASSWORD`, `OPENCODE_SERVER_PASSWORD`,
+  `OPENCODE_CLIENT`, `OPENCODE_SESSION_ID`, `OPENCODE_LOG_DIR`,
+  `OPENCODE_TERMINAL` and every `OPENCHAMBER_*` variable are REMOVED from the
+  child env. Without that, the host agent's own OpenChamber config loads its
+  plugins instead - the first attempt did exactly that and proved nothing.
+- Command: `opencode serve --hostname 127.0.0.1 --port <n> --print-logs --log-level debug`,
+  then `GET /api/plugin` (Basic auth, password printed by the server) to boot
+  the location.
+
+### Observed
+
+Plain run, the child's `OPENCODE_CONFIG_CONTENT`:
+
+```json
+{"plugins":["<tmp>\\tbai-data\\opencode-browser-plugin"]}
+```
+
+Chained run (what a managed start really builds):
+
+```json
+{"instructions":["<tmp>\\tbai-data\\opencode-genui\\genui-compact.md"],"skills":{"paths":["<tmp>\\tbai-data\\opencode-genui\\skills"]},"plugins":["<tmp>\\tbai-data\\opencode-browser-plugin"]}
+```
+
+Server log in both runs:
+
+```
+msg="loading plugin" id="<tmp>\\tbai-data\\opencode-browser-plugin"
+  entrypoint=file:///<tmp>/tbai-data/opencode-browser-plugin/index.ts
+```
+
+The directory form IS loaded through `OPENCODE_CONFIG_CONTENT.plugins`; no
+alternate delivery form is needed. `GET /api/plugin` still answered
+`200 {"location":{...},"data":[]}`, and `opencode plugin list --standalone`
+still printed `No plugins found` in the same env that logged `loading plugin` -
+so the contradiction is resolved: those surfaces enumerate PACKAGE plugins
+only; a local directory plugin is loaded without being listed. The
+`loading plugin` line is the load evidence, not the list.
+
+Setup execution: a variant run appended a marker write AFTER
+`ctx.tool.transform(...)` resolved in the emitted entry point. The marker
+appeared, so `setup()` completed and both tool registrations were accepted by
+2.6.3's transform contract. That run answers "did setup execute" only; the
+delivery proof above is the unmodified module.
+
+### Binary version vs the plan (minor finding 3)
+
+The plan pinned `opencode.exe 2.6.1`; the installed binary is **2.6.3**. Repo
+policy is a minimum version, not a pin: `OPENCODE_CONFIG.minimumVersion` is
+`2.5.1` with no upper bound for stable releases (`src/config/opencode.ts:76-84`).
+**2.6.3 is explicitly accepted** for this evidence. No 2.6.1 binary is available
+on this machine to re-probe, and pinning the plan to a version older than the
+installed one would prove less, not more.
+
+### What the automated tests prove
+
+`bun test --isolate` over the five affected files - **45 pass, 0 fail, 191
+`expect()` calls, 5 files, exit 0**:
+
+- `tests/unit/opencode/browser-plugin-provisioning.test.ts` - the merge is
+  non-destructive (user plugins and unrelated keys kept; invalid JSON, non-array
+  `plugins` refused), the emitted directory is idempotent and import-free, the
+  env chain keeps GenUI's keys, the bridge pointer follows the listener port
+  change, and the token is never logged.
+- `tests/integration/opencode/browser-plugin-dispatch.test.ts` - the emitted
+  module, imported with a fake plugin context, registers exactly `browser` and
+  `browser_action`, builds payloads from trusted context only, asserts
+  permission before acting, and re-reads the pointer per call.
+- `tests/integration/browser/opencode-bridge-route.test.ts` and
+  `opencode-bridge-cross-scope.test.ts` - the bridge route's bearer-token auth,
+  non-loopback refusal, unmapped-pair refusal, and per-conversation project
+  scope isolation.
+- `tests/integration/opencode/browser-bridge-pointer-lifecycle.test.ts` - a
+  real listener boot writes the pointer and shutdown deletes it.
+
+None of these exercises OpenCode's own loader; that is what this probe adds.
+
+### Still unproven
+
+- A **live model turn** invoking `browser` / `browser_action` from OpenCode and
+  the result flowing back through the bridge into TBAi's browser session (needs
+  a configured provider/model).
+- The real **permission prompt** for `browser_action` (a rule resolving to
+  `ask` and the user's answer), including the deny/reject path.

@@ -7,6 +7,7 @@ import { mcpManager } from "./services/mcp/manager";
 import { browserSessionManager } from "./services/browser/sessionManager";
 import { openCodeServerManager } from "./services/opencode/serverManager";
 import { beginShutdown } from "./services/opencode/connectionState";
+import { browserBridgePointer } from "./services/opencode/browserPluginProvisioning";
 import { chatRuns } from "./services/chat-runs";
 import {
   recoverEssential,
@@ -417,6 +418,9 @@ export async function rollbackPartialStartup(): Promise<StartupRollbackResult> {
       logger.warn("server", "shutdown_stop_failed", { ...normalizeError(err) });
     }
   }
+  // Rollback abandons this launch: never leave a bridge pointer naming a
+  // listener that is no longer serving. Idempotent when none was written.
+  browserBridgePointer.remove();
 
   // 4. Terminal-failure check: any DB-capable work still unsettled?
   //
@@ -537,6 +541,11 @@ async function runShutdown(
   } catch (err) {
     logger.warn("server", "shutdown_stop_failed", { ...normalizeError(err) });
   }
+
+  // The listener is going away, so the bridge pointer must stop advertising it:
+  // a plugin that read a stale origin/token after shutdown would retry a dead
+  // bridge. Removed before the runtimes the plugin talks to are torn down.
+  browserBridgePointer.remove();
 
   // Stop journal reconciliation BEFORE the OpenCode server goes away: a pass
   // already probing would otherwise race the child's teardown, and the drain
