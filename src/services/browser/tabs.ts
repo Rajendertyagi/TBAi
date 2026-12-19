@@ -11,6 +11,12 @@
  * must not be indistinguishable from "could not ask". The same rule makes a
  * missing `targetId` a typed refusal instead of a guess at another tab.
  *
+ * Every multi-call operation holds the scope's command slot for its whole
+ * sequence (`runExclusive`): an agent action spans list -> validate ->
+ * execute, and `newTab` spans daemon probe -> list -> create -> list ->
+ * startup-tab cleanup -> owner attribution, so concurrent callers in one
+ * scope can neither interleave nor misattribute ownership.
+ *
  * ## Ownership metadata (non-authoritative)
  *
  * The service records who OPENED a tab (`owner: "user" | "agent"`) per
@@ -23,17 +29,22 @@
  * An agent action is resolved against one `targetId` and then re-checked
  * against the live active tab: if the active tab is no longer the resolved one
  * (the user switched tabs in between), the action is DROPPED - never retargeted
- * at whatever is active now. Page-level staleness (a navigation inside one tab)
- * is the relay's generation contract, not this service's.
+ * at whatever is active now. The re-list, the check and the CLI action are one
+ * unit on the scope's command slot (`runExclusive`), so no other TBAi-issued
+ * command for the scope can slip between them. Page-level staleness (a
+ * navigation inside one tab) is the relay's generation contract, not this
+ * service's.
  *
  * The target comes from the agent's own last resolved tab: an agent-owned open
  * records the tab it created, and a later action is checked against that
  * record. A read does NOT move the record - otherwise reading the user's tab
  * would retarget the next action at it. Only an agent-owned tab is ever
  * resolvable: closing a tab forgets it, and an explicit user takeover
- * (`takeControl`) both marks the tab user-owned and forgets the agent's
- * target, so the next agent action is refused instead of hitting the user's
- * tab.
+ * (`takeControl`) marks the tab user-owned, forgets the agent's target, and
+ * ABORTS an agent action already running for the scope, so the next agent
+ * action is refused instead of hitting the user's tab and the current one
+ * cannot outlive the takeover. An aborted action reports a typed
+ * `{ status: "aborted" }` outcome; a caller cancellation still propagates.
  *
  * ## Cold starts
  *
@@ -62,7 +73,11 @@ import {
 } from "../browser";
 import { ToolError } from "../tools";
 import { workspaceRefKey } from "../workbench/scopeResolver";
-import { browserSessionManager, type BrowserSessionManager } from "./sessionManager";
+import {
+  browserSessionManager,
+  type BrowserSessionManager,
+  type BrowserSlotRunner,
+} from "./sessionManager";
 
 /** The one listing invocation; `--json` carries the stable target ids. */
 export const BROWSER_TAB_LIST_ARGS: readonly string[] = ["tab", "list", "--json"];
@@ -225,10 +240,16 @@ export interface BrowserPageHtml {
   bytes: number;
 }
 
-/** Resolved outcome of one agent action: executed, or deliberately dropped. */
+/**
+ * Resolved outcome of one agent action: executed, deliberately dropped, or
+ * aborted by a user takeover. Every executed/aborted outcome carries a
+ * {@link BrowserResult}, so callers can render it without branching on why the
+ * action did not run.
+ */
 export type BrowserAgentActionOutcome =
   | { status: "ran"; targetId: string; result: BrowserResult }
-  | { status: "dropped"; targetId: string; reason: "tab_changed" };
+  | { status: "dropped"; targetId: string; reason: "tab_changed" }
+  | { status: "aborted"; targetId: string; result: BrowserResult };
 
 export interface BrowserTabServiceOptions {
   /** Session owner; defaults to the process-wide manager. */
@@ -248,6 +269,23 @@ export function clampBrowserViewport(width: number, height: number): BrowserView
 }
 
 /**
+ * The typed result a takeover-aborted agent action reports: failed, with the
+ * CLI's abort reason when it raised one and a stable fallback otherwise.
+ */
+function abortedActionResult(args: readonly string[], error: unknown): BrowserResult {
+  return {
+    action: args[0] ?? "unknown",
+    ok: false,
+    exitCode: null,
+    stdout: "",
+    stderr:
+      error instanceof Error && error.message
+        ? error.message
+        : "browser action aborted: the user took control",
+  };
+}
+
+/**
  * Typed tab and control operations over one scope's managed session. All
  * references cross this boundary as `targetId`; the ephemeral `t<N>` never
  * leaves.
@@ -258,6 +296,12 @@ export class BrowserTabService {
   private readonly owners = new Map<string, Map<string, BrowserTabOwner>>();
   /** The tab each scope's agent last resolved; the target a later action is checked against. */
   private readonly agentTargets = new Map<string, string>();
+  /**
+   * Abort handles of agent actions per scope (running or queued; the command
+   * slot serializes them). Takeover fires them; a set because parallel tool
+   * calls can queue more than one.
+   */
+  private readonly agentAborts = new Map<string, Set<AbortController>>();
 
   constructor(options: BrowserTabServiceOptions = {}) {
     this.manager = options.manager ?? browserSessionManager;
@@ -284,36 +328,42 @@ export class BrowserTabService {
       if (!url) throw new BrowserTabError("invalid_url", "tab new requires an http(s) url");
       args.push(url);
     }
-    // Ask the daemon state BEFORE any spawning command: `session info` never
-    // starts one, so a `false` here proves the list below is the daemon's own
-    // startup tab rather than something a user left open.
-    const wasRunning = await this.daemonRunning(ref);
-    // The CLI does not report the new tab's stable id, so the opener is
-    // attributed by diffing the live list. Metadata only: a concurrent open in
-    // the same scope can at worst mislabel an owner, never a tab.
-    const before = new Set((await this.listNative(ref)).map((tab) => tab.targetId));
-    await this.runOrThrow(ref, args, "tab new");
-    let tabs = await this.listNative(ref);
-    const owners = this.ownersFor(ref);
-    for (const tab of tabs) {
-      if (!before.has(tab.targetId)) owners.set(tab.targetId, options.owner ?? "user");
-    }
-    if (wasRunning === false) {
-      // Proven cold: the pre-create list was exactly the startup tab set.
-      // Close the untouched blank ones now that the requested tab exists, so
-      // `tab new` never leaves an orphan behind, then reconcile once more.
-      for (const startup of tabs.filter((tab) => before.has(tab.targetId))) {
-        if (!isUntouchedBlankTab(startup)) continue;
-        await this.runOrThrow(ref, ["tab", "close", startup.tabId], "tab close");
-      }
-      tabs = await this.listNative(ref);
-    }
-    if (options.owner === "agent") {
+    // The whole probe -> create -> cleanup -> attribution sequence is ONE unit
+    // on the scope's command slot. Two concurrent opens used to interleave
+    // their listings, so each diffed a list that already contained the other's
+    // tab and mislabelled its owner (and its agent target).
+    return this.manager.runExclusive(ref, async (run) => {
+      // Ask the daemon state BEFORE any spawning command: `session info` never
+      // starts one, so a `false` here proves the list below is the daemon's own
+      // startup tab rather than something a user left open.
+      const wasRunning = await this.daemonRunningWith(run);
+      // The CLI does not report the new tab's stable id, so the opener is
+      // attributed by diffing the live list - accurate because no other
+      // command for this scope can run between the diff's two reads.
+      const before = new Set((await this.listNativeWith(run)).map((tab) => tab.targetId));
+      await this.runResultWith(run, args, "tab new");
+      let tabs = await this.listNativeWith(run);
+      const owners = this.ownersFor(ref);
       for (const tab of tabs) {
-        if (!before.has(tab.targetId)) this.rememberAgentTarget(ref, tab.targetId);
+        if (!before.has(tab.targetId)) owners.set(tab.targetId, options.owner ?? "user");
       }
-    }
-    return this.reconcileOwners(ref, tabs);
+      if (wasRunning === false) {
+        // Proven cold: the pre-create list was exactly the startup tab set.
+        // Close the untouched blank ones now that the requested tab exists, so
+        // `tab new` never leaves an orphan behind, then reconcile once more.
+        for (const startup of tabs.filter((tab) => before.has(tab.targetId))) {
+          if (!isUntouchedBlankTab(startup)) continue;
+          await this.runResultWith(run, ["tab", "close", startup.tabId], "tab close");
+        }
+        tabs = await this.listNativeWith(run);
+      }
+      if (options.owner === "agent") {
+        for (const tab of tabs) {
+          if (!before.has(tab.targetId)) this.rememberAgentTarget(ref, tab.targetId);
+        }
+      }
+      return this.reconcileOwners(ref, tabs);
+    });
   }
 
   /**
@@ -395,18 +445,27 @@ export class BrowserTabService {
   }
 
   /**
-   * Hand a tab back to the user (the UI's Take control): record it as
-   * user-owned and forget every agent target pointing at it, so the agent can
-   * never resolve it again. The tab must be live - a stale id is refused.
+   * Hand a tab back to the user (the UI's Take control): abort the scope's
+   * in-flight agent actions, record the tab as user-owned and forget every
+   * agent target pointing at it, so the agent can never resolve it again.
+   * The tab must be live - a stale id is refused.
+   *
+   * The abort happens BEFORE the slot is entered: a running action holds the
+   * scope's command slot, so a takeover that queued first could never cancel
+   * it. The metadata flip then runs in the same slot atomically with its live
+   * check, so no agent action can slip between validation and ownership.
    */
   async takeControl(ref: WorkspaceRef, targetId: string): Promise<BrowserTabRecord[]> {
-    const tabs = await this.listTabs(ref);
-    if (!tabs.some((tab) => tab.targetId === targetId)) {
-      throw new BrowserTabError("tab_not_found", "browser tab not found");
-    }
-    this.ownersFor(ref).set(targetId, "user");
-    this.forgetAgentTarget(targetId);
-    return this.reconcileOwners(ref, tabs);
+    this.yieldToHumanInput(ref);
+    return this.manager.runExclusive(ref, async (run) => {
+      const tabs = this.reconcileOwners(ref, await this.listNativeWith(run));
+      if (!tabs.some((tab) => tab.targetId === targetId)) {
+        throw new BrowserTabError("tab_not_found", "browser tab not found");
+      }
+      this.ownersFor(ref).set(targetId, "user");
+      this.forgetAgentTarget(targetId);
+      return this.reconcileOwners(ref, tabs);
+    });
   }
 
   /**
@@ -498,6 +557,12 @@ export class BrowserTabService {
    * not provably the ACTIVE tab is dropped (the user switched away), never
    * retargeted at the new active tab. An unreadable active tab drops too - the
    * action cannot be proven to hit the tab it resolved.
+   *
+   * The re-list, the check and the CLI action hold the scope's command slot as
+   * one unit, so a tab switch issued by another CLI command cannot interleave
+   * after validation. A takeover aborts the action through its per-scope
+   * controller; that abort resolves as `{ status: "aborted" }`. An abort from
+   * the caller's own signal still propagates as cancellation.
    */
   async runAgentAction(
     ref: WorkspaceRef,
@@ -505,15 +570,39 @@ export class BrowserTabService {
     args: string[],
     options: BrowserExecuteOptions = {},
   ): Promise<BrowserAgentActionOutcome> {
-    const tabs = await this.listTabs(ref);
-    const target = tabs.find((tab) => tab.targetId === targetId);
-    if (!target) throw new BrowserTabError("tab_not_found", "browser tab not found");
-    const active = tabs.find((tab) => tab.active);
-    if (!active || active.targetId !== targetId) {
-      return { status: "dropped", targetId, reason: "tab_changed" };
+    const key = workspaceRefKey(ref);
+    const controller = new AbortController();
+    const callerSignal = options.abortSignal ?? options.signal;
+    // Takeover aborts through the controller; the caller's cancellation keeps
+    // reaching the CLI unchanged through the combined signal.
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, controller.signal])
+      : controller.signal;
+    this.trackAgentAbort(key, controller);
+    try {
+      return await this.manager.runExclusive(ref, async (run) => {
+        const tabs = this.reconcileOwners(ref, await this.listNativeWith(run));
+        const target = tabs.find((tab) => tab.targetId === targetId);
+        if (!target) throw new BrowserTabError("tab_not_found", "browser tab not found");
+        const active = tabs.find((tab) => tab.active);
+        if (!active || active.targetId !== targetId) {
+          return { status: "dropped", targetId, reason: "tab_changed" };
+        }
+        try {
+          const result = await this.runResultWith(run, args, "agent action", {
+            abortSignal: signal,
+          });
+          return { status: "ran", targetId, result };
+        } catch (error) {
+          // Only a takeover abort becomes an outcome; anything else (including
+          // the caller cancelling) stays the error the CLI path raised.
+          if (!controller.signal.aborted) throw error;
+          return { status: "aborted", targetId, result: abortedActionResult(args, error) };
+        }
+      });
+    } finally {
+      this.untrackAgentAbort(key, controller);
     }
-    const result = await this.runResult(ref, args, "agent action", options);
-    return { status: "ran", targetId, result };
   }
 
   /** One fresh list, then the entry for `targetId` or a typed refusal. */
@@ -527,10 +616,11 @@ export class BrowserTabService {
   /**
    * Whether the scope's daemon is already running, asked WITHOUT starting it
    * (`session info` only reads state). `null` means the answer was unreadable:
-   * the caller then keeps the previous behavior instead of guessing.
+   * the caller then keeps the previous behavior instead of guessing. Runs
+   * through the already-held slot runner, never re-entering the queue.
    */
-  private async daemonRunning(ref: WorkspaceRef): Promise<boolean | null> {
-    const result = await this.manager.runCommand(ref, [...BROWSER_SESSION_INFO_ARGS]);
+  private async daemonRunningWith(run: BrowserSlotRunner): Promise<boolean | null> {
+    const result = await run([...BROWSER_SESSION_INFO_ARGS]);
     if (result.exitCode !== 0) return null;
     try {
       const parsed = sessionInfoEnvelopeSchema.safeParse(JSON.parse(result.stdout));
@@ -543,7 +633,16 @@ export class BrowserTabService {
 
   /** Raw live tabs from the CLI; the only authoritative source. */
   private async listNative(ref: WorkspaceRef): Promise<BrowserTab[]> {
-    const result = await this.manager.runCommand(ref, [...BROWSER_TAB_LIST_ARGS]);
+    return this.parseListResult(await this.manager.runCommand(ref, [...BROWSER_TAB_LIST_ARGS]));
+  }
+
+  /** The same listing through an unlocked slot runner (already inside the slot). */
+  private async listNativeWith(run: BrowserSlotRunner): Promise<BrowserTab[]> {
+    return this.parseListResult(await run([...BROWSER_TAB_LIST_ARGS]));
+  }
+
+  /** One listing result -> typed tabs; unreadable never becomes "zero tabs". */
+  private parseListResult(result: BrowserResult): BrowserTab[] {
     if (result.exitCode !== 0) {
       throw new BrowserTabError(
         "command_failed",
@@ -565,6 +664,37 @@ export class BrowserTabService {
     for (const [key, target] of [...this.agentTargets]) {
       if (target === targetId) this.agentTargets.delete(key);
     }
+  }
+
+  /** Register one agent action's abort handle so a takeover can cancel it. */
+  private trackAgentAbort(key: string, controller: AbortController): void {
+    let controllers = this.agentAborts.get(key);
+    if (!controllers) {
+      controllers = new Set();
+      this.agentAborts.set(key, controllers);
+    }
+    controllers.add(controller);
+  }
+
+  /** Drop a settled action's handle; the scope entry goes with the last one. */
+  private untrackAgentAbort(key: string, controller: AbortController): void {
+    const controllers = this.agentAborts.get(key);
+    if (!controllers) return;
+    controllers.delete(controller);
+    if (controllers.size === 0) this.agentAborts.delete(key);
+  }
+
+  /**
+   * Hand a scope back to the human: abort every agent action in it, running or
+   * queued. Used by Take control and by active canvas input (mouse press,
+   * release or wheel; key events) arriving on the relay. An aborted action
+   * reports a typed `aborted` outcome and releases the scope's command slot
+   * when it settles, so takeover never waits on the action it cancelled.
+   */
+  yieldToHumanInput(ref: WorkspaceRef): void {
+    const controllers = this.agentAborts.get(workspaceRefKey(ref));
+    if (!controllers) return;
+    for (const controller of [...controllers]) controller.abort();
   }
 
   /** Attach recorded owners to a live list, pruning entries for gone tabs. */
@@ -596,7 +726,22 @@ export class BrowserTabService {
     operation: string,
     options: BrowserExecuteOptions = {},
   ): Promise<BrowserResult> {
-    const result = await this.manager.runCommand(ref, args, options);
+    return this.runResultWith(
+      (a, o) => this.manager.runCommand(ref, a, o),
+      args,
+      operation,
+      options,
+    );
+  }
+
+  /** The same refusal through an unlocked slot runner (already inside the slot). */
+  private async runResultWith(
+    run: BrowserSlotRunner,
+    args: string[],
+    operation: string,
+    options: BrowserExecuteOptions = {},
+  ): Promise<BrowserResult> {
+    const result = await run(args, options);
     if (result.exitCode !== 0) {
       const reason = result.stderr.trim().slice(0, 500);
       throw new BrowserTabError(

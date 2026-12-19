@@ -381,6 +381,77 @@ describe("busy-session safety and command serialization", () => {
   });
 });
 
+describe("compound operations (runExclusive)", () => {
+  it("holds the scope's slot across the whole task, including several CLI calls", async () => {
+    const events: string[] = [];
+    const gates: Array<() => void> = [];
+    const { runner } = recordingRunner(async (args) => {
+      const command = args.slice(2).join(" ");
+      events.push(`start:${command}`);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      events.push(`end:${command}`);
+      return OK;
+    });
+    const { manager } = createManager({ runCli: runner });
+
+    const compound = manager.runExclusive(projectA, async (run) => {
+      await run(["first"]);
+      await run(["second"]);
+    });
+    const queued = manager.runCommand(projectA, ["third"]);
+
+    while (gates.length < 1) await Bun.sleep(0);
+    expect(events).toEqual(["start:first"]);
+
+    gates[0]!();
+    while (gates.length < 2) await Bun.sleep(0);
+    // The task's second call runs inside the same held slot; the plain
+    // command queued behind it has not started.
+    expect(events).toEqual(["start:first", "end:first", "start:second"]);
+
+    gates[1]!();
+    await compound;
+    while (gates.length < 3) await Bun.sleep(0);
+    expect(events).toEqual([
+      "start:first",
+      "end:first",
+      "start:second",
+      "end:second",
+      "start:third",
+    ]);
+
+    gates[2]!();
+    await queued;
+  });
+
+  it("leaves different scopes independent inside compound tasks", async () => {
+    const events: string[] = [];
+    const gates = new Map<string, () => void>();
+    const { runner } = recordingRunner(async (args) => {
+      const session = args[1] ?? "";
+      events.push(`start:${session}`);
+      await new Promise<void>((resolve) => gates.set(session, resolve));
+      events.push(`end:${session}`);
+      return OK;
+    });
+    const { manager } = createManager({ runCli: runner });
+    const nameA = browserSessionName(projectA);
+    const nameB = browserSessionName(projectB);
+
+    const a = manager.runExclusive(projectA, (run) => run(["get", "url"]));
+    const b = manager.runExclusive(projectB, (run) => run(["get", "url"]));
+
+    while (gates.size < 2) await Bun.sleep(0);
+    // Both scopes are inside their slot at the same time: the slot is
+    // per-scope, not a global lock.
+    expect(events).toEqual([`start:${nameA}`, `start:${nameB}`]);
+
+    gates.get(nameA)!();
+    gates.get(nameB)!();
+    await Promise.all([a, b]);
+  });
+});
+
 describe("idle reaper", () => {
   it("closes only sessions idle for the whole window", async () => {
     const { manager, calls } = createManager({ idleTimeoutMs: IDLE_MS });

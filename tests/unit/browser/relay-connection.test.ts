@@ -6,9 +6,13 @@
  * injected scheduler/dispatcher - so no browser and no network are involved.
  * The real stream is exercised by the integration suite.
  */
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { WorkspaceRef } from "@/shared/workspaceRef.ts";
 import {
+  forwardRelayAction,
   RELAY_MAX_CONSECUTIVE_SEND_FAILURES,
   RelayConnection,
   type RelayActionDispatcher,
@@ -19,6 +23,8 @@ import {
   type RelayUpstreamConnector,
   type RelayUpstreamHandlers,
 } from "@/services/browser/relay.ts";
+import { BrowserSessionManager } from "@/services/browser/sessionManager.ts";
+import { BrowserTabService } from "@/services/browser/tabs.ts";
 
 const REF: WorkspaceRef = { kind: "conversation", conversationId: "relay-unit-conversation" };
 const STREAM_PORT = 43_210;
@@ -454,5 +460,171 @@ describe("RelayConnection inbound serialization", () => {
     await connection.whenInboundSettled();
 
     expect(downstream.ofType("relay_error")[0]?.code).toBe("upstream_unavailable");
+  });
+});
+
+describe("RelayConnection input arbitration", () => {
+  const OK = { exitCode: 0, stdout: "", stderr: "" };
+  const TAB_LIST_STDOUT = JSON.stringify({
+    success: true,
+    data: { tabs: [{ tabId: "t1", targetId: "AAA", active: true }] },
+  });
+
+  interface ArbitrationHarness {
+    connection: RelayConnection;
+    attempts: UpstreamAttempt[];
+    service: BrowserTabService;
+    commands: string[];
+    clickStarted: () => boolean;
+    clickSignal: () => AbortSignal | undefined;
+  }
+
+  let sandbox: string;
+
+  beforeEach(() => {
+    sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "tbai-browser-relay-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  /**
+   * Real manager + tab service, fake CLI: a `click` agent action hangs until
+   * its abort signal fires (the real runner kills the child on abort). The
+   * relay dispatches through the production forwarder, so the abort is the
+   * one a live canvas input would trigger.
+   */
+  function createArbitrationHarness(): ArbitrationHarness {
+    let clickStarted = false;
+    let clickSignal: AbortSignal | undefined;
+    const commands: string[] = [];
+    const manager = new BrowserSessionManager({
+      dataDir: sandbox,
+      now: () => 0,
+      startReaper: false,
+      runCli: async (args, invocation) => {
+        const command = args.slice(2).join(" ");
+        commands.push(command);
+        if (command === "click @e1") {
+          clickStarted = true;
+          clickSignal = invocation.signal;
+          return await new Promise((resolve) => {
+            const finish = () => resolve({ exitCode: null, stdout: "", stderr: "aborted" });
+            if (invocation.signal?.aborted) finish();
+            else invocation.signal?.addEventListener("abort", finish, { once: true });
+          });
+        }
+        if (command === "tab list --json") return { ...OK, stdout: TAB_LIST_STDOUT };
+        return OK;
+      },
+    });
+    const service = new BrowserTabService({ manager });
+    const { connection, attempts } = createHarness({
+      dispatchAction: (action, upstream) =>
+        forwardRelayAction(REF, action, upstream, (scope) => service.yieldToHumanInput(scope)),
+    });
+    return {
+      connection,
+      attempts,
+      service,
+      commands,
+      clickStarted: () => clickStarted,
+      clickSignal: () => clickSignal,
+    };
+  }
+
+  /** Race a stage against a deadline so a hang names itself. */
+  function withDeadline<T>(promise: Promise<T>, label: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`stuck at: ${label}`)), 2_000);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  /**
+   * Connect the relay and start a click that holds the scope's slot. The
+   * action is returned as a property, not as the resolved value: resolving an
+   * async function with a pending promise would adopt it and wait for the
+   * click to settle.
+   */
+  async function startHeldClick(harness: ArbitrationHarness): Promise<{
+    action: ReturnType<BrowserTabService["runAgentAction"]>;
+  }> {
+    await withDeadline(harness.connection.start(), "connection.start");
+    harness.attempts[0]!.handlers.onOpen();
+    const action = harness.service.runAgentAction(REF, "AAA", ["click", "@e1"]);
+    for (let tick = 0; tick < 100 && !harness.clickStarted(); tick++) {
+      await Bun.sleep(0);
+    }
+    if (!harness.clickStarted()) {
+      throw new Error(`click never started: cmds=[${harness.commands.join(",")}]`);
+    }
+    return { action };
+  }
+
+  it("active human input aborts the running agent action and still forwards upstream", async () => {
+    const activeInputs = [
+      { type: "input_mouse", eventType: "mousePressed", x: 1, y: 2 },
+      { type: "input_mouse", eventType: "mouseWheel", x: 3, y: 4, deltaY: 10 },
+      { type: "input_keyboard", eventType: "keyDown", key: "a", modifiers: 0 },
+    ];
+    for (const input of activeInputs) {
+      const harness = createArbitrationHarness();
+      const { action } = await startHeldClick(harness);
+
+      harness.connection.onClientMessage(JSON.stringify({ ...input, generation: 1 }));
+      await withDeadline(harness.connection.whenInboundSettled(), "whenInboundSettled");
+
+      // Read the outcome before cleanup, so a missing abort reports as a
+      // failed assertion rather than a hanging await.
+      const aborted = harness.clickSignal()?.aborted;
+      harness.service.yieldToHumanInput(REF); // release even when the abort is missing
+      expect(aborted).toBe(true);
+      expect(await withDeadline(action, "action settlement")).toMatchObject({
+        status: "aborted",
+        targetId: "AAA",
+      });
+      // The input itself is never swallowed: it reached upstream unchanged.
+      expect(harness.attempts[0]!.socket.sent).toEqual([JSON.stringify(input)]);
+    }
+  });
+
+  it("passive pointer moves forward without aborting the running agent action", async () => {
+    const harness = createArbitrationHarness();
+    const { action } = await startHeldClick(harness);
+    const move = { type: "input_mouse", eventType: "mouseMoved", x: 5, y: 6 };
+
+    harness.connection.onClientMessage(JSON.stringify({ ...move, generation: 1 }));
+    await harness.connection.whenInboundSettled();
+
+    const aborted = harness.clickSignal()?.aborted;
+    expect(harness.attempts[0]!.socket.sent).toEqual([JSON.stringify(move)]);
+    expect(aborted).toBe(false);
+    harness.service.yieldToHumanInput(REF);
+    expect(await action).toMatchObject({ status: "aborted" });
+  });
+
+  it("forwards acks without touching the running agent action", async () => {
+    const harness = createArbitrationHarness();
+    const { action } = await startHeldClick(harness);
+
+    harness.connection.onClientMessage(JSON.stringify({ type: "ack", seq: 3 }));
+    await harness.connection.whenInboundSettled();
+
+    const aborted = harness.clickSignal()?.aborted;
+    expect(harness.attempts[0]!.socket.sent).toEqual([JSON.stringify({ type: "ack", seq: 3 })]);
+    expect(aborted).toBe(false);
+    harness.service.yieldToHumanInput(REF);
+    expect(await action).toMatchObject({ status: "aborted" });
   });
 });

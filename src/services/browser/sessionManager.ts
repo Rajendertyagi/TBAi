@@ -37,9 +37,18 @@
  *
  * A close never tears down a busy session: a last-tab close requested while a
  * command runs is deferred and the last finisher closes it, and LRU eviction
- * only considers idle entries. Human pointer/keyboard input does not go
- * through this manager; its arbitration against agent commands is the P3b
- * hook at `RelayConnection.dispatchAction` in `relay.ts`.
+ * only considers idle entries.
+ *
+ * ## Human input arbitration
+ *
+ * Human pointer/keyboard/touch input reaches the daemon over the relay
+ * WebSocket, not through this manager. Arbitration against agent commands is
+ * wired in `relay.ts`: active human interaction (a mouse press/release/wheel
+ * or a key event, never a passive pointer move) first aborts the scope's
+ * running/queued agent actions through `BrowserTabService.yieldToHumanInput`,
+ * then forwards upstream. An agent action that aborted releases the scope's
+ * command slot when it settles, so a takeover never waits on the action it
+ * cancelled.
  *
  * This module is lifecycle only: it creates the session entry and profile,
  * runs typed CLI commands inside it, and closes it. Tab ownership, the relay
@@ -158,6 +167,16 @@ export class BrowserSessionManagerError extends Error {
     this.name = "BrowserSessionManagerError";
   }
 }
+
+/**
+ * Unlocked CLI runner handed to a {@link BrowserSessionManager.runExclusive}
+ * task: it executes inside the already-held per-scope command slot, so a task
+ * may call it repeatedly without re-entering the queue.
+ */
+export type BrowserSlotRunner = (
+  args: string[],
+  options?: BrowserExecuteOptions,
+) => Promise<BrowserResult>;
 
 /** Read-only view of one managed session. */
 export interface ManagedBrowserSession {
@@ -306,12 +325,38 @@ export class BrowserSessionManager {
    * the tool-visible {@link BrowserResult}: a screenshot's host path is
    * registered with the media store and scrubbed here, exactly once, for the
    * managed path. Cancellation is threaded down to the CLI process.
+   *
+   * One command is the simplest compound operation, so this delegates to
+   * {@link runExclusive} rather than keeping a second copy of the busy-count,
+   * tail and deferred-close bookkeeping.
    */
   async runCommand(
     ref: WorkspaceRef,
     args: string[],
     options: BrowserExecuteOptions = {},
   ): Promise<BrowserResult> {
+    return this.runExclusive(ref, (run) => run(args, options));
+  }
+
+  /**
+   * Run a compound operation atomically inside one scope's command slot.
+   *
+   * The task holds the same per-scope tail {@link runCommand} uses, for its
+   * whole duration: another TBAi-issued command for that scope cannot
+   * interleave between the task's own CLI calls (list -> validate -> execute
+   * stays one unit). Different scopes remain independent.
+   *
+   * `run` is UNLOCKED: it executes directly in the already-held slot, so the
+   * task may call it several times without re-entering the queue. The task must
+   * NOT call `runCommand` or `runExclusive` for the same scope - that would
+   * wait on its own tail and deadlock. Work on another scope is fine, and a
+   * task that aborts the signal of the command holding the slot (takeover)
+   * must do so from OUTSIDE the task.
+   */
+  async runExclusive<T>(
+    ref: WorkspaceRef,
+    task: (run: BrowserSlotRunner) => Promise<T>,
+  ): Promise<T> {
     const entry = await this.serialize(async () => {
       const acquired = await this.acquire(ref);
       acquired.inFlight++;
@@ -319,12 +364,15 @@ export class BrowserSessionManager {
     });
     try {
       return await this.enqueueCommand(entry.scopeKey, async () => {
-        const result = await this.runCli(["--session", entry.sessionName, ...args], {
-          env: this.sessionEnv(entry),
-          timeoutMs: BROWSER_TIMEOUT_MS,
-          signal: options.abortSignal ?? options.signal,
-        });
-        return browserResultFromCommand(args[0] ?? "unknown", result);
+        const run: BrowserSlotRunner = async (args, options = {}) => {
+          const result = await this.runCli(["--session", entry.sessionName, ...args], {
+            env: this.sessionEnv(entry),
+            timeoutMs: BROWSER_TIMEOUT_MS,
+            signal: options.abortSignal ?? options.signal,
+          });
+          return browserResultFromCommand(args[0] ?? "unknown", result);
+        };
+        return task(run);
       });
     } finally {
       entry.inFlight--;

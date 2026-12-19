@@ -44,6 +44,16 @@
  * exempt: they only release ack pacing, and muting an ack for a frame the user
  * already saw would stall the stream with nothing to un-stall it.
  *
+ * ## Input arbitration
+ *
+ * Human input and agent commands act on the same page. Active human
+ * interaction - a mouse press, release or wheel, or a key event - first hands
+ * the scope back to the human (`BrowserTabService.yieldToHumanInput`, which
+ * aborts the scope's running and queued agent actions) and is then forwarded
+ * upstream. A passive pointer move aborts nothing: moving over the canvas
+ * while watching an agent work must not cancel it. Acks are never held back by
+ * arbitration; they only release stream pacing.
+ *
  * ## Bun WebSocket semantics this module depends on
  *
  * `websocket.message` handlers run CONCURRENTLY. Inbound messages are therefore
@@ -153,7 +163,7 @@ export type RelayControlMessage = RelayGenerationMessage | RelayStatusMessage | 
 
 /**
  * One client message. `type` is the upstream protocol's own type (`ack`,
- * `input_mouse`, `input_key`, ...) and is not enumerated here - the relay
+ * `input_mouse`, `input_keyboard`, ...) and is not enumerated here - the relay
  * forwards typed payloads and must not need an edit per new input kind.
  * `generation` is required for every action (acks excepted, see the header).
  */
@@ -350,10 +360,10 @@ export interface RelayConnectionOptions {
   /** Bumped for forwarded human input (browser LRU/idle policy). */
   onActivity?: (ref: WorkspaceRef) => void;
   /**
-   * Action forwarder; this is the P3b arbitration hook. Human pointer/keyboard
-   * input is relayed here (serialized per socket by `onClientMessage`), while
-   * AI tool calls go through the session manager's per-scope command tail; a
-   * later phase arbitrates the two in this dispatcher.
+   * Action forwarder for everything the relay proxies upstream (input, acks).
+   * The listener wiring passes {@link forwardRelayAction}, which hands the
+   * scope back to the human on ACTIVE input before forwarding; unit tests
+   * inject their own. Passive pointer moves and acks are forwarded untouched.
    */
   dispatchAction?: RelayActionDispatcher;
   /**
@@ -372,6 +382,35 @@ function defaultSchedule(delayMs: number, run: () => void): () => void {
 }
 
 function defaultDispatchAction(action: RelayClientAction, upstream: RelayUpstream): void {
+  upstream.send(JSON.stringify(action));
+}
+
+/**
+ * Whether a client action is ACTIVE human interaction: a mouse press, release
+ * or wheel, or a keyboard event. A passive pointer move is not - hovering the
+ * canvas while an agent works must not cancel the agent.
+ */
+export function isActiveHumanInteraction(action: RelayClientAction): boolean {
+  if (action.type === "input_mouse") return action.eventType !== "mouseMoved";
+  return action.type === "input_keyboard";
+}
+
+/**
+ * The relay's production action forwarder: ACTIVE human interaction first
+ * hands the scope back to the human - aborting its running and queued agent
+ * actions - and every action is then forwarded upstream unchanged.
+ *
+ * `yieldToHumanInput` is injectable so a focused test can prove the abort
+ * ordering without reaching the process-wide tab service.
+ */
+export function forwardRelayAction(
+  ref: WorkspaceRef,
+  action: RelayClientAction,
+  upstream: RelayUpstream,
+  yieldToHumanInput: (ref: WorkspaceRef) => void = (scope) =>
+    browserTabService.yieldToHumanInput(scope),
+): void {
+  if (isActiveHumanInteraction(action)) yieldToHumanInput(ref);
   upstream.send(JSON.stringify(action));
 }
 
@@ -879,14 +918,16 @@ export async function handleBrowserRelayUpgrade(
 /** The listener's websocket handlers; one RelayConnection per socket. */
 export const browserRelayWebSocketHandlers: Bun.WebSocketHandler<RelaySocketData> = {
   open(ws) {
+    const ref = ws.data.ref;
     const connection = new RelayConnection({
       downstream: ws,
-      ref: ws.data.ref,
+      ref,
       resolveStreamPort: resolveBrowserStreamPort,
       connectUpstream: connectBrowserStream,
-      onActivity: (ref) => {
-        browserSessionManager.activity(ref);
+      onActivity: (scope) => {
+        browserSessionManager.activity(scope);
       },
+      dispatchAction: (action, upstream) => forwardRelayAction(ref, action, upstream),
     });
     ws.data.connection = connection;
     void connection.start();

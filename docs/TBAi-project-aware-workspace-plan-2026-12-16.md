@@ -657,7 +657,7 @@ Every phase ends with a repository/code/test review before the next starts. No p
 #### P4a - HTML/SVG/Markdown/JSON/Mermaid Artifact tabs + durable UX
 
 **Work:**
-- Artifact tab shell in the RightPanel keyed by source ref (conversation + message + partId); inline chat artifacts keep Copy Code + Pop out, and Pop out opens the tab.
+- Artifact tab shell in the RightPanel keyed by the stable `artifactId` (§5.2 artifact identity contract), with source refs retained as immutable versions; inline chat artifacts keep Copy Code + Pop out, and Pop out opens the tab.
 - Instant interactive `<iframe srcDoc>` render of HTML/CSS/JS and SVG with the §5.7 sandbox (no `allow-same-origin`, no `allow-top-navigation`), the source-validated console/error bridge, and NO script-approval gate. Markdown renders with TBAi's existing markdown renderer, JSON is formatted, and Mermaid reuses TBAi's existing renderer.
 - Version history: each version is an immutable ref to its original message part. A later code block opens as a NEW artifact by default; the user explicitly chooses **Update current artifact** to append it as the next version. Preview | Code | Split toggle, and the full toolbar: Reload, Copy, Download, Fullscreen, Open in new window (pop-out), Open in External Browser when applicable, Console/Error drawer with one-click Fix with AI (saving edited code back to the message is a P4+ note).
 - The parameterized harness builder (§5.7), with the iframe reused across version switches via `srcdoc` updates.

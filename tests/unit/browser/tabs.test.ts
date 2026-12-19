@@ -385,6 +385,53 @@ describe("tab ownership", () => {
     await expect(service.resolveAgentTarget(scope)).rejects.toBeInstanceOf(BrowserTabError);
     await expect(service.takeControl(scope, "GONE")).rejects.toBeInstanceOf(BrowserTabError);
   });
+
+  it("serializes concurrent opens so each diff attributes its own tab", async () => {
+    // Async stateful fake: the first `tab new` is held, which is exactly the
+    // window in which an unserialized second open would list and diff.
+    const live = [{ tabId: "t1", targetId: "AAA", active: true }];
+    let next = 1;
+    let newCalls = 0;
+    let releaseFirstNew: () => void = () => {};
+    const firstNewGate = new Promise<void>((resolve) => {
+      releaseFirstNew = resolve;
+    });
+    const events: string[] = [];
+    const manager = new BrowserSessionManager({
+      dataDir: sandbox,
+      now: () => 0,
+      startReaper: false,
+      runCli: async (args) => {
+        const command = args.slice(2).join(" ");
+        events.push(command);
+        if (command === "tab new") {
+          newCalls += 1;
+          if (newCalls === 1) await firstNewGate;
+          next += 1;
+          live.push({ tabId: `t${next}`, targetId: `T${next}`, active: false });
+        }
+        if (command === "tab list --json") return { ...OK, stdout: listPayload(live) };
+        return OK;
+      },
+    });
+    const service = new BrowserTabService({ manager });
+
+    const userOpen = service.newTab(scope, { owner: "user" });
+    const agentOpen = service.newTab(scope, { owner: "agent" });
+    while (!events.includes("tab new")) await Bun.sleep(0);
+
+    // While the first open holds the slot the second has issued nothing; an
+    // unserialized sequence would already have probed and listed here.
+    expect(events.filter((event) => event === "session info --json")).toHaveLength(1);
+    expect(events.filter((event) => event === "tab list --json")).toHaveLength(1);
+
+    releaseFirstNew();
+    await Promise.all([userOpen, agentOpen]);
+
+    // Each open owns exactly the tab it created, user and agent alike.
+    expect(service.ownerOf(scope, "T2")).toBe("user");
+    expect(service.ownerOf(scope, "T3")).toBe("agent");
+  });
 });
 
 describe("cold start", () => {
@@ -625,5 +672,165 @@ describe("browser control commands", () => {
     expect(await service.closeAllTabs(scope)).toBe(true);
     expect(manager.listSessions()).toEqual([]);
     expect(await service.closeAllTabs(scope)).toBe(false);
+  });
+});
+
+describe("agent action atomicity and takeover", () => {
+  /** Upper bound for "takeover must not wait for the action it aborts". */
+  const TAKEOVER_DEADLOCK_TIMEOUT_MS = 500;
+
+  /**
+   * Async-CLI harness: `createService`'s responder is synchronous, and these
+   * tests need to hold one CLI call while another is attempted. Calls record
+   * the invocation, so the abort signal reaching the CLI is observable.
+   */
+  function createAsyncService(
+    runner: (args: string[], invocation: BrowserCommandInvocation) => Promise<BrowserCommandResult>,
+  ): { service: BrowserTabService; calls: CliCall[] } {
+    const calls: CliCall[] = [];
+    const manager = new BrowserSessionManager({
+      dataDir: sandbox,
+      now: () => 0,
+      startReaper: false,
+      runCli: async (args, invocation) => {
+        calls.push({ args, invocation });
+        return runner(args, invocation);
+      },
+    });
+    return { service: new BrowserTabService({ manager }), calls };
+  }
+
+  /** Reject a hung promise instead of letting the test time out. */
+  function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | "timeout"> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve("timeout"), ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  it("cannot interleave a tab select between agent validation and execution", async () => {
+    const events: string[] = [];
+    let releaseAgentList: () => void = () => {};
+    const agentListGate = new Promise<void>((resolve) => {
+      releaseAgentList = resolve;
+    });
+    let firstList = true;
+    const { service } = createAsyncService(async (args) => {
+      const command = args.slice(2).join(" ");
+      if (command === "tab list --json") {
+        if (firstList) {
+          firstList = false;
+          events.push("agent-list:start");
+          await agentListGate; // hold the agent action right after its listing
+          events.push("agent-list:end");
+        } else {
+          events.push("select-list:start");
+        }
+        return {
+          ...OK,
+          stdout: listPayload([
+            { tabId: "t1", targetId: "AAA", active: true },
+            { tabId: "t2", targetId: "BBB" },
+          ]),
+        };
+      }
+      events.push(`run:${command}`);
+      return OK;
+    });
+
+    const agent = service.runAgentAction(scope, "AAA", ["click", "@e1"]);
+    while (events.length === 0) await Bun.sleep(0);
+    const select = service.selectTab(scope, "BBB");
+    releaseAgentList();
+    await Promise.all([agent, select]);
+
+    // The click resolved before the select's first CLI call was even issued:
+    // the action holds the scope slot across validation and execution, so the
+    // switch is queued behind it instead of landing in between.
+    expect(events.indexOf("run:click @e1")).toBeGreaterThan(-1);
+    expect(events.indexOf("run:click @e1")).toBeLessThan(events.indexOf("select-list:start"));
+    expect(events.indexOf("run:tab t2")).toBeGreaterThan(events.indexOf("select-list:start"));
+  });
+
+  it("take control aborts a running agent action and reports it as aborted", async () => {
+    let clickStarted = false;
+    let clickSignal: AbortSignal | undefined;
+    const { service } = createAsyncService(async (args, invocation) => {
+      const command = args.slice(2).join(" ");
+      if (command === "click @e1") {
+        clickStarted = true;
+        clickSignal = invocation.signal;
+        // The real runner kills the child on abort; the fake proves the
+        // signal arrives by settling only when it fires.
+        return await new Promise<BrowserCommandResult>((resolve) => {
+          const finish = () => resolve({ exitCode: null, stdout: "", stderr: "aborted" });
+          if (invocation.signal?.aborted) finish();
+          else invocation.signal?.addEventListener("abort", finish, { once: true });
+        });
+      }
+      if (command === "tab list --json") {
+        return { ...OK, stdout: listPayload([{ tabId: "t1", targetId: "AAA", active: true }]) };
+      }
+      return OK;
+    });
+
+    const action = service.runAgentAction(scope, "AAA", ["click", "@e1"]);
+    while (!clickStarted) await Bun.sleep(0);
+
+    const takeover = await withTimeout(
+      service.takeControl(scope, "AAA"),
+      TAKEOVER_DEADLOCK_TIMEOUT_MS,
+    );
+    // Not a deadlock: takeover aborted the slot's holder instead of queueing
+    // behind it forever.
+    if (takeover === "timeout") throw new Error("takeControl waited on the action it must abort");
+
+    expect(takeover.find((tab) => tab.targetId === "AAA")?.owner).toBe("user");
+    // The abort reached the CLI invocation (the real runner kills the child).
+    expect(clickSignal?.aborted).toBe(true);
+    expect(await action).toMatchObject({
+      status: "aborted",
+      targetId: "AAA",
+      result: { ok: false },
+    });
+  });
+
+  it("keeps a caller's own cancellation separate from a takeover abort", async () => {
+    const caller = new AbortController();
+    let clickSignal: AbortSignal | undefined;
+    const { service } = createAsyncService(async (args, invocation) => {
+      const command = args.slice(2).join(" ");
+      if (command === "click @e1") {
+        clickSignal = invocation.signal;
+        caller.abort(); // the caller cancels while the action is in flight
+        return await new Promise<BrowserCommandResult>((resolve) => {
+          const finish = () => resolve({ exitCode: null, stdout: "", stderr: "cancelled" });
+          if (invocation.signal?.aborted) finish();
+          else invocation.signal?.addEventListener("abort", finish, { once: true });
+        });
+      }
+      if (command === "tab list --json") {
+        return { ...OK, stdout: listPayload([{ tabId: "t1", targetId: "AAA", active: true }]) };
+      }
+      return OK;
+    });
+
+    const action = service.runAgentAction(scope, "AAA", ["click", "@e1"], {
+      abortSignal: caller.signal,
+    });
+
+    // A caller cancellation is still the cancellation it was: it propagates
+    // instead of being relabelled as a takeover outcome.
+    await expect(action).rejects.toMatchObject({ name: "BrowserTabError" });
+    expect(clickSignal?.aborted).toBe(true);
   });
 });
