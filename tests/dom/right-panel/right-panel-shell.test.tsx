@@ -140,7 +140,7 @@ beforeEach(() => {
     rightPanelVisible: true,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useChatTabsStore.setState({
     localActiveKey: undefined,
     hasLocalDraft: false,

@@ -6,6 +6,7 @@ import { ChatWindow } from "../../../components/ChatWindow";
 import { ChatHeader } from "../../chat/components/ChatHeader";
 import { OriginatingConversationProvider } from "../../chat/context/originatingConversation";
 import { usePublishChatSend } from "../../right-panel/browser/fixWithAi";
+import { ArtifactSourceBridge } from "../../right-panel/artifact/liveSource";
 import { createDirectAuiConfig, DirectDataUIs, DirectHostProvider } from "./directHost";
 
 // Stable identity: a fresh closure each render can cause needless runtime
@@ -50,6 +51,9 @@ function DirectChatInner({ threadId, isDraft }: { threadId: string; isDraft: boo
     <AssistantRuntimeProvider runtime={runtime} config={config}>
       <DirectDataUIs />
       <DirectSendBridge threadId={threadId} isDraft={isDraft} />
+      {/* Artifact source registry: this host's live messages, keyed by the
+          conversation the runtime renders. A draft has no persisted id. */}
+      <ArtifactSourceBridge conversationId={isDraft ? null : threadId} />
       <div
         className="flex h-full min-h-0 flex-col"
         data-testid="direct-chat-host"

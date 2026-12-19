@@ -31,8 +31,11 @@ export interface ArtifactRef {
   partId: string;
 }
 
-/** Visual/Code view for the selected artifact. */
-export type ArtifactView = "visual" | "code";
+/** Per-tab Artifact view: rendered preview, source code, or both. */
+export type ArtifactView = "preview" | "code" | "split";
+
+/** Per-tab Artifact viewport preset. */
+export type ArtifactViewportPreset = "fit" | "desktop" | "tablet" | "phone";
 
 /**
  * Who opened a Browser tab. Non-authoritative metadata for the UI only: it
@@ -68,12 +71,25 @@ export interface NativeBrowserTab {
   owner?: BrowserTabOwner;
 }
 
-/** An Artifact tab, bound to one message part of one conversation. */
+/**
+ * An Artifact tab: one logical artifact with its ordered, immutable versions.
+ *
+ * Refs and small scalars only - code bodies stay in conversation storage. The
+ * per-tab `view`/`viewportPreset` are the ONLY view state: activating another
+ * tab or scope never changes them.
+ */
 export interface ArtifactTabRecord {
-  /** `artifact:<conversationId>/<messageId>/<partId>` (encoded). */
+  /** Tab id (`artifact:` namespace). For a v1-migrated tab, the ref-derived id. */
   id: string;
   kind: "artifact";
-  artifactRef: ArtifactRef;
+  /** Logical artifact identity, shared by every version of this artifact. */
+  artifactId: string;
+  /** Immutable source refs, oldest first. Never rewritten in place. */
+  versions: ArtifactRef[];
+  /** Index into `versions`; always within range (strictly parsed). */
+  selectedVersionIndex: number;
+  view: ArtifactView;
+  viewportPreset: ArtifactViewportPreset;
   title?: string;
 }
 
@@ -98,7 +114,6 @@ export interface RightPanelState {
   scopes: Record<string, ScopeBucket>;
   /** Explicit pin, or null for Follow active chat. */
   pinnedScopeRef: WorkspaceRef | null;
-  artifactView: ArtifactView;
 
   /**
    * Open/focus a Browser tab in `scope`; returns its tab id, or null when a
@@ -107,6 +122,18 @@ export interface RightPanelState {
   openBrowserTab: (scope: WorkspaceRef, input: BrowserTabInput) => string | null;
   /** Open/focus an Artifact tab in `scope`; returns its tab id. */
   openArtifactTab: (scope: WorkspaceRef, ref: ArtifactRef, title?: string) => string;
+  /**
+   * Append `ref` as the next version of the artifact tab that is ACTIVE in
+   * `scope` - the explicit target, never a title/proximity heuristic.
+   *
+   * A ref already among the versions is selected, not duplicated. The version
+   * list is bounded to {@link MAX_ARTIFACT_VERSIONS}: the oldest versions are
+   * pruned first, and the selected index follows.
+   *
+   * @returns False when the scope has no bucket or its active tab is not an
+   *   Artifact tab (nothing is written).
+   */
+  appendVersionToActiveArtifact: (scope: WorkspaceRef, ref: ArtifactRef) => boolean;
   /** Activate an existing tab; a no-op for an unknown id. */
   activateTab: (scope: WorkspaceRef, tabId: string) => void;
   /** Close one tab; the neighbour becomes active when it was the active one. */
@@ -119,7 +146,10 @@ export interface RightPanelState {
    * with no bucket is a no-op - sync evidence never invents state.
    */
   syncBrowserTabs: (scope: WorkspaceRef, nativeTabs: readonly NativeBrowserTab[]) => void;
-  setArtifactView: (view: ArtifactView) => void;
+  /** Set one Artifact tab's own view; other tabs and scopes are untouched. */
+  setArtifactView: (scope: WorkspaceRef, tabId: string, view: ArtifactView) => void;
+  /** Set one Artifact tab's own viewport preset; other tabs and scopes are untouched. */
+  setViewportPreset: (scope: WorkspaceRef, tabId: string, preset: ArtifactViewportPreset) => void;
   pinScope: (ref: WorkspaceRef) => void;
   unpinScope: () => void;
   /**
@@ -137,13 +167,58 @@ export interface RightPanelState {
 }
 
 export const RIGHT_PANEL_STORE_KEY = "tbai:rightPanelStore";
-export const RIGHT_PANEL_STORE_VERSION = 1;
+/**
+ * Persisted schema version. v2 moved the Artifact view/preset onto each
+ * Artifact tab (`{ artifactId, versions, selectedVersionIndex, view,
+ * viewportPreset }`) and retired the global `artifactView` field; v1 payloads
+ * still hydrate through `parsePersistedRightPanel`.
+ */
+export const RIGHT_PANEL_STORE_VERSION = 2;
 
-/** Persisted subset: tabs, pin and artifact view. Nothing transient. */
+/** Every persisted Artifact view, in display order. */
+export const ARTIFACT_VIEWS: readonly ArtifactView[] = ["preview", "code", "split"];
+
+/** Every persisted Artifact viewport preset, in display order. */
+export const ARTIFACT_VIEWPORT_PRESETS: readonly ArtifactViewportPreset[] = [
+  "fit",
+  "desktop",
+  "tablet",
+  "phone",
+];
+
+/** A newly opened Artifact tab starts on the rendered preview, fitted. */
+export const DEFAULT_ARTIFACT_VIEW: ArtifactView = "preview";
+export const DEFAULT_ARTIFACT_VIEWPORT_PRESET: ArtifactViewportPreset = "fit";
+
+/**
+ * How many versions one Artifact tab keeps. Every version is an immutable
+ * source ref, so the bound is a memory/UI cap: appending past it prunes the
+ * OLDEST version first.
+ */
+export const MAX_ARTIFACT_VERSIONS = 10;
+
+/** Whether two source refs name the same fence (all three ids). */
+export function artifactRefEquals(a: ArtifactRef, b: ArtifactRef): boolean {
+  return (
+    a.conversationId === b.conversationId && a.messageId === b.messageId && a.partId === b.partId
+  );
+}
+
+/** Persisted subset: tabs and pin. Nothing transient, no global view state. */
 export interface PersistedRightPanel {
   scopes: Record<string, ScopeBucket>;
   pinnedScopeRef: WorkspaceRef | null;
-  artifactView: ArtifactView;
+}
+
+/**
+ * The persisted projection of the store: open tabs and the pin only.
+ * View state lives inside each Artifact tab record, never beside it.
+ */
+export function persistedRightPanel(state: {
+  scopes: Record<string, ScopeBucket>;
+  pinnedScopeRef: WorkspaceRef | null;
+}): PersistedRightPanel {
+  return { scopes: state.scopes, pinnedScopeRef: state.pinnedScopeRef };
 }
 
 export function emptyScopeBucket(): ScopeBucket {
@@ -151,7 +226,7 @@ export function emptyScopeBucket(): ScopeBucket {
 }
 
 export function defaultPersistedRightPanel(): PersistedRightPanel {
-  return { scopes: {}, pinnedScopeRef: null, artifactView: "visual" };
+  return { scopes: {}, pinnedScopeRef: null };
 }
 
 /** Canonical Artifact tab id - the ref IS the identity, so it can never drift. */
@@ -179,8 +254,48 @@ function parseOwner(value: unknown): BrowserTabOwner | undefined {
   return value === "user" || value === "agent" ? value : undefined;
 }
 
-/** Validate one persisted tab; invalid entries are dropped, never coerced. */
-function parseTab(value: unknown): WorkbenchTab | null {
+/** A persisted ArtifactRef is trusted only when all three ids are non-empty. */
+function parseArtifactRef(value: unknown): ArtifactRef | null {
+  if (!isRecord(value)) return null;
+  const conversationId = value.conversationId;
+  const messageId = value.messageId;
+  const partId = value.partId;
+  if (
+    typeof conversationId !== "string" ||
+    typeof messageId !== "string" ||
+    typeof partId !== "string" ||
+    !conversationId ||
+    !messageId ||
+    !partId
+  ) {
+    return null;
+  }
+  return { conversationId, messageId, partId };
+}
+
+/** A persisted Artifact view is trusted only when it is one of the known values. */
+function parseArtifactView(value: unknown): ArtifactView | null {
+  return ARTIFACT_VIEWS.find((view) => view === value) ?? null;
+}
+
+/** A persisted viewport preset is trusted only when it is one of the known values. */
+function parseViewportPreset(value: unknown): ArtifactViewportPreset | null {
+  return ARTIFACT_VIEWPORT_PRESETS.find((preset) => preset === value) ?? null;
+}
+
+/** Map the retired global v1 view onto a per-tab v2 view (`visual` -> `preview`). */
+function migrateLegacyArtifactView(value: unknown): ArtifactView {
+  return value === "code" ? "code" : "preview";
+}
+
+/**
+ * Validate one persisted tab; invalid entries are dropped, never coerced.
+ *
+ * Both persisted Artifact shapes are accepted: a v1 record (`artifactRef`)
+ * migrates to the v2 versioned record using the retired global view, while a
+ * v2 record must carry its own well-formed view state.
+ */
+function parseTab(value: unknown, legacyArtifactView: ArtifactView): WorkbenchTab | null {
   if (!isRecord(value)) return null;
   if (value.kind === "browser") {
     if (typeof value.id !== "string" || !value.id.startsWith("workbench:")) return null;
@@ -204,29 +319,61 @@ function parseTab(value: unknown): WorkbenchTab | null {
     };
   }
   if (value.kind === "artifact") {
-    const raw = value.artifactRef;
-    if (!isRecord(raw)) return null;
-    const conversationId = raw.conversationId;
-    const messageId = raw.messageId;
-    const partId = raw.partId;
-    if (
-      typeof conversationId !== "string" ||
-      typeof messageId !== "string" ||
-      typeof partId !== "string" ||
-      !conversationId ||
-      !messageId ||
-      !partId
-    ) {
-      return null;
-    }
-    const artifactRef: ArtifactRef = { conversationId, messageId, partId };
     const title = optionalString(value.title);
-    // The id is recomputed from the ref: a persisted id can never point the
-    // tab at a different message than the one it claims.
+    // v2 is told apart by `versions` - a v1 record never had it.
+    if (Array.isArray(value.versions)) {
+      // The tab id keeps the `artifact:` namespace (as Browser ids keep
+      // `workbench:`); `artifactId` is store-owned and only checked non-empty
+      // because its final format belongs to the P4 registry.
+      if (typeof value.id !== "string" || !value.id.startsWith("artifact:")) return null;
+      if (typeof value.artifactId !== "string" || !value.artifactId) return null;
+      const versions: ArtifactRef[] = [];
+      for (const rawRef of value.versions) {
+        const ref = parseArtifactRef(rawRef);
+        // One malformed version drops the whole record: silently skipping it
+        // would shift `selectedVersionIndex` onto a different version.
+        if (!ref) return null;
+        versions.push(ref);
+      }
+      if (versions.length === 0) return null;
+      const selectedVersionIndex = value.selectedVersionIndex;
+      if (
+        typeof selectedVersionIndex !== "number" ||
+        !Number.isInteger(selectedVersionIndex) ||
+        selectedVersionIndex < 0 ||
+        selectedVersionIndex >= versions.length
+      ) {
+        return null;
+      }
+      const view = parseArtifactView(value.view);
+      if (!view) return null;
+      const viewportPreset = parseViewportPreset(value.viewportPreset);
+      if (!viewportPreset) return null;
+      return {
+        id: value.id,
+        kind: "artifact",
+        artifactId: value.artifactId,
+        versions,
+        selectedVersionIndex,
+        view,
+        viewportPreset,
+        ...(title ? { title } : {}),
+      };
+    }
+    // v1: the id is recomputed from the ref (a persisted id can never point
+    // the tab at a different message than the one it claims) and the retired
+    // global view becomes this tab's own view.
+    const artifactRef = parseArtifactRef(value.artifactRef);
+    if (!artifactRef) return null;
+    const id = artifactTabId(artifactRef);
     return {
-      id: artifactTabId(artifactRef),
+      id,
       kind: "artifact",
-      artifactRef,
+      artifactId: id,
+      versions: [artifactRef],
+      selectedVersionIndex: 0,
+      view: legacyArtifactView,
+      viewportPreset: DEFAULT_ARTIFACT_VIEWPORT_PRESET,
       ...(title ? { title } : {}),
     };
   }
@@ -234,12 +381,12 @@ function parseTab(value: unknown): WorkbenchTab | null {
 }
 
 /** Validate one persisted scope bucket. */
-function parseBucket(value: unknown): ScopeBucket | null {
+function parseBucket(value: unknown, legacyArtifactView: ArtifactView): ScopeBucket | null {
   if (!isRecord(value) || !Array.isArray(value.tabs)) return null;
   const tabs: WorkbenchTab[] = [];
   const seen = new Set<string>();
   for (const rawTab of value.tabs) {
-    const tab = parseTab(rawTab);
+    const tab = parseTab(rawTab, legacyArtifactView);
     if (!tab || seen.has(tab.id)) continue;
     seen.add(tab.id);
     tabs.push(tab);
@@ -252,28 +399,29 @@ function parseBucket(value: unknown): ScopeBucket | null {
 }
 
 /**
- * Validate a persisted right-panel payload.
+ * Validate a persisted right-panel payload, of either schema version.
  *
  * A payload that is not an object - or whose `scopes` is not an object - is
  * treated as corrupt and resolves to the empty default store. Individual
  * invalid buckets/tabs are dropped while valid siblings survive, so one bad
- * entry cannot erase unrelated scopes.
+ * entry cannot erase unrelated scopes. A v1 global `artifactView` is consumed
+ * only while migrating v1 Artifact tabs and is never returned.
  */
 export function parsePersistedRightPanel(value: unknown): PersistedRightPanel {
   if (!isRecord(value)) return defaultPersistedRightPanel();
   if (value.scopes !== undefined && !isRecord(value.scopes)) {
     return defaultPersistedRightPanel();
   }
+  const legacyArtifactView = migrateLegacyArtifactView(value.artifactView);
   const scopes: Record<string, ScopeBucket> = {};
   for (const [key, rawBucket] of Object.entries(isRecord(value.scopes) ? value.scopes : {})) {
     if (!parseWorkspaceRefKey(key)) continue;
-    const bucket = parseBucket(rawBucket);
+    const bucket = parseBucket(rawBucket, legacyArtifactView);
     if (bucket) scopes[key] = bucket;
   }
   return {
     scopes,
     pinnedScopeRef: parseWorkspaceRef(value.pinnedScopeRef),
-    artifactView: value.artifactView === "code" ? "code" : "visual",
   };
 }
 
@@ -413,7 +561,11 @@ export const useRightPanelStore = create<RightPanelState>()(
           const tab: ArtifactTabRecord = {
             id,
             kind: "artifact",
-            artifactRef: ref,
+            artifactId: id,
+            versions: [ref],
+            selectedVersionIndex: 0,
+            view: DEFAULT_ARTIFACT_VIEW,
+            viewportPreset: DEFAULT_ARTIFACT_VIEWPORT_PRESET,
             ...(title ? { title } : {}),
           };
           return {
@@ -424,6 +576,53 @@ export const useRightPanelStore = create<RightPanelState>()(
           };
         });
         return id;
+      },
+
+      appendVersionToActiveArtifact: (scope, ref) => {
+        const key = workspaceRefKey(scope);
+        let appended = false;
+        set((state) => {
+          const bucket = state.scopes[key];
+          if (!bucket || bucket.activeTabId === null) return state;
+          const target = bucket.tabs.find(
+            (tab): tab is ArtifactTabRecord =>
+              tab.id === bucket.activeTabId && tab.kind === "artifact",
+          );
+          if (!target) return state;
+          appended = true;
+
+          const existing = target.versions.findIndex((version) => artifactRefEquals(version, ref));
+          if (existing >= 0) {
+            // Dedupe: the same ref is selected, never stored twice.
+            if (target.selectedVersionIndex === existing) return state;
+            return {
+              scopes: withBucket(state.scopes, key, {
+                ...bucket,
+                tabs: bucket.tabs.map((tab) =>
+                  tab === target ? { ...tab, selectedVersionIndex: existing } : tab,
+                ),
+              }),
+            };
+          }
+
+          const all = [...target.versions, ref];
+          // Oldest pruning: keep the newest MAX_ARTIFACT_VERSIONS and move the
+          // selection with the window so it stays on the version just added.
+          const overflow = Math.max(0, all.length - MAX_ARTIFACT_VERSIONS);
+          const versions = overflow > 0 ? all.slice(overflow) : all;
+          const next: ArtifactTabRecord = {
+            ...target,
+            versions,
+            selectedVersionIndex: versions.length - 1,
+          };
+          return {
+            scopes: withBucket(state.scopes, key, {
+              ...bucket,
+              tabs: bucket.tabs.map((tab) => (tab === target ? next : tab)),
+            }),
+          };
+        });
+        return appended;
       },
 
       activateTab: (scope, tabId) => {
@@ -525,7 +724,37 @@ export const useRightPanelStore = create<RightPanelState>()(
         });
       },
 
-      setArtifactView: (view) => set({ artifactView: view }),
+      setArtifactView: (scope, tabId, view) => {
+        const key = workspaceRefKey(scope);
+        set((state) => {
+          const bucket = state.scopes[key];
+          if (!bucket) return state;
+          const target = bucket.tabs.find(
+            (tab): tab is ArtifactTabRecord => tab.id === tabId && tab.kind === "artifact",
+          );
+          if (!target) return state;
+          if (target.view === view) return state;
+          const tabs = bucket.tabs.map((tab) => (tab === target ? { ...tab, view } : tab));
+          return { scopes: withBucket(state.scopes, key, { ...bucket, tabs }) };
+        });
+      },
+
+      setViewportPreset: (scope, tabId, preset) => {
+        const key = workspaceRefKey(scope);
+        set((state) => {
+          const bucket = state.scopes[key];
+          if (!bucket) return state;
+          const target = bucket.tabs.find(
+            (tab): tab is ArtifactTabRecord => tab.id === tabId && tab.kind === "artifact",
+          );
+          if (!target) return state;
+          if (target.viewportPreset === preset) return state;
+          const tabs = bucket.tabs.map((tab) =>
+            tab === target ? { ...tab, viewportPreset: preset } : tab,
+          );
+          return { scopes: withBucket(state.scopes, key, { ...bucket, tabs }) };
+        });
+      },
 
       pinScope: (ref) => set({ pinnedScopeRef: ref }),
       unpinScope: () => set({ pinnedScopeRef: null }),
@@ -565,11 +794,7 @@ export const useRightPanelStore = create<RightPanelState>()(
       name: RIGHT_PANEL_STORE_KEY,
       version: RIGHT_PANEL_STORE_VERSION,
       migrate: (persisted) => parsePersistedRightPanel(persisted),
-      partialize: (state) => ({
-        scopes: state.scopes,
-        pinnedScopeRef: state.pinnedScopeRef,
-        artifactView: state.artifactView,
-      }),
+      partialize: (state) => persistedRightPanel(state),
       merge: (persisted, current) => ({ ...current, ...parsePersistedRightPanel(persisted) }),
     },
   ),

@@ -29,10 +29,20 @@
 
 import type { ComponentPropsWithoutRef, FC, ReactNode } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { defaultComponents as streamdownDefaultComponents, type ExtraProps } from "streamdown";
+import {
+  defaultComponents as streamdownDefaultComponents,
+  useIsCodeFenceIncomplete,
+  type ExtraProps,
+} from "streamdown";
 import { boundCodeFence } from "@/components/assistant-ui/elements/codeFenceBudget";
 import { hasStreamdownRenderer } from "@/components/assistant-ui/elements/streamdownRenderers";
 import { toolsConfig } from "@/config/tools";
+import { ArtifactFenceActions } from "@/features/right-panel/artifact/ArtifactFenceActions";
+import {
+  ArtifactFenceProvider,
+  artifactIdentityAttrs,
+  useClaimArtifactFence,
+} from "@/features/right-panel/state/artifactIdentity";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 
 const DefaultCode = streamdownDefaultComponents.code;
@@ -68,23 +78,70 @@ const CopyFullCode: FC<{ code: string }> = ({ code }) => {
   );
 };
 
+/**
+ * The artifact identity of one fence as DOM attributes (see
+ * `artifactIdentityAttrs`): together they are the observable form of the ref
+ * (the conversation comes from the surrounding chat context).
+ */
 export const StreamdownCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = (props) => {
+  // Claimed ONCE per fence: this is the fence owner, and renderers nested below
+  // read the claim instead of claiming a second ordinal for the same fence.
+  const identity = useClaimArtifactFence();
+  // Streamdown's own streaming signal for this block: an unclosed fence means
+  // the artifact source is incomplete, so its actions are shown disabled.
+  const incomplete = useIsCodeFenceIncomplete();
+  const language = languageOf(props.className);
+  const actions = (
+    <ArtifactFenceActions
+      identity={identity}
+      language={language}
+      streaming={incomplete}
+      className="px-3.5 pb-1.5"
+    />
+  );
+
   // A native renderer applies its OWN budget, so delegate the whole fence
   // unchanged - bounding here would cut the payload a second time.
-  if (hasStreamdownRenderer(languageOf(props.className))) return <DefaultCode {...props} />;
+  //
+  // The renderer owns the fence's DOM, so the fence identity is applied on
+  // THIS wrapper: a renderer that exposes identity itself (mermaid) repeats
+  // the same values on its own root, while one that does not (diff, spec)
+  // still carries them. The outermost occurrence is the dispatcher's
+  // guarantee for every renderer-owned language.
+  if (hasStreamdownRenderer(language)) {
+    return (
+      <ArtifactFenceProvider identity={identity}>
+        <div {...artifactIdentityAttrs(identity)}>
+          <DefaultCode {...props} />
+        </div>
+      </ArtifactFenceProvider>
+    );
+  }
 
   const text = fenceText(props.children);
   const bounded = boundCodeFence(text);
-  if (!bounded.truncated) return <DefaultCode {...props} />;
+  if (!bounded.truncated) {
+    return (
+      <ArtifactFenceProvider identity={identity}>
+        <DefaultCode {...props} {...artifactIdentityAttrs(identity)} />
+        {actions}
+      </ArtifactFenceProvider>
+    );
+  }
 
   return (
-    <div className="aui-code-block">
-      <DefaultCode {...props}>{bounded.code}</DefaultCode>
-      <div className="aui-code-truncated border-border/50 text-muted-foreground flex items-start justify-between gap-2 border-x border-b px-3.5 py-1.5 text-2xs">
-        <p role="status">{toolsConfig.copy.status.codeFenceTruncated(bounded.omitted)}</p>
-        <CopyFullCode code={text} />
+    <ArtifactFenceProvider identity={identity}>
+      <div className="aui-code-block">
+        <DefaultCode {...props} {...artifactIdentityAttrs(identity)}>
+          {bounded.code}
+        </DefaultCode>
+        <div className="aui-code-truncated border-border/50 text-muted-foreground flex items-start justify-between gap-2 border-x border-b px-3.5 py-1.5 text-2xs">
+          <p role="status">{toolsConfig.copy.status.codeFenceTruncated(bounded.omitted)}</p>
+          <CopyFullCode code={text} />
+        </div>
       </div>
-    </div>
+      {actions}
+    </ArtifactFenceProvider>
   );
 };
 

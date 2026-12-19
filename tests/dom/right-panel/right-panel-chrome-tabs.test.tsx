@@ -116,7 +116,7 @@ beforeEach(() => {
   selectResponse = null;
   listResponse = null;
   stubFetch();
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   const store = useRightPanelStore.getState();
   tabA = store.openBrowserTab(projectA, {
     url: "https://a.example/",

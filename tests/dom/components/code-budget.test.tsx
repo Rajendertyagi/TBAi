@@ -286,8 +286,11 @@ describe("code-fence budget: the bound is wired BEFORE the native code component
     // passes, and the freeze comes back. The raw text is still reachable for
     // the copy control, so the assertion is about what DefaultCode RECEIVES.
     expect(source).toContain("boundCodeFence(text)");
-    expect(source).toMatch(/<DefaultCode[^>]*>\{bounded\.code\}<\/DefaultCode>/);
-    expect(source).not.toMatch(/<DefaultCode[^>]*>\{text\}<\/DefaultCode>/);
+    // Whitespace-tolerant on purpose: the formatter decides whether the
+    // children sit on the tag's line. The invariant is WHICH expression the
+    // native component receives, not the line layout around it.
+    expect(source).toMatch(/<DefaultCode[^>]*>\s*\{bounded\.code\}\s*<\/DefaultCode>/);
+    expect(source).not.toMatch(/<DefaultCode[^>]*>\s*\{text\}\s*<\/DefaultCode>/);
   });
 
   it("delegates block rendering to the native component, not a plain pre", () => {

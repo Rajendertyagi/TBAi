@@ -75,6 +75,12 @@ import {
   type ZoomState,
 } from "@/components/assistant-ui/elements/mermaidZoomMath";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { ArtifactFenceActions } from "@/features/right-panel/artifact/ArtifactFenceActions";
+import {
+  artifactIdentityAttrs,
+  useArtifactFence,
+  type ArtifactFenceIdentity,
+} from "@/features/right-panel/state/artifactIdentity";
 import { useAvailabilityStore } from "@/features/availability/availabilityStore";
 import { logger } from "@/lib/logger";
 import { readTypography, subscribeInterfaceFont } from "@/features/appearance/typography";
@@ -520,6 +526,8 @@ interface MermaidInnerProps {
   readonly onFixWithAi?: ((prompt: string) => boolean) | undefined;
   /** Disables the fix action while the thread cannot accept a message. */
   readonly fixDisabled?: boolean | undefined;
+  /** This fence's claimed identity, when rendered inside chat markdown. */
+  readonly artifactFence?: ArtifactFenceIdentity | null;
 }
 
 /**
@@ -536,6 +544,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   renderTimeoutMs = MERMAID_RENDER_TIMEOUT_MS,
   onFixWithAi,
   fixDisabled = false,
+  artifactFence,
 }) => {
   const { config, snapshot } = useMermaidConfig();
   // A cached SVG paints on the first frame: no skeleton flash, no height
@@ -573,6 +582,16 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   // oversized fence can never become a real diagram. Refuse before the
   // engine (no parse, no render) and show the source instead.
   const oversized = code.length > MERMAID_MAX_CHARS;
+  // Shared by every branch: the same identity and streaming state, disabled
+  // while the fence is incomplete.
+  const artifactActions = (
+    <ArtifactFenceActions
+      identity={artifactFence ?? null}
+      language="mermaid"
+      streaming={isIncomplete}
+      className="px-3.5 pb-1.5"
+    />
+  );
 
   useEffect(() => {
     if (viewportNear !== undefined) return;
@@ -689,6 +708,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
       <div
         ref={hostRef}
         data-slot="mermaid-too-large"
+        {...artifactIdentityAttrs(artifactFence ?? null)}
         className="border-border/50 bg-muted/30 rounded-b-xl border border-t-0 p-3.5"
       >
         <p role="alert" className="text-muted-foreground text-sm">
@@ -701,19 +721,21 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
             <Code>{code}</Code>
           </Pre>
         </details>
+        {artifactActions}
       </div>
     );
   }
 
   if (svg) {
     return (
-      <div ref={hostRef}>
+      <div ref={hostRef} {...artifactIdentityAttrs(artifactFence ?? null)}>
         <MermaidZoomOverlay svg={svg} sourceCode={code} />
         {staleError && (
           <p className="text-muted-foreground px-3.5 py-1.5 text-xs">
             Diagram could not be updated.
           </p>
         )}
+        {artifactActions}
       </div>
     );
   }
@@ -728,6 +750,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
       <div
         ref={hostRef}
         data-slot="mermaid-fallback"
+        {...artifactIdentityAttrs(artifactFence ?? null)}
         className="aui-mermaid-error border-border/50 bg-muted/30 rounded-b-xl border border-t-0 p-3.5"
       >
         <p role="alert" className="text-destructive text-sm">
@@ -771,6 +794,7 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
             <Code>{code}</Code>
           </Pre>
         </details>
+        {artifactActions}
       </div>
     );
   }
@@ -780,10 +804,16 @@ export const MermaidRendererInner: FC<MermaidInnerProps> = ({
   // sub-states (content arriving, off-screen pending, or engine loading);
   // it disappears only when this branch is replaced (ready/error).
   return (
-    <div ref={hostRef} aria-busy={true} data-testid="streamdown-mermaid-loading">
+    <div
+      ref={hostRef}
+      aria-busy={true}
+      data-testid="streamdown-mermaid-loading"
+      {...artifactIdentityAttrs(artifactFence ?? null)}
+    >
       <Pre>
         <Code>{code}</Code>
       </Pre>
+      {artifactActions}
     </div>
   );
 };
@@ -1271,6 +1301,9 @@ export function useMermaidFixAction(): MermaidFixAction {
  */
 export const StreamdownMermaidRenderer: FC<CustomRendererProps> = ({ code, isIncomplete }) => {
   const { onFixWithAi, fixDisabled } = useMermaidFixAction();
+  // Read-only: the enclosing code dispatcher already claimed this fence's
+  // ordinal, so the renderer exposes the same identity without claiming again.
+  const fence = useArtifactFence();
   return (
     <MermaidRendererInner
       code={code}
@@ -1278,6 +1311,7 @@ export const StreamdownMermaidRenderer: FC<CustomRendererProps> = ({ code, isInc
       isIncomplete={isIncomplete}
       onFixWithAi={onFixWithAi}
       fixDisabled={fixDisabled}
+      artifactFence={fence}
     />
   );
 };

@@ -151,7 +151,6 @@ beforeEach(() => {
       "project:folder-a": { tabs: [liveTab], activeTabId: liveTab.id },
     },
     pinnedScopeRef: null,
-    artifactView: "visual",
   });
 });
 

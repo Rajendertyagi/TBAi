@@ -155,7 +155,7 @@ beforeEach(() => {
     membershipFailures: {},
     suppressedDelayedAdds: {},
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useFoldersStore.setState({ folders: [], foldersLoaded: true });
   openWorkbenchContent(conversation1, { kind: "browser", url: "https://a.example/" });
 });

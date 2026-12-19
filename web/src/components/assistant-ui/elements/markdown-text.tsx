@@ -10,16 +10,18 @@ import {
   type PluginConfig,
   type StreamdownProps,
 } from "streamdown";
-import { useMessagePartText } from "@assistant-ui/react";
+import { useAuiState, useMessagePartText } from "@assistant-ui/react";
 import {
   type ComponentPropsWithoutRef,
   type FC,
   type MouseEvent,
+  type ReactElement,
   type ReactNode,
   memo,
   useDeferredValue,
   useMemo,
 } from "react";
+import { toast } from "sonner";
 
 import { StreamdownCode } from "@/components/assistant-ui/elements/streamdownCode";
 import { mathRewritePlugin } from "@/components/assistant-ui/elements/streamdownMathRewrite";
@@ -28,11 +30,26 @@ import {
   SHIKI_THEME,
   useStreamdownPlugins,
 } from "@/components/assistant-ui/elements/streamdownPlugins";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { buildRehypePlugins, MARKDOWN_IMAGE_HOSTS } from "@/config/markdown";
 import { useOriginatingConversationId } from "@/features/chat/context/originatingConversation";
-import { openChatLink } from "@/features/right-panel/state/openChatLink";
+import {
+  ArtifactIdentityProvider,
+  createFenceCounter,
+} from "@/features/right-panel/state/artifactIdentity";
+import { isWorkbenchLinkUrl, openChatLink } from "@/features/right-panel/state/openChatLink";
+import { maybeShowLinkRoutingNotice } from "@/features/right-panel/state/linkRoutingNotice";
 import { normalizeBrowserUrl } from "@/features/right-panel/state/scopeRef";
+import { rightPanelConfig } from "@/features/right-panel/config";
+import { copyTextFromMenu } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
+
+const copy = rightPanelConfig.copy;
 
 /**
  * The prefix `rehype-sanitize` puts on every id it keeps.
@@ -108,12 +125,71 @@ function followFragment(event: MouseEvent<HTMLAnchorElement>, anchor: HTMLAnchor
 }
 
 /**
+ * One chat link click, with the notice on the first built-in open.
+ *
+ * External opens (Ctrl/Cmd+Click, middle-click, a non-http scheme) never show
+ * it: the notice explains the built-in routing, so it belongs to that path.
+ */
+function routeChatLink(url: string, conversationId: string | null, external: boolean): void {
+  openChatLink(url, { conversationId, external });
+  if (!external && conversationId !== null && isWorkbenchLinkUrl(url)) {
+    maybeShowLinkRoutingNotice();
+  }
+}
+
+/**
+ * Right-click menu for a chat http(s) link:
+ * Open in Built-in Browser / Open in External Browser / Copy URL.
+ *
+ * Non-http(s) links (mailto, fragments...) keep their plain anchor: the menu's
+ * first two actions would be meaningless for them. The child is the anchor
+ * itself, so Radix attaches `onContextMenu` to it without an extra element.
+ */
+const ChatLinkMenu: FC<{
+  url: string;
+  conversationId: string | null;
+  children: ReactElement;
+}> = ({ url, conversationId, children }) => {
+  if (!isWorkbenchLinkUrl(url)) return children;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-48">
+        <ContextMenuItem
+          data-testid="chat-link-menu-builtin"
+          onSelect={() => routeChatLink(url, conversationId, false)}
+        >
+          {copy.linkMenuBuiltIn}
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-testid="chat-link-menu-external"
+          onSelect={() => routeChatLink(url, conversationId, true)}
+        >
+          {copy.linkMenuExternal}
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-testid="chat-link-menu-copy"
+          onSelect={() => {
+            void copyTextFromMenu(url).then((ok) => {
+              if (ok) toast.success(copy.linkCopied);
+              else toast.error(copy.linkCopyFailed);
+            });
+          }}
+        >
+          {copy.linkMenuCopy}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+};
+/**
  * D6 link routing (module scope - a fresh `a` identity per render would
  * defeat block memoization). Renders no `target`/`rel`. In-page `#` links go
  * through {@link followFragment}; http(s) links are prevented and routed to the
  * ORIGINATING chat's workbench Browser tab (Ctrl/Cmd+Click or middle-click goes
  * to the OS browser instead); mailto stays external; every other scheme and
- * relative URL is prevented with no navigation.
+ * relative URL is prevented with no navigation. An http(s) anchor also opens
+ * the right-click menu (built-in / external / copy URL).
  *
  * Exported for tests: the sanitizer blocks an uppercase-scheme href before the
  * renderer ever sees it, so the case-insensitive scheme check is proven on the
@@ -144,34 +220,33 @@ export const MarkdownLink: FC<ComponentPropsWithoutRef<"a"> & ExtraProps> = ({
       lowerUrl.startsWith("https://") ||
       lowerUrl.startsWith("mailto:")
     ) {
-      openChatLink(url, {
-        conversationId,
-        external: event.ctrlKey || event.metaKey || event.button === 1,
-      });
+      routeChatLink(url, conversationId, event.ctrlKey || event.metaKey || event.button === 1);
     }
     return true;
   };
 
   return (
-    <a
-      href={href}
-      className={cn(
-        // `text-link`, not `text-primary`: --primary is a fill colour meant to
-        // sit behind --primary-foreground, and as link text it measured 2.61:1
-        // against the page across almost every palette.
-        "aui-md-a text-link hover:text-link-hover underline underline-offset-2",
-        className,
-      )}
-      onClick={(event) => {
-        // Middle-click arrives as auxclick; ignore it here to avoid a
-        // double open if a browser also fires click for button 1.
-        if (event.button !== 1 && !handle(event)) onClick?.(event);
-      }}
-      onAuxClick={(event) => {
-        if (event.button === 1 && !handle(event)) onAuxClick?.(event);
-      }}
-      {...props}
-    />
+    <ChatLinkMenu url={href ?? ""} conversationId={conversationId}>
+      <a
+        href={href}
+        className={cn(
+          // `text-link`, not `text-primary`: --primary is a fill colour meant to
+          // sit behind --primary-foreground, and as link text it measured 2.61:1
+          // against the page across almost every palette.
+          "aui-md-a text-link hover:text-link-hover underline underline-offset-2",
+          className,
+        )}
+        onClick={(event) => {
+          // Middle-click arrives as auxclick; ignore it here to avoid a
+          // double open if a browser also fires click for button 1.
+          if (event.button !== 1 && !handle(event)) onClick?.(event);
+        }}
+        onAuxClick={(event) => {
+          if (event.button === 1 && !handle(event)) onAuxClick?.(event);
+        }}
+        {...props}
+      />
+    </ChatLinkMenu>
   );
 };
 
@@ -255,10 +330,7 @@ const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = ({
   const open = (event: MouseEvent<HTMLAnchorElement>): void => {
     event.preventDefault();
     if (!url) return;
-    openChatLink(url, {
-      conversationId,
-      external: event.ctrlKey || event.metaKey || event.button === 1,
-    });
+    routeChatLink(url, conversationId, event.ctrlKey || event.metaKey || event.button === 1);
   };
 
   return (
@@ -266,21 +338,23 @@ const InlineCode: FC<ComponentPropsWithoutRef<"code"> & ExtraProps> = ({
     // native component still adds its own styling classes.
     <DefaultCodePart {...props} className={cn("aui-md-inline-code", className)}>
       {url ? (
-        <a
-          href={url}
-          data-inline-url="true"
-          className="text-link underline underline-offset-2 hover:text-link-hover"
-          onClick={(event) => {
-            // Middle-click arrives as auxclick; ignore it here to avoid a
-            // double open if a browser also fires click for button 1.
-            if (event.button !== 1) open(event);
-          }}
-          onAuxClick={(event) => {
-            if (event.button === 1) open(event);
-          }}
-        >
-          {children}
-        </a>
+        <ChatLinkMenu url={url} conversationId={conversationId}>
+          <a
+            href={url}
+            data-inline-url="true"
+            className="text-link underline underline-offset-2 hover:text-link-hover"
+            onClick={(event) => {
+              // Middle-click arrives as auxclick; ignore it here to avoid a
+              // double open if a browser also fires click for button 1.
+              if (event.button !== 1) open(event);
+            }}
+            onAuxClick={(event) => {
+              if (event.button === 1) open(event);
+            }}
+          >
+            {children}
+          </a>
+        </ChatLinkMenu>
       ) : (
         children
       )}
@@ -309,6 +383,17 @@ const MarkdownTextImpl: FC = () => {
   const part = useMessagePartText();
   const status = part.status?.type ?? "complete";
   const running = status === "running";
+  // Artifact identity: the message id and this text part's index in it (the
+  // same index `s.message.parts.indexOf(s.part)` reports; -1 cannot happen for
+  // a mounted text part, but is folded to 0 rather than publishing a negative).
+  const messageId = useAuiState((s) => s.message.id);
+  const partIndex = useAuiState((s) => {
+    const index = s.message.parts.indexOf(s.part);
+    return index < 0 ? 0 : index;
+  });
+  // One fence ledger for THIS render pass - never module state, so a re-render
+  // renumbers every fence deterministically (see artifactIdentity.tsx).
+  const fenceCounter = createFenceCounter();
   // The wrapper used to supply `defer`; in the direct path it is ours.
   const deferredText = useDeferredValue(part.text);
   const plugins = useStreamdownPlugins(part.text);
@@ -331,25 +416,27 @@ const MarkdownTextImpl: FC = () => {
   // reply (closing an unterminated fence, say) would present content the
   // server never sent. Only `running` repairs.
   return (
-    <Streamdown
-      mode="streaming"
-      isAnimating={running}
-      parseIncompleteMarkdown={running}
-      animated
-      caret="block"
-      dir="auto"
-      className="aui-md"
-      data-status={status}
-      plugins={streamdownPlugins}
-      remarkPlugins={remarkPlugins}
-      rehypePlugins={REHYPE_PLUGINS}
-      components={COMPONENTS}
-      remend={REMEND_OPTIONS}
-      linkSafety={LINK_SAFETY}
-      shikiTheme={SHIKI_THEME_PAIR}
-    >
-      {deferredText}
-    </Streamdown>
+    <ArtifactIdentityProvider identity={{ messageId, partIndex }} counter={fenceCounter}>
+      <Streamdown
+        mode="streaming"
+        isAnimating={running}
+        parseIncompleteMarkdown={running}
+        animated
+        caret="block"
+        dir="auto"
+        className="aui-md"
+        data-status={status}
+        plugins={streamdownPlugins}
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={COMPONENTS}
+        remend={REMEND_OPTIONS}
+        linkSafety={LINK_SAFETY}
+        shikiTheme={SHIKI_THEME_PAIR}
+      >
+        {deferredText}
+      </Streamdown>
+    </ArtifactIdentityProvider>
   );
 };
 

@@ -219,7 +219,7 @@ beforeEach(() => {
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     narrowPriority: "workbench",
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useChatTabsStore.setState({
     localActiveKey: "chat:conv-1",
     hasLocalDraft: false,

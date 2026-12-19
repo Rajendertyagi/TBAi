@@ -1,6 +1,7 @@
 /**
- * Right-panel workbench store: strict persisted-schema validation, per-scope
- * isolation, tab identity/dedupe, pin vs follow and confirmed-only pruning.
+ * Right-panel workbench store: strict persisted-schema validation, v1 -> v2
+ * artifact migration, per-tab view isolation, per-scope isolation, tab
+ * identity/dedupe, pin vs follow and confirmed-only pruning.
  *
  * Pure store tests - no DOM. Persistence validation is exercised through the
  * exported parser (the same one `migrate`/`merge` use), so a corrupt payload's
@@ -12,7 +13,11 @@ import {
   artifactTabId,
   defaultPersistedRightPanel,
   parsePersistedRightPanel,
+  persistedRightPanel,
+  RIGHT_PANEL_STORE_VERSION,
   useRightPanelStore,
+  type ArtifactRef,
+  type ArtifactTabRecord,
   type BrowserTabRecord,
 } from "@web/features/right-panel/state/rightPanelStore";
 import { openWorkbenchContent } from "@web/features/right-panel/state/workbenchContent";
@@ -24,14 +29,45 @@ const projectB: WorkspaceRef = { kind: "project", folderId: "folder-b" };
 const chat1: WorkspaceRef = { kind: "conversation", conversationId: "conv-1" };
 const chat2: WorkspaceRef = { kind: "conversation", conversationId: "conv-2" };
 
+const refA: ArtifactRef = { conversationId: "conv-1", messageId: "msg-1", partId: "0:0" };
+const refB: ArtifactRef = { conversationId: "conv-1", messageId: "msg-1", partId: "0:1" };
+const refC: ArtifactRef = { conversationId: "conv-2", messageId: "msg-2", partId: "0:0" };
+
 function bucket(scope: WorkspaceRef) {
   const key =
     scope.kind === "project" ? `project:${scope.folderId}` : `conversation:${scope.conversationId}`;
   return useRightPanelStore.getState().scopes[key];
 }
 
+function artifactTab(scope: WorkspaceRef, tabId: string): ArtifactTabRecord | undefined {
+  const tab = bucket(scope)?.tabs.find((entry) => entry.id === tabId);
+  return tab?.kind === "artifact" ? tab : undefined;
+}
+
+/** Parse artifact tabs of one bucket and return the survivors. */
+function parseArtifactTabs(tabs: unknown[]): ArtifactTabRecord[] {
+  const parsed = parsePersistedRightPanel({
+    scopes: { "project:folder-a": { tabs } },
+  });
+  return (parsed.scopes["project:folder-a"]?.tabs ?? []) as ArtifactTabRecord[];
+}
+
+/** A well-formed persisted v2 artifact record. */
+function persistedArtifact(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "artifact:one",
+    kind: "artifact",
+    artifactId: "artifact:one",
+    versions: [refA],
+    selectedVersionIndex: 0,
+    view: "preview",
+    viewportPreset: "fit",
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useDesktopLayout.setState({
     rightPanelVisible: false,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
@@ -40,6 +76,10 @@ beforeEach(() => {
 });
 
 describe("persisted right-panel payload is validated strictly", () => {
+  it("declares the persisted schema version 2", () => {
+    expect(RIGHT_PANEL_STORE_VERSION).toBe(2);
+  });
+
   it("resets a non-object payload to the empty default", () => {
     for (const bad of [null, undefined, "nope", 42, true, ["x"]]) {
       expect(parsePersistedRightPanel(bad)).toEqual(defaultPersistedRightPanel());
@@ -49,6 +89,12 @@ describe("persisted right-panel payload is validated strictly", () => {
   it("resets when scopes is not an object", () => {
     expect(parsePersistedRightPanel({ scopes: "nope" })).toEqual(defaultPersistedRightPanel());
     expect(parsePersistedRightPanel({ scopes: [] })).toEqual(defaultPersistedRightPanel());
+  });
+
+  it("never resurrects the retired global artifactView field", () => {
+    const parsed = parsePersistedRightPanel({ artifactView: "code" });
+    expect(parsed).toEqual({ scopes: {}, pinnedScopeRef: null });
+    expect(parsed).not.toHaveProperty("artifactView");
   });
 
   it("drops foreign scope keys instead of trusting them", () => {
@@ -109,7 +155,55 @@ describe("persisted right-panel payload is validated strictly", () => {
     expect(tabs[2]).toMatchObject({ kind: "browser", url: "" });
   });
 
-  it("recomputes an artifact tab id from its source ref (identity cannot drift)", () => {
+  it("drops a malformed v2 artifact record instead of coercing it", () => {
+    // Unknown view / preset (including the retired v1 `visual`).
+    expect(parseArtifactTabs([persistedArtifact({ view: "visual" })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ view: "bogus" })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ viewportPreset: "mobile" })])).toHaveLength(0);
+    // Empty or malformed versions.
+    expect(parseArtifactTabs([persistedArtifact({ versions: [] })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ versions: "nope" })])).toHaveLength(0);
+    expect(
+      parseArtifactTabs([persistedArtifact({ versions: [{ conversationId: "conv-1" }] })]),
+    ).toHaveLength(0);
+    // One bad version drops the whole record: skipping it would shift the
+    // selected index onto a different version.
+    expect(
+      parseArtifactTabs([persistedArtifact({ versions: [refA, { messageId: "x" }] })]),
+    ).toHaveLength(0);
+    // selectedVersionIndex must be an integer inside the version range.
+    expect(parseArtifactTabs([persistedArtifact({ selectedVersionIndex: 1 })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ selectedVersionIndex: -1 })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ selectedVersionIndex: 0.5 })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ selectedVersionIndex: "0" })])).toHaveLength(0);
+    // Identity is required and namespaced.
+    expect(parseArtifactTabs([persistedArtifact({ artifactId: "" })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ id: 42 })])).toHaveLength(0);
+    expect(parseArtifactTabs([persistedArtifact({ id: "workbench:stolen" })])).toHaveLength(0);
+    // Unknown keys are dropped, not carried through.
+    const [kept] = parseArtifactTabs([persistedArtifact({ extra: "nope" })]);
+    expect(kept).toBeDefined();
+    expect(kept).not.toHaveProperty("extra");
+    // A malformed record never erases its valid sibling.
+    expect(
+      parseArtifactTabs([persistedArtifact({ view: "bogus" }), persistedArtifact()]),
+    ).toHaveLength(1);
+  });
+
+  it("drops an invalid pin", () => {
+    expect(
+      parsePersistedRightPanel({ pinnedScopeRef: { kind: "global" } }).pinnedScopeRef,
+    ).toBeNull();
+    expect(parsePersistedRightPanel({ pinnedScopeRef: "project:a" }).pinnedScopeRef).toBeNull();
+    expect(
+      parsePersistedRightPanel({ pinnedScopeRef: { kind: "project", folderId: "folder-a" } })
+        .pinnedScopeRef,
+    ).toEqual(projectA);
+  });
+});
+
+describe("v1 -> v2 artifact tab migration", () => {
+  it("migrates a v1 artifact tab to a versioned v2 record", () => {
     const parsed = parsePersistedRightPanel({
       scopes: {
         "conversation:conv-1": {
@@ -118,31 +212,125 @@ describe("persisted right-panel payload is validated strictly", () => {
             {
               id: "artifact:stale",
               kind: "artifact",
-              artifactRef: { conversationId: "conv-1", messageId: "msg-1", partId: "part-1" },
+              artifactRef: refA,
+              title: "Chart",
             },
           ],
         },
       },
+      artifactView: "visual",
     });
-    const [tab] = parsed.scopes["conversation:conv-1"]!.tabs;
+    const [tab] = parsed.scopes["conversation:conv-1"]!.tabs as ArtifactTabRecord[];
     expect(tab).toMatchObject({
-      id: artifactTabId({ conversationId: "conv-1", messageId: "msg-1", partId: "part-1" }),
+      id: artifactTabId(refA),
+      artifactId: artifactTabId(refA),
+      versions: [refA],
+      selectedVersionIndex: 0,
+      view: "preview",
+      viewportPreset: "fit",
+      title: "Chart",
     });
     // The dangling persisted active id falls back to the first real tab.
     expect(parsed.scopes["conversation:conv-1"]!.activeTabId).toBe(tab!.id);
   });
 
-  it("drops an invalid pin and an unknown artifact view", () => {
-    expect(
-      parsePersistedRightPanel({ pinnedScopeRef: { kind: "global" } }).pinnedScopeRef,
-    ).toBeNull();
-    expect(parsePersistedRightPanel({ pinnedScopeRef: "project:a" }).pinnedScopeRef).toBeNull();
-    expect(parsePersistedRightPanel({ artifactView: "bogus" }).artifactView).toBe("visual");
-    expect(parsePersistedRightPanel({ artifactView: "code" }).artifactView).toBe("code");
-    expect(
-      parsePersistedRightPanel({ pinnedScopeRef: { kind: "project", folderId: "folder-a" } })
-        .pinnedScopeRef,
-    ).toEqual(projectA);
+  it("maps the retired global view: visual -> preview, code -> code, unknown -> preview", () => {
+    const viewOf = (artifactView: unknown): string => {
+      const parsed = parsePersistedRightPanel({
+        artifactView,
+        scopes: {
+          "project:folder-a": {
+            tabs: [{ id: "artifact:x", kind: "artifact", artifactRef: refA }],
+          },
+        },
+      });
+      return (parsed.scopes["project:folder-a"]!.tabs[0] as ArtifactTabRecord).view;
+    };
+    expect(viewOf("visual")).toBe("preview");
+    expect(viewOf("code")).toBe("code");
+    expect(viewOf("bogus")).toBe("preview");
+    expect(viewOf(undefined)).toBe("preview");
+  });
+
+  it("never lets the retired global view override a v2 tab's own view", () => {
+    const parsed = parsePersistedRightPanel({
+      artifactView: "code",
+      scopes: {
+        "project:folder-a": {
+          tabs: [persistedArtifact({ view: "split", viewportPreset: "tablet" })],
+        },
+      },
+    });
+    expect(parsed.scopes["project:folder-a"]!.tabs[0]).toMatchObject({
+      view: "split",
+      viewportPreset: "tablet",
+    });
+  });
+});
+
+describe("per-tab artifact view state", () => {
+  it("isolates view and preset across two tabs and two scopes", () => {
+    const a = useRightPanelStore.getState().openArtifactTab(projectA, refA);
+    const b = useRightPanelStore.getState().openArtifactTab(projectA, refB);
+    const c = useRightPanelStore.getState().openArtifactTab(chat2, refC);
+
+    expect(artifactTab(projectA, a)).toMatchObject({ view: "preview", viewportPreset: "fit" });
+
+    useRightPanelStore.getState().setArtifactView(projectA, a, "code");
+    useRightPanelStore.getState().setViewportPreset(projectA, b, "phone");
+
+    // The two tabs of one scope keep their own view state...
+    expect(artifactTab(projectA, a)).toMatchObject({ view: "code", viewportPreset: "fit" });
+    expect(artifactTab(projectA, b)).toMatchObject({ view: "preview", viewportPreset: "phone" });
+    // ...and another scope is untouched by both writes.
+    expect(artifactTab(chat2, c)).toMatchObject({ view: "preview", viewportPreset: "fit" });
+
+    useRightPanelStore.getState().setArtifactView(chat2, c, "split");
+    expect(artifactTab(chat2, c)?.view).toBe("split");
+    expect(artifactTab(projectA, a)?.view).toBe("code");
+  });
+
+  it("ignores an unknown tab id, a browser tab and an unknown scope", () => {
+    const artifact = useRightPanelStore.getState().openArtifactTab(projectA, refA);
+    const browser = useRightPanelStore
+      .getState()
+      .openBrowserTab(projectA, { url: "https://a.example/" })!;
+    const before = useRightPanelStore.getState().scopes;
+
+    useRightPanelStore.getState().setArtifactView(projectA, "artifact:missing", "code");
+    useRightPanelStore.getState().setArtifactView(projectA, browser, "code");
+    useRightPanelStore.getState().setViewportPreset(projectB, artifact, "phone");
+    useRightPanelStore.getState().setViewportPreset(projectA, browser, "phone");
+
+    expect(useRightPanelStore.getState().scopes).toBe(before);
+  });
+
+  it("reuses the open artifact tab and keeps its view state", () => {
+    const first = useRightPanelStore.getState().openArtifactTab(projectA, refA);
+    useRightPanelStore.getState().setArtifactView(projectA, first, "split");
+    const again = useRightPanelStore.getState().openArtifactTab(projectA, refA);
+    expect(again).toBe(first);
+    expect(bucket(projectA)?.tabs).toHaveLength(1);
+    expect(artifactTab(projectA, first)?.view).toBe("split");
+  });
+});
+
+describe("persistence round trip", () => {
+  it("persists only tabs and the pin, and re-parses to the same payload", () => {
+    const id = useRightPanelStore.getState().openArtifactTab(projectA, refA);
+    useRightPanelStore.getState().setArtifactView(projectA, id, "split");
+    useRightPanelStore.getState().setViewportPreset(projectA, id, "tablet");
+    useRightPanelStore.getState().pinScope(projectA);
+
+    const partialize = persistedRightPanel(useRightPanelStore.getState());
+
+    expect(partialize).toEqual({
+      scopes: useRightPanelStore.getState().scopes,
+      pinnedScopeRef: projectA,
+    });
+    expect(partialize).not.toHaveProperty("artifactView");
+    // What was written hydrates back unchanged, view state included.
+    expect(parsePersistedRightPanel(partialize)).toEqual(partialize);
   });
 });
 

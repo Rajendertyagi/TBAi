@@ -14,6 +14,10 @@
  *    `ws://127.0.0.1:* ws://localhost:*` (plus the existing `http` loopback
  *    pair the API is served on);
  *  - Artifact iframe (sandboxed `srcDoc`): `frame-src 'self' blob: data:`;
+ *  - Artifact sandbox content (P4a delta, plan §5.7): `https:` in
+ *    `script-src`, `style-src` and `font-src`, so AI-generated HTML can load
+ *    external CDN scripts/styles/fonts. The srcdoc iframe inherits this
+ *    policy; the packaged WebView2 proof of it remains an open gate.
  *  - screenshot media route `/api/workbench/screenshots/:id`: `img-src`
  *    allows `http://127.0.0.1:* http://localhost:*`.
  *
@@ -109,6 +113,20 @@ describe("packaged CSP", () => {
   it("lets the Artifact iframe render sandboxed srcDoc content", () => {
     const sources = expectAllows("frame-src", ["'self'", "blob:", "data:"]);
     expect(sources).not.toContain("*");
+  });
+
+  it("lets sandboxed Artifacts load CDN scripts, styles and fonts (P4a delta)", () => {
+    // A srcDoc iframe inherits the parent's policy, so external CDN assets in
+    // AI-generated HTML need these scheme sources in the packaged app too.
+    expectAllows("script-src", ["'self'", "'unsafe-inline'", "https:"]);
+    expectAllows("style-src", ["'self'", "'unsafe-inline'", "https:"]);
+    expectAllows("font-src", ["'self'", "https:"]);
+    // Exactly the approved delta: https: only. A bare wildcard, or the P4b
+    // blob:/loopback script sources before their gate, must fail here.
+    for (const name of ["script-src", "style-src", "font-src"]) {
+      const schemeSources = sourcesOf(name).filter((source) => source.includes(":"));
+      expect(schemeSources).toEqual(["https:"]);
+    }
   });
 
   it("lets the screenshot media route load from loopback", () => {

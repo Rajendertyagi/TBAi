@@ -155,7 +155,7 @@ beforeEach(() => {
     return { opener: null };
   }) as typeof window.open;
   openCalls.length = 0;
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useDesktopLayout.setState({
     rightPanelVisible: false,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,

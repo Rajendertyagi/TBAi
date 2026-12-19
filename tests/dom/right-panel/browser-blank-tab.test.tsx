@@ -149,7 +149,7 @@ beforeEach(() => {
     writable: true,
   });
   stubFetch();
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useRightPanelStore.getState().openBrowserTab(projectA, { url: "" });
   // Point the bucket at the exact record the surface is mounted with.
   useRightPanelStore.setState((state) => ({

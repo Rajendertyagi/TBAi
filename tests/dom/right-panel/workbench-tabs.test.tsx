@@ -44,7 +44,9 @@ const { RightPanel } = await import("@web/features/right-panel/RightPanel.tsx");
 const { useDesktopLayout } = await import("@web/features/desktop/state/desktopLayout.ts");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { useFoldersStore } = await import("@web/features/folders/state/foldersStore.ts");
-const { useRightPanelStore } = await import("@web/features/right-panel/state/rightPanelStore.ts");
+const { useRightPanelStore, artifactTabId } = await import(
+  "@web/features/right-panel/state/rightPanelStore.ts"
+);
 const { openWorkbenchContent } = await import(
   "@web/features/right-panel/state/workbenchContent.ts"
 );
@@ -128,7 +130,7 @@ beforeEach(() => {
     membershipFailures: {},
     suppressedDelayedAdds: {},
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null, artifactView: "visual" });
+  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
   useFoldersStore.setState({ folders: [], foldersLoaded: true });
 });
 
@@ -208,25 +210,46 @@ describe("per-scope tab display", () => {
     expect(source.getAttribute("data-message-id")).toBe("msg-9");
     expect(source.getAttribute("data-part-id")).toBe("part-3");
 
-    // P4 plug-in point: the toolbar exists (view toggle + actions) even though
-    // the renderer is not here yet.
+    // The P4a-3 toolbar: per-tab view + viewport preset + the real artifact
+    // actions (sandbox-only actions disabled here because this ref's source is
+    // unavailable, but present and labelled).
     const toolbar = [
       ...container.querySelectorAll<HTMLElement>('[data-testid="right-panel-artifact"] button'),
     ].map((button) => button.textContent);
     expect(toolbar).toEqual([
-      "Visual",
+      "Preview",
       "Code",
+      "Split",
+      "Fit",
+      "Desktop",
+      "Tablet",
+      "Phone",
+      "Reload",
       "Copy Code",
       "Download",
+      "Fullscreen",
+      "Open in window",
       "Open in External Browser",
+      "Console",
     ]);
 
-    // The Visual/Code view is workbench state, not the artifact's identity.
+    // The view and preset are THIS tab's own state, not a global.
+    const artifactTab = () =>
+      useRightPanelStore
+        .getState()
+        .scopes["project:folder-a"]?.tabs.find((tab) => tab.kind === "artifact");
     const code = container.querySelector<HTMLElement>(
       '[data-testid="artifact-view-toggle"] [data-view="code"]',
     )!;
     act(() => code.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    expect(useRightPanelStore.getState().artifactView).toBe("code");
+    expect(artifactTab()).toMatchObject({ view: "code", viewportPreset: "fit" });
+
+    const phone = container.querySelector<HTMLElement>(
+      '[data-testid="artifact-viewport-toggle"] [data-preset="phone"]',
+    )!;
+    act(() => phone.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(artifactTab()).toMatchObject({ view: "code", viewportPreset: "phone" });
+
     expect(useChatTabsStore.getState().localActiveKey).toBe("chat:conv-2");
   });
 });
@@ -353,6 +376,43 @@ describe("corrupt persistence never crosses stores", () => {
     // The other device-local store is untouched by the corrupt payload.
     expect(useDesktopLayout.getState().rightPanelVisible).toBe(true);
     expect(useDesktopLayout.getState().rightPanelWidth).toBe(500);
+  });
+
+  it("migrates a persisted v1 payload on rehydrate: the global view lands on the tab", async () => {
+    const ref = { conversationId: "conv-1", messageId: "msg-1", partId: "part-1" };
+    const tabId = artifactTabId(ref);
+    localStorage.setItem(
+      "tbai:rightPanelStore",
+      JSON.stringify({
+        state: {
+          scopes: {
+            "project:folder-a": {
+              activeTabId: tabId,
+              tabs: [{ id: tabId, kind: "artifact", artifactRef: ref }],
+            },
+          },
+          pinnedScopeRef: null,
+          artifactView: "code",
+        },
+        version: 1,
+      }),
+    );
+
+    await act(async () => {
+      await useRightPanelStore.persist.rehydrate();
+    });
+
+    const tab = useRightPanelStore.getState().scopes["project:folder-a"]?.tabs[0];
+    expect(tab).toMatchObject({
+      id: tabId,
+      artifactId: tabId,
+      versions: [ref],
+      selectedVersionIndex: 0,
+      view: "code",
+      viewportPreset: "fit",
+    });
+    // The retired global field is gone from the live state.
+    expect(useRightPanelStore.getState()).not.toHaveProperty("artifactView");
   });
 });
 

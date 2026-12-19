@@ -234,7 +234,6 @@ beforeEach(() => {
   useRightPanelStore.setState({
     scopes: { "conversation:conv-1": { tabs: [browserTab], activeTabId: browserTab.id } },
     pinnedScopeRef: null,
-    artifactView: "visual",
   });
 });
 

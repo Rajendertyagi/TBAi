@@ -33,6 +33,7 @@ import { OpenCodePrimaryStatus } from "./OpenCodePrimaryStatus";
 import { OpenCodeLifecycleNotice } from "./OpenCodeLifecycleNotice";
 import { OpenCodeSessionRow } from "./OpenCodeSessionRow";
 import { usePublishChatSend } from "../right-panel/browser/fixWithAi";
+import { ArtifactSourceBridge } from "../right-panel/artifact/liveSource";
 
 /**
  * Thin activation gate for one OpenCode conversation.
@@ -364,6 +365,9 @@ function AgentRuntime({
         <AssistantRuntimeProvider runtime={runtime} config={config}>
           <OpenCodeSendBridge conversationId={conversationId} config={conversationConfig} />
           <OpenCodeActivityPublisher conversationId={conversationId} />
+          {/* Artifact source registry: this runtime's live messages, keyed by
+              the conversation they belong to. */}
+          <ArtifactSourceBridge conversationId={conversationId} />
           <FirstPromptHandoff
             conversationId={conversationId}
             sessionId={sessionId}

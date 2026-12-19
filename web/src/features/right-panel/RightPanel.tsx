@@ -113,7 +113,7 @@ function RightPanelPane() {
     activeTab?.kind === "browser" ? (
       <BrowserSurface tab={activeTab} scopeRef={scopeRef} />
     ) : activeTab?.kind === "artifact" ? (
-      <ArtifactSurface tab={activeTab} />
+      <ArtifactSurface tab={activeTab} scopeRef={scopeRef} />
     ) : (
       <EmptyWorkbench scope={scope} />
     );
