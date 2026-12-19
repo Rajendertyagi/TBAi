@@ -134,6 +134,14 @@ export interface RightPanelState {
    *   Artifact tab (nothing is written).
    */
   appendVersionToActiveArtifact: (scope: WorkspaceRef, ref: ArtifactRef) => boolean;
+  /**
+   * Select one version of the Artifact tab `tabId` by 0-based index.
+   *
+   * The index is validated, never clamped: a non-integer or out-of-range index
+   * is a no-op, as is a Browser tab, an unknown tab id or an unknown scope.
+   * Other tabs and scopes are untouched.
+   */
+  selectArtifactVersion: (scope: WorkspaceRef, tabId: string, index: number) => void;
   /** Activate an existing tab; a no-op for an unknown id. */
   activateTab: (scope: WorkspaceRef, tabId: string) => void;
   /** Close one tab; the neighbour becomes active when it was the active one. */
@@ -623,6 +631,28 @@ export const useRightPanelStore = create<RightPanelState>()(
           };
         });
         return appended;
+      },
+
+      selectArtifactVersion: (scope, tabId, index) => {
+        const key = workspaceRefKey(scope);
+        set((state) => {
+          const bucket = state.scopes[key];
+          if (!bucket) return state;
+          const target = bucket.tabs.find(
+            (tab): tab is ArtifactTabRecord => tab.id === tabId && tab.kind === "artifact",
+          );
+          if (!target) return state;
+          // Reject, never clamp: an out-of-range index is invalid input, and
+          // silently selecting a neighbour would hide that.
+          if (!Number.isInteger(index) || index < 0 || index >= target.versions.length) {
+            return state;
+          }
+          if (target.selectedVersionIndex === index) return state;
+          const tabs = bucket.tabs.map((tab) =>
+            tab === target ? { ...tab, selectedVersionIndex: index } : tab,
+          );
+          return { scopes: withBucket(state.scopes, key, { ...bucket, tabs }) };
+        });
       },
 
       activateTab: (scope, tabId) => {

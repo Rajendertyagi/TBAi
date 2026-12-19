@@ -136,3 +136,55 @@ describe("update current artifact", () => {
     expect(store().appendVersionToActiveArtifact(projectA, refB)).toBe(false);
   });
 });
+
+describe("select a version", () => {
+  it("selects an existing version by index, leaving versions and other tabs/scopes alone", () => {
+    const store = () => useRightPanelStore.getState();
+    const id = store().openArtifactTab(projectA, refA);
+    store().appendVersionToActiveArtifact(projectA, refB);
+    store().appendVersionToActiveArtifact(projectA, refC);
+    expect(artifactTab(projectA, id).selectedVersionIndex).toBe(2);
+
+    // A sibling tab in the same scope and a tab in another scope, both on v2.
+    const sibling = store().openArtifactTab(projectA, ref("conv-2", "msg-9", "0:0"));
+    store().appendVersionToActiveArtifact(projectA, ref("conv-2", "msg-9", "0:1"));
+    const otherScope = store().openArtifactTab(projectB, refA);
+    store().appendVersionToActiveArtifact(projectB, refB);
+
+    store().selectArtifactVersion(projectA, id, 0);
+
+    expect(artifactTab(projectA, id).selectedVersionIndex).toBe(0);
+    // Selection only: the immutable version list is unchanged.
+    expect(artifactTab(projectA, id).versions).toEqual([refA, refB, refC]);
+    expect(artifactTab(projectA, sibling).selectedVersionIndex).toBe(1);
+    expect(artifactTab(projectB, otherScope).selectedVersionIndex).toBe(1);
+  });
+
+  it("rejects an out-of-range or non-integer index instead of clamping", () => {
+    const store = () => useRightPanelStore.getState();
+    const id = store().openArtifactTab(projectA, refA);
+    store().appendVersionToActiveArtifact(projectA, refB);
+    store().selectArtifactVersion(projectA, id, 1);
+
+    for (const bad of [-1, 2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      store().selectArtifactVersion(projectA, id, bad);
+      expect(artifactTab(projectA, id).selectedVersionIndex).toBe(1);
+    }
+  });
+
+  it("refuses a Browser tab, an unknown tab and an unknown scope", () => {
+    const store = () => useRightPanelStore.getState();
+    const artifact = store().openArtifactTab(projectA, refA);
+    store().appendVersionToActiveArtifact(projectA, refB);
+    store().openBrowserTab(projectA, { url: "https://a.example/" });
+    const browser = bucket(projectA)?.tabs.find((tab) => tab.kind === "browser");
+    if (!browser) throw new Error("missing browser tab");
+
+    store().selectArtifactVersion(projectA, browser.id, 0);
+    store().selectArtifactVersion(projectA, "artifact:missing", 0);
+    store().selectArtifactVersion(projectB, artifact, 0);
+
+    expect(artifactTab(projectA, artifact).selectedVersionIndex).toBe(1);
+    expect(bucket(projectB)).toBeUndefined();
+  });
+});

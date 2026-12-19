@@ -474,3 +474,48 @@ describe("explicit states", () => {
     expect(container.querySelector('[data-testid="artifact-loading"]')).toBeNull();
   }, 60000);
 });
+
+describe("version switching", () => {
+  it("re-selects v1 after v2 was appended: source and label follow the selection", async () => {
+    const refA = { conversationId: "conv-1", messageId: "msg-1", partId: "0:0" };
+    const refB = { conversationId: "conv-1", messageId: "msg-1", partId: "0:1" };
+    const tab = makeTab({ id: "versions", versions: [refA], selectedVersionIndex: 0 });
+    seed([tab]);
+    // The resolver answers per ref, so the rendered text names the version.
+    const resolveByRef: ArtifactSourceResolver = async (ref) => ({
+      status: "ok",
+      kind: "code",
+      language: "ts",
+      source: `source:${ref.partId}`,
+    });
+    const { container } = await mount(<SurfaceById tabId={tab.id} resolveSource={resolveByRef} />);
+    const code = () => container.querySelector('[data-testid="artifact-code"]')?.textContent;
+    const label = () =>
+      container.querySelector('[data-testid="artifact-version-label"]')?.textContent;
+    expect(await waitFor(() => code() === "source:0:0")).toBe(true);
+    // No switcher for a single version.
+    expect(container.querySelector('[data-testid="artifact-version-switcher"]')).toBeNull();
+
+    // v2 is appended through the real store action, as "Update current artifact".
+    act(() => {
+      useRightPanelStore.getState().appendVersionToActiveArtifact(SCOPE, refB);
+    });
+    expect(await waitFor(() => code() === "source:0:1")).toBe(true);
+    expect(label()).toBe(rightPanelConfig.copy.artifactVersion(2, 2));
+
+    // v1 is re-selected from the switcher.
+    const v1 = () =>
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="artifact-version-switcher"] [data-version-index="0"]',
+      )!;
+    expect(v1().getAttribute("aria-pressed")).toBe("false");
+    act(() => v1().dispatchEvent(new MouseEvent("click", { bubbles: true })));
+
+    expect(storedTab(tab.id).selectedVersionIndex).toBe(0);
+    expect(await waitFor(() => code() === "source:0:0")).toBe(true);
+    expect(label()).toBe(rightPanelConfig.copy.artifactVersion(1, 2));
+    expect(v1().getAttribute("aria-pressed")).toBe("true");
+    // The version list itself never changed - only the selection.
+    expect(storedTab(tab.id).versions).toEqual([refA, refB]);
+  }, 60000);
+});

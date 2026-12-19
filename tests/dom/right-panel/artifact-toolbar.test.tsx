@@ -5,10 +5,10 @@
  * capabilities they call stubbed: Copy writes the EXACT resolved source,
  * Download saves it as a standalone file with the kind's extension, Open in
  * window goes through a blob URL and severs the opener, Fullscreen targets the
- * preview region, and actions with no real capability for a kind are disabled
- * with the reason in the title - not silently dead.
+ * shared preview pane, and actions with no real capability for a kind are
+ * disabled with the reason in the title - not silently dead.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ArtifactSourceResult } from "@web/features/right-panel/state/artifactSource";
@@ -18,6 +18,20 @@ import {
   type ArtifactTabRecord,
 } from "@web/features/right-panel/state/rightPanelStore";
 import { rightPanelConfig } from "@web/features/right-panel/config";
+
+// The Mermaid engine is faked (as in the renderer-registry suite): these tests
+// prove the toolbar's target element, not the diagram engine.
+mock.module("@streamdown/mermaid", () => ({
+  mermaid: {
+    name: "mermaid",
+    type: "diagram",
+    language: "mermaid",
+    getMermaid: () => ({
+      initialize: () => {},
+      render: async () => ({ svg: "<svg/>" }),
+    }),
+  },
+}));
 
 const { ArtifactSurface } = await import(
   "@web/features/right-panel/components/ArtifactSurface.tsx"
@@ -133,6 +147,32 @@ function stub<T extends object, K extends keyof T>(target: T, key: K, value: T[K
   });
 }
 
+/**
+ * Render one resolved source, click Fullscreen and report what the browser was
+ * asked to fullscreen. Waits for the button to be ENABLED, so the assertion is
+ * about a real action, not a disabled control.
+ */
+async function requestedFullscreen(
+  result: ArtifactSourceResult,
+): Promise<{ asked: Element[]; container: HTMLElement }> {
+  const asked: Element[] = [];
+  stub(HTMLElement.prototype, "requestFullscreen", function (this: HTMLElement) {
+    asked.push(this);
+    return Promise.resolve();
+  });
+  const { container } = await renderArtifact(result);
+  expect(
+    await waitFor(
+      () =>
+        container.querySelector<HTMLButtonElement>('[data-testid="artifact-action-fullscreen"]')
+          ?.disabled === false,
+    ),
+  ).toBe(true);
+  click(container, '[data-testid="artifact-action-fullscreen"]');
+  await flush();
+  return { asked, container };
+}
+
 describe("toolbar actions", () => {
   it("copies the exact resolved source and confirms it", async () => {
     const written: string[] = [];
@@ -217,7 +257,7 @@ describe("toolbar actions", () => {
     expect(fakeWindow.opener).toBeNull();
   }, 60000);
 
-  it("asks the preview region for fullscreen", async () => {
+  it("asks the shared preview pane for fullscreen (HTML sandbox inside it)", async () => {
     const asked: Element[] = [];
     stub(HTMLElement.prototype, "requestFullscreen", function (this: HTMLElement) {
       asked.push(this);
@@ -233,7 +273,37 @@ describe("toolbar actions", () => {
     expect(await waitFor(() => action(container, "fullscreen") !== null)).toBe(true);
     click(container, '[data-testid="artifact-action-fullscreen"]');
     await flush();
-    expect(asked).toEqual([container.querySelector('[data-testid="artifact-preview-region"]')]);
+    const target = container.querySelector('[data-testid="artifact-preview-pane"]');
+    expect(asked).toEqual([target]);
+    // The sandbox iframe stays inside the element that goes fullscreen.
+    expect(target!.querySelector("iframe")).not.toBeNull();
+  }, 60000);
+
+  it("asks the shared preview pane for fullscreen for Markdown", async () => {
+    const { asked, container } = await requestedFullscreen({
+      status: "ok",
+      kind: "markdown",
+      language: "md",
+      source: "# fullscreen me",
+    });
+    const target = container.querySelector('[data-testid="artifact-preview-pane"]');
+    expect(target).not.toBeNull();
+    expect(asked).toEqual([target]);
+    // An enabled action is never a silent no-op: the element is real and mounted.
+    expect((asked[0] as HTMLElement).isConnected).toBe(true);
+  }, 60000);
+
+  it("asks the shared preview pane for fullscreen for Mermaid", async () => {
+    const { asked, container } = await requestedFullscreen({
+      status: "ok",
+      kind: "mermaid",
+      language: "mermaid",
+      source: "flowchart TD\n  A-->B",
+    });
+    const target = container.querySelector('[data-testid="artifact-preview-pane"]');
+    expect(target).not.toBeNull();
+    expect(asked).toEqual([target]);
+    expect((asked[0] as HTMLElement).isConnected).toBe(true);
   }, 60000);
 
   it("disables Copy/Download while the source is streaming, and External always", async () => {

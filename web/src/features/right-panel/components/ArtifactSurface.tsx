@@ -1,5 +1,5 @@
 import type { WorkspaceRef } from "@shared/workspaceRef";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Check, Copy, Download, ExternalLink, Maximize2, RotateCw, Terminal } from "lucide-react";
 import { copyTextFromMenu } from "../../../lib/clipboard";
 import { cn } from "../../../lib/utils";
@@ -106,17 +106,24 @@ function ToolbarButton({
 function ArtifactPreviewPane({
   preset,
   fill = false,
+  previewRef,
   children,
 }: {
   preset: ArtifactViewportPreset;
   /** Stretch the child to the pane's height (the sandbox iframe needs it). */
   fill?: boolean;
+  /**
+   * The element Fullscreen targets. Exactly one preview pane is mounted per
+   * surface, so one ref always names the visible preview whatever its kind.
+   */
+  previewRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const { ref, width } = useElementWidth();
   const fit = describeArtifactViewport(preset, width);
   return (
     <div
+      ref={previewRef}
       data-testid="artifact-preview-pane"
       data-preset={preset}
       data-scale={fit.scale}
@@ -147,10 +154,12 @@ function ArtifactViews({
   resolved,
   view,
   preset,
+  previewRef,
 }: {
   resolved: ResolvedSource;
   view: ArtifactView;
   preset: ArtifactViewportPreset;
+  previewRef: Ref<HTMLDivElement>;
 }) {
   if (view === "code") {
     return (
@@ -164,7 +173,7 @@ function ArtifactViews({
   }
   if (view === "preview") {
     return (
-      <ArtifactPreviewPane preset={preset}>
+      <ArtifactPreviewPane preset={preset} previewRef={previewRef}>
         <ArtifactPreview resolved={resolved} />
       </ArtifactPreviewPane>
     );
@@ -174,7 +183,7 @@ function ArtifactViews({
       data-testid="artifact-view-split"
       className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)]"
     >
-      <ArtifactPreviewPane preset={preset}>
+      <ArtifactPreviewPane preset={preset} previewRef={previewRef}>
         <ArtifactPreview resolved={resolved} />
       </ArtifactPreviewPane>
       <div className="flex min-h-0 flex-col border-t border-border/60">
@@ -206,6 +215,7 @@ export function ArtifactSurface({
 }) {
   const setView = useRightPanelStore((s) => s.setArtifactView);
   const setPreset = useRightPanelStore((s) => s.setViewportPreset);
+  const selectVersion = useRightPanelStore((s) => s.selectArtifactVersion);
   // Strict parsing keeps the index in range; the fallback keeps a hand-mutated
   // store from crashing the surface.
   const version = tab.versions[tab.selectedVersionIndex] ?? tab.versions[0] ?? null;
@@ -284,11 +294,10 @@ export function ArtifactSurface({
   ) : (
     <div data-testid="artifact-sandbox-host" className="flex min-h-0 flex-1 flex-col">
       <div
-        ref={previewRef}
         data-testid="artifact-preview-region"
         className={cn("flex min-h-0 flex-1 flex-col", tab.view === "code" && "hidden")}
       >
-        <ArtifactPreviewPane preset={tab.viewportPreset} fill>
+        <ArtifactPreviewPane preset={tab.viewportPreset} fill previewRef={previewRef}>
           <ArtifactSandboxView sandbox={sandbox} />
         </ArtifactPreviewPane>
       </div>
@@ -324,7 +333,14 @@ export function ArtifactSurface({
   } else if (state.status === "loading") {
     content = <ArtifactLoadingState />;
   } else {
-    content = <ArtifactViews resolved={state} view={tab.view} preset={tab.viewportPreset} />;
+    content = (
+      <ArtifactViews
+        resolved={state}
+        view={tab.view}
+        preset={tab.viewportPreset}
+        previewRef={previewRef}
+      />
+    );
   }
 
   return (
@@ -336,7 +352,7 @@ export function ArtifactSurface({
       className="flex min-h-0 flex-1 flex-col"
     >
       <header className="flex flex-col gap-1 border-b border-border/40 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="shrink-0 text-2xs uppercase tracking-wide text-muted-foreground">
             {copy.artifactRef}
           </span>
@@ -353,12 +369,37 @@ export function ArtifactSurface({
             </span>
           ) : null}
           {tab.versions.length > 1 ? (
-            <span
-              data-testid="artifact-version-label"
-              className="shrink-0 text-2xs text-muted-foreground"
-            >
-              {copy.artifactVersion(tab.selectedVersionIndex + 1, tab.versions.length)}
-            </span>
+            <>
+              <span
+                data-testid="artifact-version-label"
+                className="shrink-0 text-2xs text-muted-foreground"
+              >
+                {copy.artifactVersion(tab.selectedVersionIndex + 1, tab.versions.length)}
+              </span>
+              <div
+                role="group"
+                aria-label={copy.artifactVersionGroup}
+                data-testid="artifact-version-switcher"
+                className="flex shrink-0 items-center gap-0.5 rounded-md bg-muted/50 p-0.5"
+              >
+                {tab.versions.map((versionRef, index) => (
+                  <button
+                    key={`${versionRef.conversationId}/${versionRef.messageId}/${versionRef.partId}`}
+                    type="button"
+                    aria-pressed={tab.selectedVersionIndex === index}
+                    title={copy.artifactVersion(index + 1, tab.versions.length)}
+                    data-version-index={index}
+                    disabled={!scopeRef}
+                    onClick={() => {
+                      if (scopeRef) selectVersion(scopeRef, tab.id, index);
+                    }}
+                    className={toggleOptionClass(tab.selectedVersionIndex === index)}
+                  >
+                    v{index + 1}
+                  </button>
+                ))}
+              </div>
+            </>
           ) : null}
         </div>
 

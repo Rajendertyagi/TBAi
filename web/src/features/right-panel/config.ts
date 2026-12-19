@@ -148,6 +148,8 @@ export const rightPanelConfig = {
         : "…that line was cut short.",
     /** Version indicator when the artifact has more than one version. */
     artifactVersion: (position: number, total: number) => `v${position} of ${total}`,
+    /** Accessible name of the v1..vN version switcher. */
+    artifactVersionGroup: "Artifact version",
     /** Honest scale notes: the preset is a target width, the pane may be narrower. */
     artifactFitNote: "Fit: the preview uses the pane's full width.",
     artifactPresetWidth: (label: string, width: number) => `${label} preset: ${width} px wide.`,
