@@ -81,6 +81,16 @@ async function settle(): Promise<void> {
   });
 }
 
+/** Click one testid'd control and let its async handler settle. */
+async function click(testId: string): Promise<void> {
+  act(() => {
+    container
+      .querySelector<HTMLElement>(`[data-testid="${testId}"]`)!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await settle();
+}
+
 function surface(): HTMLElement {
   return container.querySelector<HTMLElement>('[data-testid="right-panel-browser"]')!;
 }
@@ -99,14 +109,27 @@ const originalFetch = globalThis.fetch;
 let rafQueue: FrameRequestCallback[] = [];
 const drawCalls: string[] = [];
 
+interface FetchCall {
+  url: string;
+  method: string;
+  body: string | null;
+}
+
+const fetchCalls: FetchCall[] = [];
+
 function install(property: object, key: string, value: unknown): void {
   Object.defineProperty(property, key, { value, configurable: true, writable: true });
 }
 
-function stubFetch(handler: (url: string) => Response): void {
-  globalThis.fetch = ((input: RequestInfo | URL) => {
+function stubFetch(handler: (url: string, init?: RequestInit) => Response): void {
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    return Promise.resolve(handler(url));
+    fetchCalls.push({
+      url,
+      method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? init.body : null,
+    });
+    return Promise.resolve(handler(url, init));
   }) as typeof fetch;
 }
 
@@ -114,6 +137,7 @@ beforeEach(() => {
   FakeWebSocket.instances = [];
   rafQueue = [];
   drawCalls.length = 0;
+  fetchCalls.length = 0;
   install(globalThis, "WebSocket", FakeWebSocket);
   install(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => {
     rafQueue.push(callback);
@@ -260,6 +284,11 @@ describe("relay messages", () => {
   });
 
   it("shows the agent notice and lets the user take control", async () => {
+    stubFetch((url) =>
+      url.includes("/api/workbench/browser/take-control")
+        ? new Response(JSON.stringify({ ok: true }), { status: 200 })
+        : new Response("{}", { status: 200 }),
+    );
     mount();
     await settle();
     const socket = openRelay();
@@ -272,14 +301,38 @@ describe("relay messages", () => {
     });
     expect(container.querySelector('[data-testid="browser-agent-banner"]')).not.toBeNull();
 
-    act(() =>
-      container
-        .querySelector<HTMLElement>('[data-testid="browser-take-control"]')!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true })),
-    );
+    await click("browser-take-control");
 
+    const takeover = fetchCalls.find((call) =>
+      call.url.includes("/api/workbench/browser/take-control"),
+    );
+    expect(takeover?.method).toBe("POST");
+    expect(JSON.parse(takeover!.body!)).toEqual({ ref: projectA, targetId: "target-1" });
     expect(container.querySelector('[data-testid="browser-agent-banner"]')).toBeNull();
     expect(document.activeElement).toBe(container.querySelector('[data-testid="browser-canvas"]'));
+  });
+
+  it("keeps the agent notice and shows the error when takeover fails", async () => {
+    stubFetch((url) =>
+      url.includes("/api/workbench/browser/take-control")
+        ? new Response(JSON.stringify({ error: "command_failed" }), { status: 502 })
+        : new Response("{}", { status: 200 }),
+    );
+    mount();
+    await settle();
+    const socket = openRelay();
+
+    act(() => {
+      socket.receive({
+        type: "tabs",
+        tabs: [{ active: true, targetId: "target-1", url: "https://a.example/", owner: "agent" }],
+      });
+    });
+
+    await click("browser-take-control");
+
+    expect(container.querySelector('[data-testid="browser-agent-banner"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="browser-take-control-error"]')).not.toBeNull();
   });
 
   it("shows the reconnect banner after an unexpected close", async () => {

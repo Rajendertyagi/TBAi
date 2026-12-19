@@ -77,6 +77,7 @@ class FakeResizeObserver {
 }
 
 const { BrowserSurface } = await import("@web/features/right-panel/components/BrowserSurface.tsx");
+const { browserViewportCopy } = await import("@web/features/right-panel/browser/browserCopy.ts");
 const { browserHistory } = await import("@web/features/right-panel/browser/history.ts");
 const { useRightPanelStore } = await import("@web/features/right-panel/state/rightPanelStore.ts");
 
@@ -423,6 +424,18 @@ describe("action row folding", () => {
     await settle();
     expect(byTestId("browser-overflow")).toBeNull();
     expect(byTestId("browser-open-external")).not.toBeNull();
+  });
+});
+
+describe("egress disclosure", () => {
+  it("states that local browser controls are not a network egress firewall", async () => {
+    mount();
+    await settle();
+    const note = byTestId("browser-egress-note");
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toBe(browserViewportCopy.egressDisclosure);
+    // Plainly says what it is not, not just a vague caution.
+    expect(note?.textContent).toContain("not a network egress firewall");
   });
 });
 

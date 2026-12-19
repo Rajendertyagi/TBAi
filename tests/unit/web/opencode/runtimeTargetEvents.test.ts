@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { useAvailabilityStore } from "@web/features/availability/availabilityStore.ts";
 import {
   acquireRuntimeTargetEvents,
@@ -9,6 +9,8 @@ import {
   resetRuntimeTargetStoreForTests,
   useRuntimeTargetStore,
 } from "@web/features/opencode/runtimeStatus.ts";
+import { resetClientTransportForTests } from "@web/lib/log-transport.ts";
+import { setClientTransportEnabled } from "@web/lib/logger.ts";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -60,6 +62,19 @@ class FakeEventSource {
 const nativeEventSource = globalThis.EventSource;
 const nativeSetTimeout = globalThis.setTimeout;
 const nativeClearTimeout = globalThis.clearTimeout;
+
+// The code under test logs through the frontend logger, whose transport
+// batches on a real 2 s flush timer. These tests install fake global timers to
+// observe reconnect delays, so a transport timer would be counted as one of
+// them. No log delivery is under test here: switch the transport off for this
+// file (the documented test seam) and restore it for the next file, since test
+// files share one process.
+setClientTransportEnabled(false);
+resetClientTransportForTests();
+afterAll(() => {
+  resetClientTransportForTests();
+  setClientTransportEnabled(true);
+});
 
 let timers: Array<{ id: number; cb: () => void; delay: number; active: boolean }> = [];
 let nextTimerId = 1;

@@ -79,7 +79,9 @@ interface Harness {
 }
 
 function createHarness(
-  overrides: Partial<Pick<RelayConnectionOptions, "dispatchAction" | "schedule">> = {},
+  overrides: Partial<
+    Pick<RelayConnectionOptions, "dispatchAction" | "ownerOfTab" | "schedule">
+  > = {},
 ): Harness {
   const downstream = new FakeDownstream();
   const attempts: UpstreamAttempt[] = [];
@@ -220,6 +222,44 @@ describe("RelayConnection generation scoping", () => {
     await connection.whenInboundSettled();
 
     expect(upstream.socket.sent).toEqual([JSON.stringify({ type: "ack", seq: 7 })]);
+  });
+});
+
+describe("RelayConnection tab ownership", () => {
+  it("attaches recorded ownership to live tabs messages and leaves other types unchanged", async () => {
+    const recorded: Record<string, "user" | "agent"> = { "target-agent": "agent" };
+    const { connection, downstream, attempts } = createHarness({
+      ownerOfTab: (_ref, targetId) => recorded[targetId] ?? "user",
+    });
+    await connection.start();
+
+    attempts[0]!.handlers.onMessage(
+      JSON.stringify({
+        type: "tabs",
+        tabs: [
+          { active: true, targetId: "target-agent", url: "https://a.example/" },
+          { active: false, targetId: "target-user" },
+          { active: false, url: "https://no-target" },
+        ],
+      }),
+    );
+
+    const tabs = downstream.ofType("tabs")[0]?.tabs as Array<Record<string, unknown>>;
+    expect(tabs[0]).toMatchObject({ targetId: "target-agent", owner: "agent" });
+    expect(tabs[1]).toMatchObject({ targetId: "target-user", owner: "user" });
+    // No targetId means no identity to look ownership up by: the entry is
+    // forwarded untouched rather than guessed at.
+    expect(tabs[2]?.owner).toBeUndefined();
+
+    // Only `tabs` is enriched: every other message is forwarded as-is.
+    attempts[0]!.handlers.onMessage(
+      JSON.stringify({ type: "url", url: "https://a.example/", owner: "upstream" }),
+    );
+    expect(downstream.ofType("url")[0]).toMatchObject({
+      url: "https://a.example/",
+      owner: "upstream",
+      generation: 1,
+    });
   });
 });
 

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import type { WorkspaceRef } from "@/shared/workspaceRef.ts";
 import { browserSessionManager } from "@/services/browser/sessionManager.ts";
 import { browserTabService } from "@/services/browser/tabs.ts";
+import { BROWSER_REDACTED_VALUE } from "@/services/browser/redaction.ts";
 import { nativeTools } from "@/tools/index.ts";
 
 const ref: WorkspaceRef = { kind: "project", folderId: "folder-agent-tools" };
@@ -44,6 +45,25 @@ describe("agent-owned browser tools", () => {
     expect(newTab).toHaveBeenCalledTimes(1);
     expect(newTab.mock.calls[0]).toEqual([ref, { url: "localhost:3000", owner: "agent" }]);
     expect(result).toMatchObject({ action: "open", ok: true });
+  });
+
+  it("redacts query tokens from the open result while the tab gets the real URL", async () => {
+    track(spyOn(browserSessionManager, "resolveConversationScope")).mockResolvedValue(ref);
+    const newTab = track(spyOn(browserTabService, "newTab")).mockResolvedValue([]);
+    const url = "https://example.com/callback?token=super-secret&page=2";
+
+    const result = await nativeTools.browser.execute?.({ action: "open", url }, options);
+
+    // The tab opens the real URL...
+    expect(newTab.mock.calls[0]).toEqual([ref, { url, owner: "agent" }]);
+    // ...while the model-visible echo is redacted and still readable.
+    expect(result).toEqual({
+      action: "open",
+      ok: true,
+      exitCode: 0,
+      stdout: `https://example.com/callback?token=${BROWSER_REDACTED_VALUE}&page=2`,
+      stderr: "",
+    });
   });
 
   it("runs an action against the remembered target, not the active tab", async () => {

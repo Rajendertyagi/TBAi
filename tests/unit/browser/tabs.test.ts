@@ -334,9 +334,56 @@ describe("tab ownership", () => {
     ).toBe("dropped");
   });
 
-  it("falls back to the active tab when the agent resolved nothing yet", async () => {
+  it("never falls back to a user-owned active tab", async () => {
     const { service } = createStatefulService();
-    expect(await service.resolveAgentTarget(scope)).toBe("AAA");
+    await expect(service.resolveAgentTarget(scope)).rejects.toBeInstanceOf(BrowserTabError);
+  });
+
+  it("falls back to an agent-owned active tab when nothing is remembered", async () => {
+    const { service } = createStatefulService();
+    await service.newTab(scope, { owner: "agent" }); // T2
+    await service.newTab(scope, { owner: "agent" }); // T3, the remembered target
+    await service.selectTab(scope, "T2");
+    await service.closeTab(scope, "T3"); // forgets T3 only
+
+    expect(await service.resolveAgentTarget(scope)).toBe("T2");
+  });
+
+  it("forgets a closed agent tab instead of resolving the dead id", async () => {
+    const { service } = createStatefulService();
+    const opened = await service.newTab(scope, { owner: "agent" });
+    const agentTarget = opened.find((tab) => tab.owner === "agent")?.targetId ?? "";
+    expect(await service.resolveAgentTarget(scope)).toBe(agentTarget);
+
+    await service.closeTab(scope, agentTarget);
+
+    // Never the dead id again: with no agent-owned tab left, resolution refuses.
+    await expect(service.resolveAgentTarget(scope)).rejects.toBeInstanceOf(BrowserTabError);
+  });
+
+  it("forgets the agent target when the whole session is closed", async () => {
+    const { service } = createStatefulService();
+    await service.newTab(scope, { owner: "agent" });
+    expect(await service.resolveAgentTarget(scope)).toBe("T2");
+
+    await service.closeAllTabs(scope);
+
+    await expect(service.resolveAgentTarget(scope)).rejects.toBeInstanceOf(BrowserTabError);
+  });
+
+  it("take control marks the tab user-owned and forgets the agent target", async () => {
+    const { service } = createStatefulService();
+    const opened = await service.newTab(scope, { owner: "agent" });
+    const agentTarget = opened.find((tab) => tab.owner === "agent")?.targetId ?? "";
+    expect(await service.resolveAgentTarget(scope)).toBe(agentTarget);
+
+    const tabs = await service.takeControl(scope, agentTarget);
+
+    expect(tabs.find((tab) => tab.targetId === agentTarget)?.owner).toBe("user");
+    expect(service.ownerOf(scope, agentTarget)).toBe("user");
+    // The next agent action cannot resolve the taken tab any more.
+    await expect(service.resolveAgentTarget(scope)).rejects.toBeInstanceOf(BrowserTabError);
+    await expect(service.takeControl(scope, "GONE")).rejects.toBeInstanceOf(BrowserTabError);
   });
 });
 
@@ -531,6 +578,44 @@ describe("browser control commands", () => {
     expect(page.html.length).toBe(BROWSER_MAX_OUTPUT_BYTES);
     expect(page.truncated).toBe(true);
     expect(page.bytes).toBe(BROWSER_MAX_OUTPUT_BYTES);
+  });
+
+  it("reports short page HTML as complete", async () => {
+    const html = "<html><body>hello</body></html>";
+    const { service } = createService(() => ({ ...OK, stdout: html }));
+
+    const page = await service.pageHtml(scope);
+
+    expect(page.html).toBe(html);
+    expect(page.truncated).toBe(false);
+    expect(page.bytes).toBe(html.length);
+  });
+
+  it("does not call output exactly at the ceiling truncated", async () => {
+    // The cap cut nothing here: a length comparison that included the cap
+    // itself would wrongly report truncation.
+    const { service } = createService(() => ({
+      ...OK,
+      stdout: "x".repeat(BROWSER_MAX_OUTPUT_BYTES),
+    }));
+
+    const page = await service.pageHtml(scope);
+
+    expect(page.html.length).toBe(BROWSER_MAX_OUTPUT_BYTES);
+    expect(page.truncated).toBe(false);
+  });
+
+  it("redacts page HTML before handing it back", async () => {
+    const { service } = createService(() => ({
+      ...OK,
+      stdout: "<html>Authorization: Bearer abc123</html>",
+    }));
+
+    const page = await service.pageHtml(scope);
+
+    expect(page.html).toContain("Authorization: Bearer [redacted]");
+    expect(page.html).not.toContain("abc123");
+    expect(page.truncated).toBe(false);
   });
 
   it("close-all ends the session and reports an absent one honestly", async () => {

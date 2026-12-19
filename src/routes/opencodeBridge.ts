@@ -243,7 +243,14 @@ export function createOpenCodeBridgeApp(deps: OpenCodeBridgeRouteDeps = {}): Hon
         request.tool === "browser"
           ? { tool: "browser", input: request.input }
           : { tool: "browser_action", input: request.input };
-      const result = await executeBridgeTool(target, call, {}, { sessions, tabs });
+      // The request's signal is the plugin's cancellation: aborting the fetch
+      // kills the in-flight CLI call instead of leaving it running unobserved.
+      const result = await executeBridgeTool(
+        target,
+        call,
+        { abortSignal: c.req.raw.signal },
+        { sessions, tabs },
+      );
       return c.json({ result });
     } catch (error) {
       return bridgeError(c, error);

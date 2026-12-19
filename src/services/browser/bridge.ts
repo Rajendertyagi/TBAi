@@ -46,6 +46,7 @@ import {
 } from "../browser";
 import type { BrowserActionArgs, BrowserReadArgs } from "../../lib/validation";
 import { ToolError } from "../tools";
+import { redactBrowserOutput } from "./redaction";
 import { browserSessionManager, type BrowserSessionManager } from "./sessionManager";
 import { browserTabService, type BrowserTabService } from "./tabs";
 
@@ -230,7 +231,15 @@ export async function executeBridgeTool(
       // An agent open goes through the owned path: the tab is marked
       // agent-owned and becomes the target a later action is checked against.
       await tabs.newTab(target.ref, { url: a.url, owner: "agent" });
-      return { action: "open", ok: true, exitCode: 0, stdout: a.url, stderr: "" };
+      // The tab opens the real URL; the echoed result is model-visible, so it
+      // goes through the same redaction as every other browser output.
+      return {
+        action: "open",
+        ok: true,
+        exitCode: 0,
+        stdout: redactBrowserOutput(a.url),
+        stderr: "",
+      };
     }
     // Reads keep the managed path: content-boundary markers, byte cap,
     // redaction and screenshot registration all live below this call.

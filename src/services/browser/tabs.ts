@@ -29,7 +29,11 @@
  * The target comes from the agent's own last resolved tab: an agent-owned open
  * records the tab it created, and a later action is checked against that
  * record. A read does NOT move the record - otherwise reading the user's tab
- * would retarget the next action at it.
+ * would retarget the next action at it. Only an agent-owned tab is ever
+ * resolvable: closing a tab forgets it, and an explicit user takeover
+ * (`takeControl`) both marks the tab user-owned and forgets the agent's
+ * target, so the next agent action is refused instead of hitting the user's
+ * tab.
  *
  * ## Cold starts
  *
@@ -50,7 +54,6 @@
 import { z } from "zod";
 import type { WorkspaceRef } from "../../shared/workspaceRef";
 import {
-  BROWSER_MAX_OUTPUT_BYTES,
   BROWSER_STREAM_MAX_HEIGHT,
   BROWSER_STREAM_MAX_WIDTH,
   normalizeBrowserUrl,
@@ -321,19 +324,30 @@ export class BrowserTabService {
     this.agentTargets.set(workspaceRefKey(ref), targetId);
   }
 
+  /** The recorded opener of one tab, or `"user"` when none was recorded. */
+  ownerOf(ref: WorkspaceRef, targetId: string): BrowserTabOwner {
+    return this.owners.get(workspaceRefKey(ref))?.get(targetId) ?? "user";
+  }
+
   /**
    * The tab a follow-up agent action targets: the last tab an agent resolved,
    * or the active tab when nothing is remembered yet (recorded, so the next
-   * action is checked against it).
+   * action is checked against it). A user-owned tab is never returned: the
+   * remembered target is forgotten and the action refused instead.
    *
-   * Throws {@link BrowserTabError} when the scope has no tab at all.
+   * Throws {@link BrowserTabError} when there is no agent-owned target.
    */
   async resolveAgentTarget(ref: WorkspaceRef): Promise<string> {
     const key = workspaceRefKey(ref);
     const remembered = this.agentTargets.get(key);
-    if (remembered) return remembered;
-    const active = (await this.listTabs(ref)).find((tab) => tab.active);
-    if (!active) throw new BrowserTabError("tab_not_found", "no active browser tab");
+    if (remembered) {
+      if (this.ownerOf(ref, remembered) === "agent") return remembered;
+      // Handed back to the user (or gone): never act on it again.
+      this.agentTargets.delete(key);
+      throw new BrowserTabError("tab_not_found", "agent browser tab was taken over");
+    }
+    const active = (await this.listTabs(ref)).find((tab) => tab.active && tab.owner === "agent");
+    if (!active) throw new BrowserTabError("tab_not_found", "no active agent browser tab");
     this.agentTargets.set(key, active.targetId);
     return active.targetId;
   }
@@ -355,13 +369,16 @@ export class BrowserTabService {
     const tabs = await this.listTabs(ref);
     const tab = tabs.find((entry) => entry.targetId === targetId);
     if (!tab) throw new BrowserTabError("tab_not_found", "browser tab not found");
+    const key = workspaceRefKey(ref);
     if (tabs.length <= 1) {
       await this.manager.closeSession(ref);
-      this.owners.delete(workspaceRefKey(ref));
+      this.owners.delete(key);
+      this.agentTargets.delete(key);
       return { tabs: [], sessionClosed: true };
     }
     await this.runOrThrow(ref, ["tab", "close", tab.tabId], "tab close");
-    this.owners.get(workspaceRefKey(ref))?.delete(targetId);
+    this.owners.get(key)?.delete(targetId);
+    this.forgetAgentTarget(targetId);
     return { tabs: await this.listTabs(ref), sessionClosed: false };
   }
 
@@ -371,8 +388,25 @@ export class BrowserTabService {
    */
   async closeAllTabs(ref: WorkspaceRef): Promise<boolean> {
     const closed = await this.manager.closeSession(ref);
-    this.owners.delete(workspaceRefKey(ref));
+    const key = workspaceRefKey(ref);
+    this.owners.delete(key);
+    this.agentTargets.delete(key);
     return closed;
+  }
+
+  /**
+   * Hand a tab back to the user (the UI's Take control): record it as
+   * user-owned and forget every agent target pointing at it, so the agent can
+   * never resolve it again. The tab must be live - a stale id is refused.
+   */
+  async takeControl(ref: WorkspaceRef, targetId: string): Promise<BrowserTabRecord[]> {
+    const tabs = await this.listTabs(ref);
+    if (!tabs.some((tab) => tab.targetId === targetId)) {
+      throw new BrowserTabError("tab_not_found", "browser tab not found");
+    }
+    this.ownersFor(ref).set(targetId, "user");
+    this.forgetAgentTarget(targetId);
+    return this.reconcileOwners(ref, tabs);
   }
 
   /**
@@ -447,11 +481,13 @@ export class BrowserTabService {
    */
   async pageHtml(ref: WorkspaceRef): Promise<BrowserPageHtml> {
     const result = await this.runResult(ref, ["get", "html", "html"], "html");
-    const html = result.stdout.slice(0, BROWSER_MAX_OUTPUT_BYTES);
     return {
-      html,
-      truncated: html.length < result.stdout.length,
-      bytes: Buffer.byteLength(html, "utf8"),
+      // The result shaper already applied the cap and redaction: its flag is
+      // the only truthful truncation signal, because text cut to exactly the
+      // cap is indistinguishable from text that was exactly the cap.
+      html: result.stdout,
+      truncated: result.truncated ?? false,
+      bytes: Buffer.byteLength(result.stdout, "utf8"),
     };
   }
 
@@ -521,6 +557,13 @@ export class BrowserTabService {
         "command_failed",
         error instanceof Error ? error.message : "browser tab list failed",
       );
+    }
+  }
+
+  /** Forget every remembered agent target pointing at a closed/released tab. */
+  private forgetAgentTarget(targetId: string): void {
+    for (const [key, target] of [...this.agentTargets]) {
+      if (target === targetId) this.agentTargets.delete(key);
     }
   }
 

@@ -3,6 +3,7 @@ import { ToolError } from "./tools";
 import { DATA_DIR } from "../config/data-dir";
 import type { BrowserReadArgs, BrowserActionArgs } from "../lib/validation";
 import { registerScreenshotFile, type BrowserScreenshotRef } from "./browser/screenshots";
+import { redactBrowserOutput } from "./browser/redaction";
 
 /** Executable that fronts the persistent agent-browser daemon (Chromium). */
 export const AGENT_BROWSER_BIN = "agent-browser";
@@ -149,6 +150,14 @@ export type BrowserResult = {
   stdout: string;
   stderr: string;
   /**
+   * True when {@link BROWSER_MAX_OUTPUT_BYTES} cut stdout or stderr - either
+   * at raw capture time or when redaction lengthened the text past the cap.
+   * Reported by the bound itself, never re-derived from a length afterwards:
+   * text cut to exactly the cap looks identical to text that was exactly the
+   * cap. Absent only on hand-built results whose producer bounded nothing.
+   */
+  truncated?: boolean;
+  /**
    * Registered screenshot identity for a `screenshot` action. The image bytes
    * live in the bounded media store and are served by
    * `GET /api/workbench/screenshots/:id`; a host path is never part of a result.
@@ -161,6 +170,11 @@ export interface BrowserCommandResult {
   exitCode: number | null;
   stdout: string;
   stderr: string;
+  /**
+   * True when the raw capture cap cut the CLI output. Omitted by runners that
+   * never bound anything (test fakes); the shaper then reports only its own cuts.
+   */
+  truncated?: boolean;
 }
 
 /** The options a managed CLI runner is invoked with. */
@@ -215,11 +229,17 @@ function attachScreenshot(result: BrowserResult): void {
 /**
  * Shape a raw CLI outcome into the tool-visible result.
  *
- * This is the single owner of screenshot registration: every path that can
- * produce a screenshot (the Direct tools and the managed session runner)
- * funnels through here exactly once, so a host path is always replaced by the
- * bounded media-store identity - or by the unavailable marker when the file is
- * refused. Callers that only need exit/stdout/stderr keep using the raw
+ * This is the single owner of screenshot registration and of output
+ * sanitization: every path that can produce a browser result (the Direct tools
+ * and the managed session runner) funnels through here exactly once, so a host
+ * path is always replaced by the bounded media-store identity - or by the
+ * unavailable marker when the file is refused - and stdout/stderr are redacted
+ * and re-bounded before they can enter model context or chat history.
+ *
+ * Redaction runs AFTER screenshot registration on purpose: the registration
+ * needs the real host path, while the path is gone from the text by the time
+ * redaction sees it, so a redaction rule can never corrupt a path it must read.
+ * Callers that only need exit/stdout/stderr keep using the raw
  * {@link BrowserCommandResult}.
  */
 export function browserResultFromCommand(
@@ -234,7 +254,39 @@ export function browserResultFromCommand(
     stderr: result.stderr,
   };
   attachScreenshot(shaped);
+  const stdout = boundRedactedOutput(shaped.stdout);
+  const stderr = boundRedactedOutput(shaped.stderr);
+  shaped.stdout = stdout.text;
+  shaped.stderr = stderr.text;
+  // `truncated` is optional and every consumer reads absence as false, so it
+  // is set only on a real cut: a plain result keeps its exact shape. A cut
+  // made at capture time cannot be re-derived from the already-short text, so
+  // the runner's flag is carried through instead of recomputed.
+  if (result.truncated || stdout.truncated || stderr.truncated) shaped.truncated = true;
   return shaped;
+}
+
+/**
+ * Redact one stream and restore the output bound afterwards: redaction can
+ * lengthen text (`token=x` becomes `token=[redacted]`), so the cap is applied
+ * again rather than assumed to still hold. Reports whether the cap cut the
+ * redacted text, so callers never have to infer truncation from a length that
+ * is exactly the cap.
+ */
+function boundRedactedOutput(text: string): { text: string; truncated: boolean } {
+  const redacted = redactBrowserOutput(text);
+  if (redacted.length <= BROWSER_MAX_OUTPUT_BYTES) return { text: redacted, truncated: false };
+  return { text: redacted.slice(0, BROWSER_MAX_OUTPUT_BYTES), truncated: true };
+}
+
+/**
+ * Apply the capture cap to one raw stream, reporting whether it was cut. This
+ * is the only point that still sees the full length, so the answer must be
+ * produced here rather than guessed downstream.
+ */
+function capCapturedOutput(text: string): { text: string; truncated: boolean } {
+  if (text.length <= BROWSER_MAX_OUTPUT_BYTES) return { text, truncated: false };
+  return { text: text.slice(0, BROWSER_MAX_OUTPUT_BYTES), truncated: true };
 }
 
 /**
@@ -405,6 +457,7 @@ async function runAgentBrowser(
       exitCode: null,
       stdout: "",
       stderr: AGENT_BROWSER_INSTALL_HINT,
+      truncated: false,
     };
   }
 
@@ -512,25 +565,29 @@ async function runAgentBrowser(
 
     if (timedOut) {
       const note = `browser ${action} timed out after ${timeoutMs}ms`;
-      const result: BrowserResult = {
+      const stdoutOut = capCapturedOutput(stdout);
+      const stderrOut = capCapturedOutput(
+        `${stderr}${stderr && !stderr.endsWith("\n") ? "\n" : ""}${note}`,
+      );
+      return {
         action,
         ok: false,
         exitCode,
-        stdout: stdout.slice(0, BROWSER_MAX_OUTPUT_BYTES),
-        stderr: `${stderr}${stderr && !stderr.endsWith("\n") ? "\n" : ""}${note}`.slice(
-          0,
-          BROWSER_MAX_OUTPUT_BYTES,
-        ),
+        stdout: stdoutOut.text,
+        stderr: stderrOut.text,
+        truncated: stdoutOut.truncated || stderrOut.truncated,
       };
-      return result;
     }
 
+    const stdoutOut = capCapturedOutput(stdout);
+    const stderrOut = capCapturedOutput(stderr);
     return {
       action,
       ok: exitCode === 0,
       exitCode,
-      stdout: stdout.slice(0, BROWSER_MAX_OUTPUT_BYTES),
-      stderr: stderr.slice(0, BROWSER_MAX_OUTPUT_BYTES),
+      stdout: stdoutOut.text,
+      stderr: stderrOut.text,
+      truncated: stdoutOut.truncated || stderrOut.truncated,
     };
   })();
 
@@ -565,7 +622,12 @@ export async function runBrowserCommand(
   options: BrowserCommandOptions = {},
 ): Promise<BrowserCommandResult> {
   const result = await runAgentBrowser(args, options);
-  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+  return {
+    exitCode: result.exitCode,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    truncated: result.truncated,
+  };
 }
 
 /** Production CLI runner: the real Agent Browser binary. */

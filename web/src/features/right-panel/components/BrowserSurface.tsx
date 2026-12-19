@@ -23,6 +23,7 @@ import {
   type BrowserInstallDiagnostic,
 } from "../browser/browserDiagnostics";
 import { useBrowserRelay, type BrowserRelayView } from "../browser/useBrowserRelay";
+import { takeControlBrowserTab } from "../browser/browserControlApi";
 import {
   useBrowserChrome,
   type BrowserAction,
@@ -569,6 +570,11 @@ function BrowserToolbar({ chrome }: { chrome: BrowserChromeView }) {
       <NavigationRow chrome={chrome} />
       <DeviceBar chrome={chrome} />
       <ActionRow chrome={chrome} />
+      {/* Unobtrusive but always visible: the controls drive the browser, they
+          do not confine its network access. */}
+      <p data-testid="browser-egress-note" className="px-1 text-2xs text-muted-foreground/80">
+        {copy.egressDisclosure}
+      </p>
     </div>
   );
 }
@@ -608,10 +614,30 @@ export function BrowserSurface({
   // One notice per agent-owned tab: dismissing it on tab A does not hide it
   // when the agent moves to tab B.
   const [dismissedAgentNoticeFor, setDismissedAgentNoticeFor] = useState<string | null>(null);
+  // Takeover is a backend ownership change, not a local hide: the banner only
+  // clears once the route accepted it, and a failure stays visible.
+  const [takeControlPending, setTakeControlPending] = useState(false);
+  const [takeControlFailedFor, setTakeControlFailedFor] = useState<string | null>(null);
   const activeNativeTab = relay.tabs.find((native) => native.active);
   const agentNoticeKey = activeNativeTab?.targetId ?? tab.id;
+  const agentTargetId = activeNativeTab?.targetId ?? tab.agentBrowserTabRef ?? null;
   const agentOwned = (activeNativeTab?.owner ?? tab.owner) === "agent";
   const showAgentNotice = agentOwned && dismissedAgentNoticeFor !== agentNoticeKey;
+
+  const takeControl = () => {
+    if (!scopeRef || !agentTargetId || takeControlPending) return;
+    setTakeControlPending(true);
+    setTakeControlFailedFor(null);
+    void takeControlBrowserTab(scopeRef, agentTargetId).then((accepted) => {
+      setTakeControlPending(false);
+      if (!accepted) {
+        setTakeControlFailedFor(agentNoticeKey);
+        return;
+      }
+      setDismissedAgentNoticeFor(agentNoticeKey);
+      canvasRef.current?.focus();
+    });
+  };
 
   // Becoming the active Browser tab is the agent/background-caller seam: the
   // hook focuses this tab only when its scope is the displayed one, so a
@@ -665,30 +691,39 @@ export function BrowserSurface({
             {showAgentNotice ? (
               <div
                 data-testid="browser-agent-banner"
-                className="absolute inset-x-0 bottom-0 z-10 flex items-center gap-2 bg-background/95 px-2 py-1 text-xs"
+                className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1 bg-background/95 px-2 py-1 text-xs"
               >
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                  {copy.agentDriving}
-                </span>
-                <button
-                  type="button"
-                  data-testid="browser-take-control"
-                  onClick={() => {
-                    canvasRef.current?.focus();
-                    setDismissedAgentNoticeFor(agentNoticeKey);
-                  }}
-                  className={ACTION_CLASS}
-                >
-                  {copy.takeControl}
-                </button>
-                <button
-                  type="button"
-                  data-testid="browser-dismiss-agent"
-                  onClick={() => setDismissedAgentNoticeFor(agentNoticeKey)}
-                  className={ACTION_CLASS}
-                >
-                  {copy.dismiss}
-                </button>
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {copy.agentDriving}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="browser-take-control"
+                    disabled={takeControlPending || agentTargetId === null}
+                    onClick={takeControl}
+                    className={ACTION_CLASS}
+                  >
+                    {takeControlPending ? copy.takingControl : copy.takeControl}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="browser-dismiss-agent"
+                    onClick={() => setDismissedAgentNoticeFor(agentNoticeKey)}
+                    className={ACTION_CLASS}
+                  >
+                    {copy.dismiss}
+                  </button>
+                </div>
+                {takeControlFailedFor === agentNoticeKey ? (
+                  <p
+                    role="alert"
+                    data-testid="browser-take-control-error"
+                    className="truncate text-2xs text-destructive"
+                  >
+                    {copy.takeControlFailed}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </div>

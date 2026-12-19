@@ -278,6 +278,23 @@ export function createWorkbenchApp(deps: WorkbenchRouteDeps = {}): Hono {
     }
   });
 
+  /**
+   * `POST /browser/take-control` `{ ref, targetId }`
+   *
+   * The user takes a tab back from the agent: it becomes user-owned and the
+   * agent's remembered target is forgotten, so later agent actions refuse it.
+   */
+  app.post("/browser/take-control", async (c) => {
+    try {
+      const body = workbenchBrowserTargetBodySchema.parse(await jsonBody(c));
+      await resolveWorkspaceRoot(body.ref);
+      await browserTabs.takeControl(body.ref, body.targetId);
+      return c.json({ ok: true });
+    } catch (error) {
+      return browserRouteError(c, error);
+    }
+  });
+
   /** `POST /browser/navigate` `{ ref, url }` - strict http(s) navigation. */
   app.post("/browser/navigate", async (c) => {
     try {

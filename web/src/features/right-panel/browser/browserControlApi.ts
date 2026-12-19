@@ -280,3 +280,25 @@ export async function closeAllBrowserTabs(scope: WorkspaceRef): Promise<boolean>
     )) === true
   );
 }
+
+/**
+ * Take a tab back from the agent: the backend marks it user-owned and forgets
+ * the agent's target, so the agent can no longer act on it.
+ *
+ * @returns true when the backend accepted the takeover.
+ */
+export async function takeControlBrowserTab(
+  scope: WorkspaceRef,
+  targetId: string,
+  options: PostOptions = {},
+): Promise<boolean> {
+  return (
+    (await postJson(
+      "take_control",
+      "/api/workbench/browser/take-control",
+      { ref: scope, targetId },
+      (value) => (isRecord(value) && value.ok === true ? true : null),
+      options,
+    )) === true
+  );
+}

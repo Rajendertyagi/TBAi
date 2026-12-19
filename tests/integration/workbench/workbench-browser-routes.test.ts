@@ -26,7 +26,7 @@ import { createWorkbenchApp } from "@/routes/workbench.ts";
 import type { BrowserCommandInvocation, BrowserCommandResult } from "@/services/browser.ts";
 import type { BrowserInstallDiagnostic } from "@/services/browser/diagnostics.ts";
 import { BrowserSessionManager, browserSessionName } from "@/services/browser/sessionManager.ts";
-import { BrowserTabService } from "@/services/browser/tabs.ts";
+import { BrowserTabError, BrowserTabService } from "@/services/browser/tabs.ts";
 import { folderService } from "@/services/folders.ts";
 import { conversationService } from "@/services/storage";
 import { getWorkspaceDir } from "@/services/tools.ts";
@@ -339,6 +339,41 @@ describe("browser route tab ownership", () => {
     const listed = await appFetch(`/api/workbench/browser/tabs?scopeKey=project:${folderId}`);
     const tabs = listed.json().tabs as Array<{ owner: string; targetId: string }>;
     expect(tabs.find((tab) => tab.targetId === "target-3")?.owner).toBe("agent");
+  });
+});
+
+describe("browser route takeover", () => {
+  it("hands a tab back to the user and drops later agent actions", async () => {
+    const { folderId } = await projectConversation();
+    const ref = { kind: "project", folderId } as const;
+
+    await service.newTab(ref, { owner: "agent" });
+    const agentTarget = await service.resolveAgentTarget(ref);
+
+    const res = await postJson("/api/workbench/browser/take-control", {
+      ref,
+      targetId: agentTarget,
+    });
+    expect(res.status).toBe(200);
+    expect(res.json()).toEqual({ ok: true });
+
+    const listed = await appFetch(`/api/workbench/browser/tabs?scopeKey=project:${folderId}`);
+    const tabs = listed.json().tabs as Array<{ owner: string; targetId: string }>;
+    expect(tabs.find((tab) => tab.targetId === agentTarget)?.owner).toBe("user");
+
+    // The agent can no longer resolve the taken tab: the next action refuses
+    // instead of running against the user's tab.
+    await expect(service.resolveAgentTarget(ref)).rejects.toBeInstanceOf(BrowserTabError);
+  });
+
+  it("refuses a take-control for an unknown targetId", async () => {
+    const { folderId } = await projectConversation();
+    const res = await postJson("/api/workbench/browser/take-control", {
+      ref: { kind: "project", folderId },
+      targetId: "does-not-exist",
+    });
+    expect(res.status).toBe(404);
+    expect(res.json().error).toBe("tab_not_found");
   });
 });
 

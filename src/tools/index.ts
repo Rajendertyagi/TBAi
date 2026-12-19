@@ -42,6 +42,7 @@ import {
 import { runScheduler } from "../services/scheduler/schedulerTools";
 import { runTodo } from "../services/todos";
 import { buildBrowserActionCommand, buildBrowserReadCommand } from "../services/browser";
+import { redactBrowserOutput } from "../services/browser/redaction";
 import { browserSessionManager } from "../services/browser/sessionManager";
 import { browserTabService } from "../services/browser/tabs";
 import { instrumentedExecute } from "../lib/tool-funnel";
@@ -424,7 +425,15 @@ export const nativeTools = {
           // against.
           const ref = await browserSessionManager.resolveConversationScope(conversationId);
           await browserTabService.newTab(ref, { url: a.url, owner: "agent" });
-          return { action: "open", ok: true, exitCode: 0, stdout: a.url, stderr: "" };
+          // The tab opens the real URL; the echoed result is model-visible, so
+          // it goes through the same redaction as every other browser output.
+          return {
+            action: "open",
+            ok: true,
+            exitCode: 0,
+            stdout: redactBrowserOutput(a.url),
+            stderr: "",
+          };
         }
         return browserSessionManager.runCommandForConversation(
           conversationId,

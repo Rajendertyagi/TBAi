@@ -73,6 +73,7 @@ import {
   workspaceRefKey,
 } from "../workbench/scopeResolver";
 import { browserSessionManager } from "./sessionManager";
+import { browserTabService, type BrowserTabOwner } from "./tabs";
 
 // ---------------------------------------------------------------------------
 // Policy constants
@@ -355,6 +356,12 @@ export interface RelayConnectionOptions {
    * later phase arbitrates the two in this dispatcher.
    */
   dispatchAction?: RelayActionDispatcher;
+  /**
+   * Recorded tab ownership for live `tabs` messages (the UI's agent badge).
+   * Defaults to the shared tab service; injectable so unit tests stay
+   * browser-free.
+   */
+  ownerOfTab?: (ref: WorkspaceRef, targetId: string) => BrowserTabOwner;
   /** Reconnect scheduler; injectable for deterministic tests. */
   schedule?: RelayScheduler;
 }
@@ -394,6 +401,7 @@ export class RelayConnection {
   private readonly connectUpstream: RelayUpstreamConnector;
   private readonly onActivity: (ref: WorkspaceRef) => void;
   private readonly dispatchAction: RelayActionDispatcher;
+  private readonly ownerOfTab: (ref: WorkspaceRef, targetId: string) => BrowserTabOwner;
   private readonly schedule: RelayScheduler;
 
   private generationValue = 1;
@@ -419,6 +427,8 @@ export class RelayConnection {
     this.connectUpstream = options.connectUpstream;
     this.onActivity = options.onActivity ?? (() => {});
     this.dispatchAction = options.dispatchAction ?? defaultDispatchAction;
+    this.ownerOfTab =
+      options.ownerOfTab ?? ((ref, targetId) => browserTabService.ownerOf(ref, targetId));
     this.schedule = options.schedule ?? defaultSchedule;
   }
 
@@ -558,7 +568,26 @@ export class RelayConnection {
       return;
     }
     this.observeUpstream(parsed);
-    this.sendMessage(JSON.stringify({ ...parsed, generation: this.generationValue }));
+    this.sendMessage(
+      JSON.stringify({ ...this.withTabOwners(parsed), generation: this.generationValue }),
+    );
+  }
+
+  /**
+   * Attach recorded ownership to a live `tabs` message. Ownership is metadata
+   * the tab service holds (an agent tool open marks `agent`, a UI open
+   * `user`), and the relay is the UI's live source, so the daemon's owner-less
+   * list is never forwarded as-is. Every other message type is unchanged.
+   */
+  private withTabOwners(message: Record<string, unknown>): Record<string, unknown> {
+    if (message.type !== "tabs" || !Array.isArray(message.tabs)) return message;
+    const tabs = message.tabs.map((tab) => {
+      if (!tab || typeof tab !== "object" || Array.isArray(tab)) return tab;
+      const entry = tab as Record<string, unknown>;
+      if (typeof entry.targetId !== "string" || entry.targetId === "") return entry;
+      return { ...entry, owner: this.ownerOfTab(this.ref, entry.targetId) };
+    });
+    return { ...message, tabs };
   }
 
   /**

@@ -46,6 +46,8 @@ export const browserViewportCopy = {
   relayError: "The browser could not be reached.",
   agentDriving: "The agent is using this browser.",
   takeControl: "Take control",
+  takingControl: "Taking control…",
+  takeControlFailed: "Could not take control - the agent still owns this tab.",
   dismiss: "Dismiss",
   diagnosticsLoading: "Checking the browser installation…",
   diagnosticsUnknownTitle: "Browser setup could not be checked",
@@ -93,4 +95,10 @@ export const browserViewportCopy = {
   closeAllTabs: "Close All Tabs",
   moreActions: "More actions",
   copied: "Copied",
+
+  // -- egress disclosure ----------------------------------------------------
+  // Plain statement of what these controls do NOT do: they operate the
+  // browser, they do not confine its network access.
+  egressDisclosure:
+    "Local browser controls are not a network egress firewall - pages can still reach any network this machine can.",
 } as const;

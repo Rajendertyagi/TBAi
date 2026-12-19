@@ -28,6 +28,7 @@ import os from "node:os";
 import path from "node:path";
 import { createOpenCodeBridgeApp } from "@/routes/opencodeBridge.ts";
 import type { BrowserCommandInvocation, BrowserCommandResult } from "@/services/browser.ts";
+import { BROWSER_REDACTED_VALUE } from "@/services/browser/redaction.ts";
 import { BrowserSessionManager, browserSessionName } from "@/services/browser/sessionManager.ts";
 import { BrowserTabService } from "@/services/browser/tabs.ts";
 import { folderService } from "@/services/folders.ts";
@@ -374,10 +375,38 @@ describe("bridge session resolution", () => {
     expect(runSpy.mock.calls[0]).toEqual([
       conversation.id,
       ["snapshot", "--content-boundaries"],
-      { abortSignal: undefined },
+      { abortSignal: expect.any(AbortSignal) },
     ]);
     const [call] = fake.calls;
     expect(call?.args.slice(0, 2)).toEqual(["--session", browserSessionName(ref)]);
+  });
+});
+
+describe("bridge cancellation", () => {
+  it("threads the request's abort signal down to the CLI runner", async () => {
+    const { conversation } = await projectConversation("ses_abort");
+    const controller = new AbortController();
+
+    const res = await app.request(`http://127.0.0.1${BRIDGE_PATH}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${pointer.token}`,
+      },
+      body: JSON.stringify(
+        bridgeBody(conversation.opencodeSessionId ?? "", "browser", { action: "snapshot" }),
+      ),
+      signal: controller.signal,
+    });
+
+    expect(res.status).toBe(200);
+    // The runner received the request's signal (not `undefined`), and it is
+    // still live until the caller aborts - then it fires.
+    const signal = fake.calls.at(-1)?.invocation.signal;
+    expect(signal).toBeDefined();
+    expect(signal?.aborted).toBe(false);
+    controller.abort();
+    expect(signal?.aborted).toBe(true);
   });
 });
 
@@ -410,6 +439,25 @@ describe("bridge tool execution paths", () => {
     ]);
   });
 
+  it("redacts query tokens from the open result while keeping the URL readable", async () => {
+    const { conversation } = await projectConversation("ses_open_redact");
+    const url = "https://example.com/page?token=super-secret&next=1";
+
+    const res = await authenticated(
+      bridgeBody(conversation.opencodeSessionId ?? "", "browser", { action: "open", url }),
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { result: { stdout: string } };
+    expect(body.result.stdout).toBe(
+      `https://example.com/page?token=${BROWSER_REDACTED_VALUE}&next=1`,
+    );
+    expect(body.result.stdout).not.toContain("super-secret");
+    // The URL itself stays readable: host, path and the non-secret parameter.
+    expect(body.result.stdout).toContain("example.com/page");
+    expect(body.result.stdout).toContain("next=1");
+  });
+
   it("keeps the typed read command for extract and the opaque screenshot id", async () => {
     const { conversation } = await projectConversation("ses_tools");
     const sessionID = conversation.opencodeSessionId ?? "";
@@ -422,7 +470,7 @@ describe("bridge tool execution paths", () => {
     expect(runSpy.mock.calls.at(-1)).toEqual([
       conversation.id,
       ["extract", "--content-boundaries", "summarize"],
-      { abortSignal: undefined },
+      { abortSignal: expect.any(AbortSignal) },
     ]);
 
     const shot = await authenticated(bridgeBody(sessionID, "browser", { action: "screenshot" }));
@@ -438,6 +486,10 @@ describe("bridge tool execution paths", () => {
 
   it("runs browser_action through resolveAgentTarget + runAgentAction", async () => {
     const { conversation, ref } = await projectConversation("ses_action");
+    // An agent-owned, active tab is the only thing an action may resolve.
+    await tabs.newTab(ref, { owner: "agent" });
+    const agentTarget = await tabs.resolveAgentTarget(ref);
+    await tabs.selectTab(ref, agentTarget);
     const resolveSpy = spyOn(tabs, "resolveAgentTarget");
     const actionSpy = spyOn(tabs, "runAgentAction");
 
@@ -457,9 +509,9 @@ describe("bridge tool execution paths", () => {
     expect(actionSpy).toHaveBeenCalledTimes(1);
     expect(actionSpy.mock.calls[0]).toEqual([
       ref,
-      fake.tabs[0]?.targetId,
+      agentTarget,
       ["click", "e1"],
-      { abortSignal: undefined },
+      { abortSignal: expect.any(AbortSignal) },
     ]);
   });
 
@@ -467,7 +519,11 @@ describe("bridge tool execution paths", () => {
     const { conversation, ref } = await projectConversation("ses_stale");
     const sessionID = conversation.opencodeSessionId ?? "";
 
-    // First action resolves and remembers target t1.
+    // The agent owns a tab and has it active; its id is the remembered target.
+    await tabs.newTab(ref, { owner: "agent" });
+    const agentTarget = await tabs.resolveAgentTarget(ref);
+    await tabs.selectTab(ref, agentTarget);
+
     const first = await authenticated(
       bridgeBody(sessionID, "browser_action", { action: "click", ref: "e1" }),
     );
@@ -477,7 +533,7 @@ describe("bridge tool execution paths", () => {
     fake.tabs = [
       ...fake.tabs,
       {
-        tabId: "t2",
+        tabId: "t9",
         targetId: "fedcba9876543210fedcba9876543210",
         active: true,
         url: "https://example.com/other",
@@ -497,7 +553,7 @@ describe("bridge tool execution paths", () => {
     // No click was ever sent for the new active tab.
     expect(fake.calls.filter((call) => call.args.includes("click")).length).toBe(clicksBefore);
     // And the remembered target was never rewritten to the new active tab.
-    expect(await tabs.resolveAgentTarget(ref)).toBe(fake.tabs[0]?.targetId ?? "");
+    expect(await tabs.resolveAgentTarget(ref)).toBe(agentTarget);
   });
 });
 
