@@ -486,7 +486,16 @@ Agent Browser remains the only browser engine. TBAi owns a `BrowserSessionManage
 - `run_command` is currently a one-shot, approval-gated shell action that runs with server privileges. Its starting directory is not a sandbox. Do not reuse it as if it were a persistent/sandboxed dev-server manager.
 - Before execution, pick the script from the project's own `package.json`, display the exact command, and ask for a ONE-TIME project-level confirmation - not a per-run popup. It executes with the user's app privileges until a separate sandbox boundary exists, and the UI says so.
 - Bind preview servers to loopback only and open the active scope's registered preview URL in the Browser. Do not broadly allow arbitrary private network or local ports merely because a preview feature exists. The managed static server serves only files under the resolved project root (no directory listing outside it, explicit MIME map, bounded sizes). Any new origin (preview port, WS relay) requires an explicit Tauri CSP/`connect-src` review (`frame-src` for the Preview iframe, `ws://127.0.0.1:* ws://localhost:*` for the relay) before it is enabled.
-- Artifact tabs render in `<iframe srcDoc sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals">` - deliberately WITHOUT `allow-same-origin` and without `allow-top-navigation`, so preview code cannot reach TBAi's DOM, cookies or storage. An `event.source`-validated `postMessage` bridge forwards console output and errors (ring-buffered, capped). Never put AI-generated HTML into the parent TBAi DOM with `dangerouslySetInnerHTML`, unsandboxed `srcdoc`, `file://`, or a new unrestricted React runtime.
+- Artifact tabs render interactively IMMEDIATELY on open - no safe-mode default and no per-edit "Enable scripts" re-approval gate. Isolation is the iframe sandbox alone: `<iframe srcDoc sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-modals">` - deliberately WITHOUT `allow-same-origin` and without `allow-top-navigation`, so buggy AI code cannot touch TBAi's DOM, storage or localhost APIs. An `event.source`-validated `postMessage` bridge forwards console output and structured errors (ring-buffered, capped, per-render token). Never put AI-generated HTML into the parent TBAi DOM with `dangerouslySetInnerHTML`, unsandboxed `srcdoc`, `file://`, or a new unrestricted React runtime.
+- Offline, zero-CDN runtime for a high first-try hit rate: a read-only local `GET /api/workbench/preview-libs/*` endpoint serves TBAi's bundled ESM builds with `Access-Control-Allow-Origin: *` (required: a `srcDoc` iframe without `allow-same-origin` has an opaque `null` origin and ES module imports enforce CORS), content-hashed URLs and immutable cache headers. A native `<script type="importmap">` + `<script type="module">` exposes `react`, `react-dom`, `react/jsx-runtime`, `lucide-react`, `recharts`, `clsx`, `tailwind-merge` and `@tailwindcss/browser` (the Tailwind v4 browser runtime), so React and Tailwind work 100% offline. HTML artifacts may additionally load external CDN scripts/styles/fonts (Chart.js, D3, Three.js, Google Fonts, ...) so standard AI-generated HTML works out of the box.
+- TSX/JSX is transpiled by TBAi's own Bun backend at `POST /api/workbench/artifacts/transpile` - no browser-side transpiler and 0 KB added to the frontend bundle. The endpoint uses Bun's built-in transpiler APIs: in-memory `Bun.build()` over a virtual file (`files`) with `target: "browser"`, `format: "esm"`, `external: [<preview module names>]` and `jsx: { runtime: "automatic", importSource: "react" }` (verified on bun 1.4.5: the output imports `{ jsx } from "react/jsx-runtime"`; a bare `Bun.Transpiler.transformSync` does NOT resolve the JSX runtime), plus `Bun.Transpiler.scan(code)` for the exact non-type `exports`/`imports` metadata that drives the forgiving auto-mount and clear "unsupported package" errors. A small content-hashed compile cache avoids recompiling identical artifacts, and only the latest version is compiled while streaming (latest-wins cancellation).
+- Forgiving execution: an auto-mount resolver prefers `export default`, then a named `App` / `Component`, then the first PascalCase export, then the last top-level PascalCase function component. Mounted React artifacts are wrapped in an ErrorBoundary, and `window.onerror` + `unhandledrejection` inside the iframe post structured payloads to the host (validated by the per-render token). Runtime/transpile errors render cleanly in the artifact pane with one-click **Fix with AI** that prefills the chat composer with the error and the artifact reference.
+- Required CSP note: a `srcDoc` iframe inherits the parent's `script-src`, so `src-tauri/tauri.conf.json` must allow `http://127.0.0.1:* http://localhost:* blob:` for local preview modules to run in WebView2 (proven in the P4b gate).
+- Artifact kinds: HTML/CSS/JS, React/TSX, SVG, Markdown (rendered), JSON (formatted), and Mermaid (reusing TBAi's existing renderer).
+- Durable artifact UX: stable Artifact tabs with **v1 / v2 / v3** version switching as the AI iterates, a **Preview | Code | Split** view toggle, and the full toolbar (Reload, Copy, Download as a standalone file, Fullscreen, Open in new window (pop-out), Open External, Console/Error drawer with one-click Fix with AI). Viewport presets (Desktop, Tablet 768x1024, Phone 390x844, Fit) are remembered per tab with an honest scale note when the pane is narrower than the preset. Saving edited code back to the message is a P4+ note.
+- One parameterized harness builder: it injects the React import map and `@tailwindcss/browser` only for TSX/JSX artifacts and Tailwind-bearing snippets, so a plain SVG or a self-contained HTML artifact is never cluttered. The iframe is reused across version switches by updating `srcdoc` (no remount).
+- Link-routing polish: a right-click menu on chat/workbench links (**Open in Built-in Browser**, **Open in External Browser**, **Copy URL**) and a one-time dismissible link-routing toast on the first built-in open.
+- Deferred out of P4: agent-tab activity trail, multi-profile pickers, and remote port bridges.
 - For a simple static HTML file, the Preview manager may offer a bounded static-file server under the project root. For React/Vite/Next/etc., it runs the project's approved development command. Framework detection is advisory; no command runs without user approval.
 - GenUI remains structured JSON-render content inside chat. The agent can produce a GenUI response for inline forms/cards/charts or write a full project artifact and open it in Browser preview. These are complementary workflows.
 
@@ -632,18 +641,37 @@ Every phase ends with a repository/code/test review before the next starts. No p
 
 **Acceptance:** one real browser session is shared by the visible panel and AI tools; sessions do not cross projects; the upstream port is never exposed to the renderer/network; the relay connects under the packaged CSP; each sub-phase has its own green gate before the next starts.
 
-### P4 - On-demand Artifact tabs (html/svg first, then tsx/react)
+### P4 - On-demand Artifact workspace (P4a multi-kind tabs + durable UX, then P4b tsx/react offline)
 
-**Goal:** instant sandboxed preview of chat-produced artifacts as on-demand tabs inside the unified workbench tab strip, with React support LAST (only after the shell and Browser exist and html/svg works).
+**Goal:** a feature-rich, durable, high-hit-rate artifact preview in the unified workbench tab strip: interactive on the first try for 95%+ of AI output, isolated by the iframe sandbox only (no script-approval friction).
+
+#### P4a - HTML/SVG/Markdown/JSON/Mermaid Artifact tabs + durable UX
 
 **Work:**
-1. **html/svg first:** sandboxed `<iframe srcDoc>` (no `allow-same-origin`, no `allow-top-navigation`, per §5.7), the `event.source`-validated console/error bridge (ring-buffered and capped), Artifact tabs keyed by source ref (conversation + message + partId), viewport presets, reload, bounded console drawer, download, and a one-click Fix-with-AI action on a console error (same pattern as the Mermaid card, e84e5c9) that sends the error plus the artifact's source ref to chat. Inline chat artifacts keep Copy Code + Pop out; Pop out opens the Artifact tab.
-2. **tsx/react only after 1 is green:** lazy `sucrase` transpile (`jsx` + `typescript`, automatic runtime) and an import map - TBAi's own bundled ESM builds of `react`, `react-dom`, `react-dom/client` and `react/jsx-runtime` served from a small local endpoint (offline-capable). ALL preview dependencies are bundled/served locally: no external ESM CDN, because `srcdoc` inherits the embedding document's CSP and `frame-src` does not grant script loading. Prove module loading and opaque-origin/CORS behavior in the packaged WebView2 app. Error boundary plus uncaught-error forwarding into the console drawer.
-3. **Artifact tab toolbar (zero new dependencies):** artifact version switcher (v1/v2/v3 across chat iterations), Visual | Code toggle, Copy Code, Download, Open in External Browser, Fullscreen, SVG pan/zoom (reuse `mermaidZoomMath`), and a Light/Dark preview toggle independent of the OS theme (passed into the srcDoc harness).
+- Artifact tab shell in the RightPanel keyed by source ref (conversation + message + partId); inline chat artifacts keep Copy Code + Pop out, and Pop out opens the tab.
+- Instant interactive `<iframe srcDoc>` render of HTML/CSS/JS and SVG with the §5.7 sandbox (no `allow-same-origin`, no `allow-top-navigation`), the source-validated console/error bridge, and NO script-approval gate. Markdown renders with TBAi's existing markdown renderer, JSON is formatted, and Mermaid reuses TBAi's existing renderer.
+- Version history (v1/v2/... when the AI updates an artifact in later turns), Preview | Code | Split toggle, and the full toolbar: Reload, Copy, Download, Fullscreen, Open in new window (pop-out), Open in External Browser when applicable, Console/Error drawer with one-click Fix with AI (saving edited code back to the message is a P4+ note).
+- The parameterized harness builder (§5.7), with the iframe reused across version switches via `srcdoc` updates.
+- Viewport presets (Fit, Desktop, Tablet, Phone) remembered per tab with the honest scale note.
+- Error capture (iframe onerror/unhandledrejection, token-validated) + Fix with AI prefilling the composer with the error and artifact reference.
+- Link routing polish: right-click menu (built-in / external / copy URL) and the one-time link-routing toast.
 
-**Tests:** sandbox attributes present (no `allow-same-origin`, no top navigation); a message from a wrong source is rejected; console ring buffer cap; artifact switch is scoped per project; chat scrolling never reloads the iframe; a tsx artifact with an icon import renders; a runtime error lands in the drawer; module loading works under the packaged WebView2 CSP with no external CDN; an artifact selected in chat A stays bound to A's message while chat B in the same project is active; the pop-out flow opens an Artifact tab and the toolbar actions work.
+**Tests:** sandbox attributes present; a script in an artifact runs immediately with no enable step; every artifact kind renders (HTML, SVG, Markdown, JSON, Mermaid); version switching, view modes and per-tab presets; error payloads from a wrong source/token rejected; Fix with AI prefill content; right-click actions; toast shown once.
 
-**Acceptance:** an artifact from a chat message renders in Preview in both web and Tauri, is project-scoped, and can never reach TBAi's DOM, storage or cookies.
+**Acceptance:** an artifact from a chat message renders interactively on open in web and Tauri, is project-scoped, and cannot reach TBAi's DOM, storage or cookies.
+
+#### P4b - TSX/React offline preview + WebView2 proof
+
+**Work:**
+- The read-only `/api/workbench/preview-libs/*` endpoint (CORS `*`, content-hashed URLs, immutable cache, bounded, no path traversal) serving the bundled ESM modules listed in §5.7 plus `@tailwindcss/browser`.
+- Import-map + module harness; the backend `POST /api/workbench/artifacts/transpile` endpoint (Bun's built-in transpiler: in-memory `Bun.build()` with the automatic `react` JSX runtime + `Bun.Transpiler.scan()` metadata, content-hashed compile cache, latest-wins cancellation); the forgiving auto-mount resolver with ErrorBoundary and structured error posting.
+- `src-tauri/tauri.conf.json` `script-src` CSP update for local preview modules.
+
+**Tests:** transpile keeps ES imports/exports; the import map resolves every exposed module offline; auto-mount preference order; ErrorBoundary catches and posts; the CORS header is present; traversal is rejected; the compile cache returns identical output and a stale compile is cancelled.
+
+**Gate (real WebView2 + browser verification):** an offline TSX artifact using Tailwind classes, a Lucide icon and a Recharts chart renders in the packaged WebView2 app and in the browser with ZERO console, CORS or CSP errors.
+
+**Acceptance:** TSX artifacts render offline with the full local module set, and the documented CSP is proven by the packaged gate.
 
 ### P5 - Project Files and read-only File Viewer
 
@@ -740,6 +768,8 @@ Every phase ends with a repository/code/test review before the next starts. No p
 | Browser live viewport | Native WebSocket + Canvas; no browser-display React package |
 | GenUI | Existing json-render packages; no replacement |
 | Project preview | Existing project runtime plus a new, narrowly scoped backend process manager; no second React Canvas renderer |
+| Artifact TSX transpile | No new package: the Bun backend uses Bun's built-in transpiler (in-memory `Bun.build()` for JSX output with the automatic `react` runtime + `Bun.Transpiler.scan()` metadata), with a content-hashed compile cache and latest-wins cancellation |
+| Preview styling | `@tailwindcss/browser` (NEW dependency) - the Tailwind v4 runtime inside Artifact previews; the other preview modules (`react`, `react-dom`, `lucide-react`, `recharts`, `clsx`, `tailwind-merge`) are already installed in `web/package.json` |
 | Code editor | Not selected; separate ADR after P5 |
 | Terminal | Not selected; separate ADR after P7 |
 
