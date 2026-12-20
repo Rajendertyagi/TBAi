@@ -6,7 +6,8 @@
  * - Copy writes the EXACT resolved source (never the harness, never a
  *   re-serialized form).
  * - Download saves the exact source as a standalone file named by kind - the
- *   artifact as authored, not the sandbox wrapper.
+ *   artifact as authored, not the sandbox wrapper (TSX/JSX download as
+ *   `.tsx`/`.jsx`).
  * - Fullscreen asks the element it is given (the preview pane) for the
  *   Fullscreen API; a browser without it gets `false`, not a fake toggle.
  * - Open in window is the one place a choice was required. DECISION: a blob
@@ -15,12 +16,17 @@
  *   window has its `opener` severed. (A blob document inherits this page's
  *   origin, so severing the opener matters; the alternative - writing the
  *   artifact into a popup - would leave it same-origin AND scripted by us.)
+ *   For TSX/JSX the document is the ASSEMBLED harness (import map, Tailwind,
+ *   bootstrap), never the raw TSX: a blob window is a top-level page, so it
+ *   loads the absolute preview-lib URLs and is not the parent's CSP-bound
+ *   srcdoc. Without an assembled harness the action reports `false` (the
+ *   caller disables it with a reason) - it never falls back to plain text.
  *   The URL lives for {@link ARTIFACT_EXTERNAL_URL_TTL_MS} so the new window
  *   can load it, then revokes itself.
  */
 
 import type { ArtifactKind } from "../state/artifactSource";
-import { isSandboxedArtifactKind } from "./artifactHarness";
+import { isSandboxedArtifactKind, isTsxArtifactKind } from "./artifactHarness";
 import { ARTIFACT_EXTERNAL_URL_TTL_MS } from "./limits";
 
 /** Extension per kind for a downloaded standalone artifact. */
@@ -30,18 +36,25 @@ const DOWNLOAD_EXTENSION: Readonly<Record<ArtifactKind, string>> = {
   markdown: "md",
   json: "json",
   mermaid: "mmd",
+  tsx: "tsx",
+  jsx: "jsx",
   code: "txt",
 };
 
-/** MIME type per kind for Blob-backed download/open. */
-const MIME_TYPE: Readonly<Record<ArtifactKind, string>> = {
+/** MIME type per kind for the downloaded source. */
+const SOURCE_MIME_TYPE: Readonly<Record<ArtifactKind, string>> = {
   html: "text/html;charset=utf-8",
   svg: "image/svg+xml;charset=utf-8",
   markdown: "text/markdown;charset=utf-8",
   json: "application/json;charset=utf-8",
   mermaid: "text/plain;charset=utf-8",
+  tsx: "text/plain;charset=utf-8",
+  jsx: "text/plain;charset=utf-8",
   code: "text/plain;charset=utf-8",
 };
+
+/** The assembled React harness is an HTML document, by construction. */
+const HARNESS_MIME_TYPE = "text/html;charset=utf-8";
 
 /** Standalone file name for one artifact kind. */
 export function artifactDownloadFileName(kind: ArtifactKind): string {
@@ -55,7 +68,7 @@ export function artifactDownloadFileName(kind: ArtifactKind): string {
  * download in some engines before it starts.
  */
 export function downloadArtifactSource(source: string, kind: ArtifactKind): void {
-  const blob = new Blob([source], { type: MIME_TYPE[kind] });
+  const blob = new Blob([source], { type: SOURCE_MIME_TYPE[kind] });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -64,15 +77,9 @@ export function downloadArtifactSource(source: string, kind: ArtifactKind): void
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/**
- * Open the artifact in a separate browser window through a blob URL.
- *
- * @returns False when the kind is not a standalone document or the window was
- *   blocked; the caller surfaces that instead of pretending it opened.
- */
-export function openArtifactInExternalWindow(source: string, kind: ArtifactKind): boolean {
-  if (!isSandboxedArtifactKind(kind)) return false;
-  const blob = new Blob([source], { type: MIME_TYPE[kind] });
+/** Open `documentText` as a blob window with a severed opener. */
+function openBlobWindow(documentText: string, mimeType: string): boolean {
+  const blob = new Blob([documentText], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const opened = window.open(url, "_blank");
   if (opened === null) {
@@ -88,6 +95,29 @@ export function openArtifactInExternalWindow(source: string, kind: ArtifactKind)
   // timer keep a headless process (tests) alive for its full TTL.
   timer.unref?.();
   return true;
+}
+
+/**
+ * Open the artifact in a separate browser window through a blob URL.
+ *
+ * @param source The exact resolved source (used for HTML/SVG).
+ * @param kind The artifact kind (decides what is standalone).
+ * @param assembledHarness TSX/JSX only: the compiled harness HTML.
+ * @returns False when the kind is not a standalone document, a React
+ *   artifact has no compiled harness yet, or the window was blocked; the
+ *   caller surfaces that instead of pretending it opened.
+ */
+export function openArtifactInExternalWindow(
+  source: string,
+  kind: ArtifactKind,
+  assembledHarness?: string | null,
+): boolean {
+  if (isTsxArtifactKind(kind)) {
+    // Never raw TSX text: a React artifact opens as its assembled document.
+    return assembledHarness ? openBlobWindow(assembledHarness, HARNESS_MIME_TYPE) : false;
+  }
+  if (!isSandboxedArtifactKind(kind)) return false;
+  return openBlobWindow(source, SOURCE_MIME_TYPE[kind]);
 }
 
 /** Put `element` into fullscreen; false when the API is absent or refused. */

@@ -37,7 +37,7 @@ export interface ArtifactFixPromptContext {
  */
 export function buildArtifactFixPrompt({ ref, error }: ArtifactFixPromptContext): string {
   return [
-    "An artifact preview reported a console error.",
+    "An artifact preview reported an error.",
     "",
     `Artifact: ${ref.conversationId} / ${ref.messageId} / ${ref.partId}`,
     `Error: ${error}`,

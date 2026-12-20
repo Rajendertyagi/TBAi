@@ -22,9 +22,22 @@
  * session name, upstream port or host path, and no response echoes one -
  * failures are stable codes only.
  */
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
+import path from "node:path";
+import {
+  isSafePreviewLibFileName,
+  PREVIEW_LIBS_DIR,
+  PREVIEW_LIBS_IMMUTABLE_CACHE_CONTROL,
+  PREVIEW_LIBS_MANIFEST_NAME,
+  PREVIEW_LIBS_MAX_FILE_BYTES,
+  PREVIEW_LIBS_MAX_MANIFEST_BYTES,
+  PREVIEW_LIBS_REVALIDATE_CACHE_CONTROL,
+  type PreviewLibsManifest,
+} from "../config/preview-libs";
 import { logger } from "../lib/logger";
 import {
+  ARTIFACT_TRANSPILE_MAX_SOURCE_CHARS,
+  workbenchArtifactTranspileBodySchema,
   workbenchBrowserMediaBodySchema,
   workbenchBrowserNavigateBodySchema,
   workbenchBrowserNewTabBodySchema,
@@ -56,6 +69,11 @@ import {
   type BrowserTabErrorCode,
   type BrowserTabService,
 } from "../services/browser/tabs";
+import {
+  artifactSizeLimitError,
+  artifactTranspiler,
+  type ArtifactTranspiler,
+} from "../services/workbench/artifactTranspile";
 import { storageError } from "./shared";
 
 /**
@@ -154,6 +172,129 @@ export interface WorkbenchRouteDeps {
   browserTabs?: BrowserTabService;
   /** Install diagnostic; defaults to the real inspector. */
   inspectInstall?: typeof inspectBrowserInstall;
+  /** Preview-libs build output; defaults to the configured `dist/web/preview-libs`. */
+  previewLibsDir?: string;
+  /** Artifact compiler; defaults to the shared caller-cancellable instance. */
+  artifactTranspiler?: ArtifactTranspiler;
+}
+
+/**
+ * Route-scoped CORS for the preview-libs static route ONLY.
+ *
+ * A `srcDoc` iframe without `allow-same-origin` has an opaque origin, so its
+ * module fetches arrive with `Origin: null` - an origin the global policy
+ * refuses by design. This route is read-only static content, so it answers
+ * `Access-Control-Allow-Origin: *` itself (plus
+ * `Cross-Origin-Resource-Policy: cross-origin`) for GET and OPTIONS, and never
+ * consults the global allowlist.
+ *
+ * Mounted BEFORE the global CORS middleware in `src/routes/index.ts` because
+ * Hono's `cors` answers OPTIONS itself and never calls `next()`: if the global
+ * one ran first, this branch would never execute. Every other `/api/*` path
+ * keeps `isAllowedCorsOrigin`.
+ */
+export async function previewLibsCors(c: Context, next: Next): Promise<Response | undefined> {
+  const method = c.req.method;
+  if (method !== "GET" && method !== "OPTIONS") {
+    await next();
+    return;
+  }
+
+  c.header("Access-Control-Allow-Origin", "*");
+  c.header("Cross-Origin-Resource-Policy", "cross-origin");
+  if (method === "OPTIONS") {
+    c.header("Access-Control-Allow-Methods", "GET, OPTIONS");
+    const requestedHeaders = c.req.header("Access-Control-Request-Headers");
+    if (requestedHeaders) c.header("Access-Control-Allow-Headers", requestedHeaders);
+    return c.body(null, 204);
+  }
+  await next();
+  return;
+}
+
+/** Whether a JSON value is a flat string record. */
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((entry) => typeof entry === "string")
+  );
+}
+
+/**
+ * Parse and validate the preview-libs manifest.
+ *
+ * Every file name is checked with the same predicate the route applies to a
+ * request, so a corrupt or hostile manifest cannot widen the allowlist to a
+ * path. Unknown fields are ignored; a wrong shape is a failed build, not a
+ * partially trusted one.
+ *
+ * @param raw - Manifest JSON text.
+ * @returns The manifest, or null when it is not a valid one.
+ */
+export function parsePreviewLibsManifest(raw: string): PreviewLibsManifest | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const { version, modules, globals, files } = record;
+  if (version !== 1) return null;
+  if (!isStringRecord(modules)) return null;
+  if (globals !== undefined && !isStringRecord(globals)) return null;
+  if (!Array.isArray(files) || !files.every((entry) => typeof entry === "string")) return null;
+
+  const names = [
+    ...Object.values(modules),
+    ...Object.values(globals ?? {}),
+    ...(files as string[]),
+  ];
+  if (!names.every(isSafePreviewLibFileName)) return null;
+  return { version: 1, modules, globals: (globals as Record<string, string>) ?? {}, files };
+}
+
+/** Every file the route may serve: the manifest itself plus everything it lists. */
+export function allowedPreviewLibFiles(manifest: PreviewLibsManifest): Set<string> {
+  return new Set([
+    PREVIEW_LIBS_MANIFEST_NAME,
+    ...manifest.files,
+    ...Object.values(manifest.modules),
+    ...Object.values(manifest.globals),
+  ]);
+}
+
+/**
+ * Read and validate the manifest from a preview-libs directory.
+ *
+ * @param dir - Preview-libs directory.
+ * @returns The manifest, or null when it is missing, too large or invalid.
+ */
+async function readPreviewLibsManifest(dir: string): Promise<PreviewLibsManifest | null> {
+  const file = Bun.file(path.join(dir, PREVIEW_LIBS_MANIFEST_NAME));
+  if (!(await file.exists())) return null;
+  if (file.size > PREVIEW_LIBS_MAX_MANIFEST_BYTES) return null;
+  return parsePreviewLibsManifest(await file.text());
+}
+
+/** The build output is missing or unusable: a deployment state, never a silent 404. */
+function previewLibsUnavailable(c: Context) {
+  logger.warn("workbench", "workbench.preview_libs_unavailable");
+  return c.json(
+    {
+      error: "preview_libs_unavailable",
+      message: "Preview libraries are not built. Run `bun run build:preview-libs`.",
+    },
+    503,
+  );
+}
+
+/** Not in the manifest allowlist (or not a flat file name): nothing to say about it. */
+function previewLibNotFound(c: Context) {
+  return c.json({ error: "preview_lib_not_found" }, 404);
 }
 
 /**
@@ -164,6 +305,8 @@ export function createWorkbenchApp(deps: WorkbenchRouteDeps = {}): Hono {
   const app = new Hono();
   const browserTabs = deps.browserTabs ?? browserTabService;
   const inspectInstall = deps.inspectInstall ?? inspectBrowserInstall;
+  const previewLibsDir = deps.previewLibsDir ?? PREVIEW_LIBS_DIR;
+  const transpiler = deps.artifactTranspiler ?? artifactTranspiler;
 
   /**
    * `GET /api/workbench/scope?conversationId=`
@@ -424,6 +567,113 @@ export function createWorkbenchApp(deps: WorkbenchRouteDeps = {}): Hono {
         // the id it was fetched under.
         "Cache-Control": "no-store",
       },
+    });
+  });
+
+  /**
+   * `POST /artifacts/transpile` `{ code, language? }`
+   *
+   * Compiles ONE complete artifact source to browser ESM and returns the
+   * module plus the scanner's export/import metadata. Failures are STRUCTURED
+   * compile errors (never a generic 500), so the artifact pane can render them
+   * and "Fix with AI" can quote them.
+   *
+   * Unlike the read-only preview-libs GET, this route is an ordinary `/api/*`
+   * POST and keeps the global `isAllowedCorsOrigin` policy - the sandbox's
+   * opaque origin is not allowed to call it. The parent app compiles, then
+   * hands the result to the sandbox.
+   */
+  app.post("/artifacts/transpile", async (c) => {
+    try {
+      const parsed = workbenchArtifactTranspileBodySchema.safeParse(await jsonBody(c));
+      if (!parsed.success) {
+        const oversized = parsed.error.issues.some(
+          (issue) => issue.code === "too_big" && issue.path[0] === "code",
+        );
+        if (oversized) {
+          logger.warn("workbench", "workbench.artifact_transpile_rejected", {
+            kind: "size",
+            limit: ARTIFACT_TRANSPILE_MAX_SOURCE_CHARS,
+          });
+          return c.json(artifactSizeLimitError(), 413);
+        }
+        return c.json({ error: "Invalid request", issues: parsed.error.issues }, 400);
+      }
+
+      const outcome = await transpiler.transpile({
+        code: parsed.data.code,
+        language: parsed.data.language,
+        signal: c.req.raw.signal,
+      });
+      if (outcome.status === "ok") return c.json(outcome.result);
+      if (outcome.status === "superseded") {
+        // The caller aborted this compile (version switch, Reload, unmount);
+        // the answer is intentionally empty.
+        return c.json({ error: "transpile_superseded" }, 409);
+      }
+      const status = outcome.error.kind === "size" ? 413 : 400;
+      logger.warn("workbench", "workbench.artifact_transpile_failed", {
+        kind: outcome.error.kind,
+        statusCode: status,
+      });
+      return c.json(outcome.error, status);
+    } catch (error) {
+      return storageError(c, error);
+    }
+  });
+
+  /**
+   * `GET /api/workbench/preview-libs/*`
+   *
+   * Serves the pre-built browser ESM modules the artifact sandbox imports, and
+   * nothing else: the manifest is the allowlist, every name is a flat file
+   * name, and the directory is fixed server-side. Content-hashed files are
+   * immutable; the stable manifest is revalidated. Read-only by construction -
+   * only GET and OPTIONS exist on this path.
+   *
+   * A missing or invalid build answers a typed 503, never a bare 404: the
+   * sandbox cannot tell a 404 apart from a typo in an import specifier, and the
+   * operator needs to know the pre-build did not run.
+   *
+   * CORS is deliberately NOT mounted here: the composed app registers
+   * `previewLibsCors` for this path before the global policy
+   * (`src/routes/index.ts`), and that listener-level mount is the one that
+   * answers the sandbox's opaque-origin preflight. A second mount inside this
+   * sub-app would be dead in production and misleading about ownership.
+   */
+  app.get("/preview-libs/:file{.+}", async (c) => {
+    // Hono decodes the parameter; the safe-name predicate then rejects anything
+    // that is not one flat file name, so a decoded "../" can never reach a join.
+    const requested = c.req.param("file");
+    if (!requested || !isSafePreviewLibFileName(requested)) return previewLibNotFound(c);
+
+    const manifest = await readPreviewLibsManifest(previewLibsDir);
+    if (!manifest) return previewLibsUnavailable(c);
+    if (!allowedPreviewLibFiles(manifest).has(requested)) return previewLibNotFound(c);
+
+    const root = path.resolve(previewLibsDir);
+    const filePath = path.resolve(root, requested);
+    if (path.dirname(filePath) !== root) return previewLibNotFound(c);
+
+    const file = Bun.file(filePath);
+    // The manifest and the directory can disagree only while a rebuild is
+    // running; that is the same "not available" state, not a client error.
+    if (!(await file.exists())) return previewLibsUnavailable(c);
+    if (file.size > PREVIEW_LIBS_MAX_FILE_BYTES) {
+      logger.error("workbench", "workbench.preview_lib_too_large", { bytes: file.size });
+      return c.json({ error: "preview_lib_too_large" }, 500);
+    }
+
+    const isManifest = requested === PREVIEW_LIBS_MANIFEST_NAME;
+    return c.body(file.stream(), 200, {
+      "Content-Type": isManifest
+        ? "application/json; charset=utf-8"
+        : "text/javascript; charset=utf-8",
+      "Cache-Control": isManifest
+        ? PREVIEW_LIBS_REVALIDATE_CACHE_CONTROL
+        : PREVIEW_LIBS_IMMUTABLE_CACHE_CONTROL,
+      "X-Content-Type-Options": "nosniff",
+      "Cross-Origin-Resource-Policy": "cross-origin",
     });
   });
 

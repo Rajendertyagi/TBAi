@@ -12,9 +12,12 @@
  * view.
  */
 
+import { Loader2 } from "lucide-react";
 import { rightPanelConfig } from "../config";
 import { ARTIFACT_SANDBOX } from "./artifactHarness";
 import type { ArtifactBridgeLog } from "./artifactBridge";
+import { ArtifactCompileErrorView } from "./ArtifactStateViews";
+import type { ArtifactCompileError } from "./previewRuntime";
 import type { ArtifactSandboxHandle } from "./useArtifactSandbox";
 
 const copy = rightPanelConfig.copy;
@@ -34,11 +37,17 @@ export function ArtifactConsoleDrawer({
   log,
   onClear,
   fix,
+  compileError,
+  compiling,
 }: {
   log: ArtifactBridgeLog;
   onClear: () => void;
   /** Omitted when the artifact cannot dispatch a fix. */
   fix?: ArtifactConsoleFix;
+  /** TSX/JSX: the latest structured compile failure. */
+  compileError?: ArtifactCompileError | null;
+  /** TSX/JSX: a compile is in flight. */
+  compiling?: boolean;
 }) {
   const hasEntries = log.entries.length > 0;
   return (
@@ -85,6 +94,16 @@ export function ArtifactConsoleDrawer({
           {copy.artifactConsoleDropped(log.dropped)}
         </p>
       ) : null}
+      {compileError ? <ArtifactCompileErrorView error={compileError} /> : null}
+      {compiling ? (
+        <p
+          data-testid="artifact-console-compiling"
+          className="flex shrink-0 items-center gap-1 px-3 pb-2 text-2xs text-muted-foreground"
+        >
+          <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+          {copy.artifactCompiling}
+        </p>
+      ) : null}
       {hasEntries ? (
         <ol className="min-h-0 flex-1 overflow-auto px-3 pb-2 font-mono text-2xs">
           {log.entries.map((entry) => (
@@ -120,7 +139,11 @@ export function ArtifactConsoleDrawer({
 /** The sandboxed iframe for one Artifact surface. */
 export function ArtifactSandboxView({ sandbox }: { sandbox: ArtifactSandboxHandle }) {
   return (
-    <div data-testid="artifact-sandbox" className="flex min-h-0 flex-1 flex-col">
+    <div
+      data-testid="artifact-sandbox"
+      data-compiling={sandbox.compiling ? "true" : undefined}
+      className="flex min-h-0 flex-1 flex-col"
+    >
       <iframe
         ref={sandbox.iframeRef}
         title={copy.artifactSandboxTitle}

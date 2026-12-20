@@ -141,6 +141,16 @@ describe("artifactKindOf", () => {
     expect(artifactKindOf("mermaid")).toBe("mermaid");
     for (const other of ["", "ts", "bash", "diff"]) expect(artifactKindOf(other)).toBe("code");
   });
+
+  it("routes only the JSX dialect to the React sandbox", () => {
+    expect(artifactKindOf("tsx")).toBe("tsx");
+    expect(artifactKindOf("TSX")).toBe("tsx");
+    expect(artifactKindOf("jsx")).toBe("jsx");
+    // Plain TypeScript/JavaScript is not a component module: it stays code.
+    expect(artifactKindOf("ts")).toBe("code");
+    expect(artifactKindOf("js")).toBe("code");
+    expect(artifactKindOf("mjs")).toBe("code");
+  });
 });
 
 describe("resolveArtifactSource", () => {

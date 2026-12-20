@@ -109,8 +109,11 @@ export function ArtifactPreview({ resolved }: { resolved: ArtifactPreviewSource 
       return <MermaidPreview source={resolved.source} />;
     // The Artifact surface renders these in the sandboxed iframe and never
     // routes them here; if that ever regresses, show the source, not a blank.
+    // (TSX/JSX included: the parent DOM must never execute them either.)
     case "html":
     case "svg":
+    case "tsx":
+    case "jsx":
     case "code":
       return <ArtifactCodeView source={resolved.source} language={resolved.language} />;
   }

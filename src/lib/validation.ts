@@ -318,6 +318,33 @@ export const workbenchBrowserMediaBodySchema = z
   .strict();
 export type WorkbenchBrowserMediaBody = z.infer<typeof workbenchBrowserMediaBodySchema>;
 
+// ---------------------------------------------------------------------------
+// Artifact transpile (`/api/workbench/artifacts/*`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Longest artifact source the transpile endpoint compiles (characters).
+ *
+ * It mirrors the frontend's `ARTIFACT_SRCDOC_MAX_CHARS` in
+ * `web/src/features/right-panel/artifact/limits.ts`: the same document that
+ * may execute in the sandbox is the one that may be compiled for it, so the
+ * two bounds must not drift apart (a unit test pins them together).
+ */
+export const ARTIFACT_TRANSPILE_MAX_SOURCE_CHARS = 512_000;
+
+/**
+ * `POST /api/workbench/artifacts/transpile` body - one COMPLETE artifact
+ * source, never a streaming fence (the frontend only asks once a fence has
+ * finished). `language` selects the fence loader; the default is TSX.
+ */
+export const workbenchArtifactTranspileBodySchema = z
+  .object({
+    code: z.string().min(1).max(ARTIFACT_TRANSPILE_MAX_SOURCE_CHARS),
+    language: z.enum(["tsx", "jsx"]).optional(),
+  })
+  .strict();
+export type WorkbenchArtifactTranspileBody = z.infer<typeof workbenchArtifactTranspileBodySchema>;
+
 /**
  * `POST /api/opencode/session/activity` body. The pair is checked against the
  * conversation row before any OpenCode request, so a caller cannot probe a

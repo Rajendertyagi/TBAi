@@ -94,6 +94,9 @@ const { DirectChatHost } = await import("@web/features/workspace/components/Dire
 const { ArtifactSurface } = await import(
   "@web/features/right-panel/components/ArtifactSurface.tsx"
 );
+const { resetPreviewLibsManifestForTests } = await import(
+  "@web/features/right-panel/artifact/previewRuntime.ts"
+);
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { useRightPanelStore } = await import("@web/features/right-panel/state/rightPanelStore.ts");
 const { useDesktopLayout } = await import("@web/features/desktop/state/desktopLayout.ts");
@@ -125,12 +128,15 @@ function makeTab(): ArtifactTabRecord {
 }
 
 /** Fixed source: the test never reads a conversation. */
-const resolver: ArtifactSourceResolver = async () => ({
+const htmlResolver: ArtifactSourceResolver = async () => ({
   status: "ok",
   kind: "html",
   language: "html",
   source: "<p>artifact</p>",
 });
+
+/** Overridable per test (the TSX case compiles through the sandbox). */
+let resolver: ArtifactSourceResolver = htmlResolver;
 
 function ArtifactPane() {
   const tab = useRightPanelStore((s) => {
@@ -205,8 +211,44 @@ function postError(text: string): void {
   });
 }
 
+/** The manifest the TSX sandbox needs, in the frontend's shape. */
+const MANIFEST = {
+  version: 1,
+  modules: {
+    react: "react-abc.js",
+    "react-dom/client": "react-dom-client-def.js",
+    "react/jsx-runtime": "react-jsx-runtime-ghi.js",
+  },
+  globals: {},
+  files: ["react-abc.js", "react-dom-client-def.js", "react-jsx-runtime-ghi.js"],
+};
+
+let fetchRestore: (() => void) | null = null;
+
+/**
+ * Route the preview endpoints only; anything else fails like an offline API.
+ * `transpileError` is the structured 400 body the compile endpoint returns.
+ */
+function stubPreviewFetch(transpileError: unknown): void {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/api/workbench/preview-libs/manifest.json")) {
+      return new Response(JSON.stringify(MANIFEST), { status: 200 });
+    }
+    if (url.endsWith("/api/workbench/artifacts/transpile")) {
+      return new Response(JSON.stringify(transpileError), { status: 400 });
+    }
+    return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+  }) as typeof fetch;
+  fetchRestore = () => {
+    globalThis.fetch = original;
+  };
+}
+
 beforeEach(() => {
   appended.length = 0;
+  resolver = htmlResolver;
   useAvailabilityStore.setState({ status: "online" });
   useFoldersStore.setState({ folders: [], foldersLoaded: true });
   useDesktopLayout.setState({
@@ -232,6 +274,9 @@ beforeEach(() => {
 afterEach(() => {
   if (root) act(() => root.unmount());
   container?.remove();
+  fetchRestore?.();
+  fetchRestore = null;
+  resetPreviewLibsManifestForTests();
 });
 
 describe("Fix with AI from the Artifact drawer", () => {
@@ -281,5 +326,40 @@ describe("Fix with AI from the Artifact drawer", () => {
 
     expect(container.querySelector('[data-testid="artifact-console-fix"]')).toBeNull();
     expect(appended).toHaveLength(0);
+  }, 60000);
+
+  it("dispatches a structured compile error from the React preview", async () => {
+    // TSX routes through the async sandbox: the compile fails with the
+    // backend's structured body, which the drawer renders (and auto-opens).
+    resolver = async () => ({
+      status: "ok",
+      kind: "tsx",
+      language: "tsx",
+      source: "const App = () => <p>broken</p>;",
+    });
+    stubPreviewFetch({
+      kind: "syntax",
+      message: "Unexpected token",
+      line: 3,
+      column: 7,
+    });
+    mount();
+    expect(
+      await waitFor(
+        () => container.querySelector('[data-testid="artifact-compile-error"]') !== null,
+      ),
+    ).toBe(true);
+
+    const fix = container.querySelector<HTMLButtonElement>('[data-testid="artifact-console-fix"]');
+    expect(fix).not.toBeNull();
+    expect(fix!.disabled).toBe(false);
+
+    click('[data-testid="artifact-console-fix"]');
+    await settle();
+
+    expect(appended).toHaveLength(1);
+    expect(appended[0]!.threadId).toBe("conv-1");
+    expect(appended[0]!.text).toContain("syntax: Unexpected token (line 3, column 7)");
+    expect(appended[0]!.text).toContain("conv-1 / msg-1 / 0:0");
   }, 60000);
 });

@@ -12,6 +12,7 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 import { rightPanelConfig } from "../config";
 import type { ArtifactErrorReason, ArtifactUnavailableReason } from "../state/artifactSource";
 import type { ArtifactRef } from "../state/rightPanelStore";
+import type { ArtifactCompileError } from "./previewRuntime";
 
 /** The ref as one compact, selectable line. */
 function RefLine({ version }: { version: ArtifactRef }) {
@@ -112,5 +113,44 @@ export function ArtifactErrorState({
         {rightPanelConfig.copy.artifactRetry}
       </button>
     </StateCard>
+  );
+}
+
+/**
+ * One structured compile failure from the React preview path.
+ *
+ * Every field the backend reported is shown as itself - kind, message, source
+ * position, offending specifier - so the drawer names what failed instead of a
+ * generic "could not compile". Fix with AI is the drawer header's action; it
+ * quotes the same error text.
+ */
+export function ArtifactCompileErrorView({ error }: { error: ArtifactCompileError }) {
+  const copy = rightPanelConfig.copy;
+  const hasLocation = error.line !== undefined || error.specifier !== undefined;
+  return (
+    <div
+      data-testid="artifact-compile-error"
+      data-kind={error.kind}
+      className="shrink-0 border-t border-border/60 bg-destructive/5 px-3 py-1.5 font-mono text-2xs"
+    >
+      <p className="font-medium text-destructive">{copy.artifactCompileErrorKinds[error.kind]}</p>
+      <p
+        data-testid="artifact-compile-error-message"
+        className="whitespace-pre-wrap break-words text-foreground"
+      >
+        {error.message}
+      </p>
+      {hasLocation ? (
+        <p className="text-muted-foreground">
+          {error.line === undefined
+            ? null
+            : copy.artifactCompileErrorLocation(error.line, error.column)}
+          {error.line !== undefined && error.specifier !== undefined ? " · " : null}
+          {error.specifier === undefined
+            ? null
+            : copy.artifactCompileErrorSpecifier(error.specifier)}
+        </p>
+      ) : null}
+    </div>
   );
 }

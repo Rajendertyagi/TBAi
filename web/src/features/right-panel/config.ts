@@ -116,13 +116,35 @@ export const rightPanelConfig = {
     /** Toolbar: open the exact source in a separate window (blob URL). */
     artifactOpenWindow: "Open in window",
     /** Tooltip for kinds that are not standalone documents. */
-    artifactOpenWindowUnavailable: "Only HTML/SVG artifacts are standalone documents.",
+    artifactOpenWindowUnavailable:
+      "Only HTML/SVG documents and compiled TSX/JSX previews can open in a window.",
+    /** TSX/JSX: the assembled document exists only after a successful compile. */
+    artifactOpenWindowCompiling: "The React preview is still compiling.",
     /** The popup was blocked; say so rather than doing nothing. */
     artifactOpenWindowBlocked: "The window was blocked.",
     /** Toolbar: toggle the console/error drawer. */
     artifactConsole: "Console",
     /** Tooltip for kinds whose output the bridge does not capture. */
-    artifactConsoleUnavailable: "Console output is captured for interactive HTML/SVG previews.",
+    artifactConsoleUnavailable:
+      "Console output is captured for interactive HTML/SVG and compiled React previews.",
+    /** TSX/JSX: the backend is compiling this version. */
+    artifactCompiling: "Compiling…",
+    /** TSX/JSX: the preview-libs manifest could not be loaded. */
+    artifactPreviewLibsUnavailable:
+      "Preview libraries are unavailable. Build them, then reload the preview.",
+    /** TSX/JSX: an import the sandbox import map does not expose. */
+    artifactCompileRequestFailed: "The artifact compiler could not be reached.",
+    artifactCompileInvalidResponse: "The artifact compiler returned an unreadable answer.",
+    /** One label per structured compile error kind. */
+    artifactCompileErrorKinds: {
+      syntax: "Syntax error",
+      "unsupported-import": "Unsupported import",
+      size: "Source too large",
+      network: "Preview unavailable",
+    },
+    artifactCompileErrorLocation: (line: number, column?: number) =>
+      column === undefined ? `Line ${line}` : `Line ${line}, column ${column}`,
+    artifactCompileErrorSpecifier: (specifier: string) => `Import: ${specifier}`,
     artifactConsoleEmpty: "No console output yet.",
     artifactConsoleClear: "Clear",
     /** Drawer action: send the latest error to the active chat. */

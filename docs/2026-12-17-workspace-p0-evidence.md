@@ -406,3 +406,18 @@ None of these exercises OpenCode's own loader; that is what this probe adds.
   a configured provider/model).
 - The real **permission prompt** for `browser_action` (a rule resolving to
   `ask` and the user's answer), including the deny/reject path.
+
+## P4b note (2026-12-20, branch `ui-foundation-upgrade`, HEAD `af838bf`)
+
+The compiled-binary transpile proof is now durable instead of manual:
+`scripts/verify-compiled-transpile.ts` builds `dist/tbai-server.exe` from the
+current source (`bun build src/index.ts --compile`), starts it on a free
+loopback port with a disposable `DATA_DIR`/`WORKSPACE_DIR`, waits for
+`/api/health`, and POSTs a TSX artifact to `/api/workbench/artifacts/transpile`.
+
+Run result: **PASS** - HTTP **200**, 259 chars of ESM importing
+`react/jsx-runtime` with exports `["App"]`; the negative control (invalid TSX)
+was refused **400/syntax**. The server tree was stopped and the temp data
+directory removed by the script. This proves the compiled executable retains
+the bundler/transpiler path the artifact preview depends on, not just the
+source-run server.

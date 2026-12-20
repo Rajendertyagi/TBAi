@@ -9566,3 +9566,35 @@ and on an unsupported `downloadFile` MIME type.
 **Consequences.** An empty upstream collection (or a valueless TBAi-owned
 `Metric`) is a visible blank region, not an error; no wrapper or test
 asserts otherwise.
+
+## ADR: `@tailwindcss/browser` for Artifact previews (2026-12-20)
+
+- **Status:** Accepted (plan §8 approved dependency; P4b-2)
+- **Context:** Artifact previews render AI-generated TSX/JSX and HTML inside an
+  opaque-origin sandboxed iframe with no build step. Tailwind utility classes
+  are the dominant styling vocabulary of that output, and the artifact cannot
+  run the app's Vite/Tailwind build. The app's own compiled stylesheet does not
+  apply inside the iframe either.
+- **Decision:** add `@tailwindcss/browser` (Tailwind v4's browser runtime) as a
+  `web` dependency. The preview-libs pre-build copies its global IIFE into the
+  content-hashed preview-lib set; the artifact harness loads it as a plain
+  `<script crossorigin="anonymous">` - never as an import-map module - and only
+  for TSX/JSX artifacts or HTML that actually carries Tailwind class tokens.
+- **Why:** it is the official Tailwind runtime for exactly this situation
+  (class utilities resolved at runtime in the document), it works fully offline
+  from the local preview-libs endpoint, and plain CSS artifacts keep working
+  without it. Upstream documents it as development-only, which matches a
+  preview surface: it is never part of TBAi's production build path.
+- **Alternatives rejected:** compiling artifact classes through the app's
+  Tailwind build (the artifact is untrusted, dynamic and sandboxed - its classes
+  are unknown at build time); a hand-rolled utility subset (reimplementing
+  Tailwind, guaranteed to drift); a CDN Tailwind script (breaks the offline
+  requirement and adds a network origin).
+- **Consequences:** one preview-only dependency, loaded only when needed. If it
+  proves unreliable or slow, a compiled stylesheet can replace it without
+  changing the harness contract; plain CSS always works. The global script is
+  the one `manifest.globals` entry, so the harness stays data-driven.
+- **Verification:** `tests/unit/web/right-panel/artifact-harness.test.ts`
+  (Tailwind script gating: TSX with the global, plain/SVG HTML without,
+  Tailwind-bearing HTML with) and the preview-libs build tests that copy the
+  global when installed.

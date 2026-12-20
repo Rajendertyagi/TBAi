@@ -18,6 +18,11 @@
  *    `script-src`, `style-src` and `font-src`, so AI-generated HTML can load
  *    external CDN scripts/styles/fonts. The srcdoc iframe inherits this
  *    policy; the packaged WebView2 proof of it remains an open gate.
+ *  - Offline React preview modules (P4b delta, plan P4b-3):
+ *    `http://127.0.0.1:* http://localhost:* blob:` in `script-src`. The
+ *    import map resolves every preview module to a loopback preview-lib URL,
+ *    and the bootstrap imports the transpiled module from a Blob URL created
+ *    inside the sandbox. `unsafe-eval` is never part of the policy.
  *  - screenshot media route `/api/workbench/screenshots/:id`: `img-src`
  *    allows `http://127.0.0.1:* http://localhost:*`.
  *
@@ -68,6 +73,40 @@ function parseCsp(csp: string): Directive[] {
 }
 
 const DIRECTIVES = parseCsp(CSP);
+
+/**
+ * The complete policy, directive by directive.
+ *
+ * Order and spacing carry no meaning in CSP, so the assertions compare sorted
+ * token sets: a reordered or re-wrapped policy still passes, while a token
+ * that was added, removed or changed to another origin fails. Every directive
+ * is listed here on purpose - a new directive is a policy change and must be
+ * reviewed, not slip in beside the pinned ones.
+ */
+const EXPECTED_SOURCES: Readonly<Record<string, readonly string[]>> = {
+  "default-src": ["'self'"],
+  // P4a https: (CDN HTML artifacts) + P4b loopback/blob: (offline React
+  // preview modules and the sandbox's own Blob-URL bootstrap import).
+  "script-src": [
+    "'self'",
+    "'unsafe-inline'",
+    "https:",
+    "http://127.0.0.1:*",
+    "http://localhost:*",
+    "blob:",
+  ],
+  "style-src": ["'self'", "'unsafe-inline'", "https:"],
+  "font-src": ["'self'", "https:"],
+  "img-src": ["'self'", "data:", "blob:", "https:", "http://127.0.0.1:*", "http://localhost:*"],
+  "connect-src": [
+    "'self'",
+    "http://127.0.0.1:*",
+    "http://localhost:*",
+    "ws://127.0.0.1:*",
+    "ws://localhost:*",
+  ],
+  "frame-src": ["'self'", "blob:", "data:"],
+};
 
 /** The sources of the single directive with this name. */
 function sourcesOf(name: string): readonly string[] {
@@ -121,11 +160,39 @@ describe("packaged CSP", () => {
     expectAllows("script-src", ["'self'", "'unsafe-inline'", "https:"]);
     expectAllows("style-src", ["'self'", "'unsafe-inline'", "https:"]);
     expectAllows("font-src", ["'self'", "https:"]);
-    // Exactly the approved delta: https: only. A bare wildcard, or the P4b
-    // blob:/loopback script sources before their gate, must fail here.
-    for (const name of ["script-src", "style-src", "font-src"]) {
+    // Exactly the approved delta for styles and fonts: https: only.
+    for (const name of ["style-src", "font-src"]) {
       const schemeSources = sourcesOf(name).filter((source) => source.includes(":"));
       expect(schemeSources).toEqual(["https:"]);
+    }
+  });
+
+  it("lets the offline preview modules load in script-src (P4b delta)", () => {
+    // The React artifact's import map resolves every module to a loopback
+    // preview-lib URL, and its bootstrap imports the transpiled module from a
+    // Blob URL created INSIDE the sandbox. The srcdoc iframe inherits this
+    // policy, so all three sources are required here too.
+    const sources = sourcesOf("script-src");
+    expect([...sources].sort()).toEqual([...EXPECTED_SOURCES["script-src"]!].sort());
+    // Never unsafe-eval: the artifact is transpiled server-side and runs as
+    // plain ESM, so an eval allowance would be a different, unapproved trade.
+    expect(sources).not.toContain("'unsafe-eval'");
+    expect(sources).not.toContain("*");
+  });
+
+  it("keeps every directive at its pinned source set", () => {
+    // The complete policy, not only the directives with a dedicated test: a
+    // token added to (or removed from) any directive fails here.
+    const names = DIRECTIVES.map((directive) => directive.name);
+    expect([...names].sort()).toEqual(Object.keys(EXPECTED_SOURCES).sort());
+    for (const [name, expected] of Object.entries(EXPECTED_SOURCES)) {
+      expect([...sourcesOf(name)].sort()).toEqual([...expected].sort());
+    }
+  });
+
+  it("never allows eval", () => {
+    for (const directive of DIRECTIVES) {
+      expect(directive.sources).not.toContain("'unsafe-eval'");
     }
   });
 

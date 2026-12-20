@@ -25,9 +25,10 @@ import {
   openArtifactInExternalWindow,
   requestArtifactFullscreen,
 } from "../artifact/artifactActions";
-import { isSandboxedArtifactKind } from "../artifact/artifactHarness";
+import { isSandboxedArtifactKind, isTsxArtifactKind } from "../artifact/artifactHarness";
 import { useArtifactFixAction } from "../artifact/fixWithAi";
 import { ARTIFACT_SRCDOC_MAX_CHARS } from "../artifact/limits";
+import { describeArtifactCompileError } from "../artifact/previewRuntime";
 import { useArtifactSandbox } from "../artifact/useArtifactSandbox";
 import { useArtifactSource, type ArtifactSourceResolver } from "../artifact/useArtifactSource";
 import { useElementWidth } from "../artifact/useElementWidth";
@@ -237,17 +238,34 @@ export function ArtifactSurface({
   const partId = version?.partId ?? null;
 
   // The drawer offers Fix with AI for its latest error, through the displayed
-  // scope's bridged chat only (the hook refuses every other scope).
-  const latestError =
+  // scope's bridged chat only (the hook refuses every other scope). A
+  // structured compile error is the more specific error when both exist: it
+  // is what the user has to fix.
+  const compileError = sandbox.compileError;
+  const latestRuntimeError =
     [...sandbox.log.entries]
       .reverse()
       .find((entry) => entry.type === "error" || entry.level === "error") ?? null;
+  const fixError =
+    compileError !== null ? describeArtifactCompileError(compileError) : latestRuntimeError?.text;
+  const fixErrorKey =
+    compileError !== null
+      ? sandbox.compileErrorKey
+      : latestRuntimeError
+        ? String(latestRuntimeError.seq)
+        : null;
   const fix = useArtifactFixAction({
     artifactRef: version,
     scopeRef,
-    error: latestError?.text ?? null,
-    errorKey: latestError ? String(latestError.seq) : null,
+    error: fixError ?? null,
+    errorKey: fixErrorKey,
   });
+
+  // A compile failure is only visible in the drawer, so bring it up: a
+  // failure the user cannot see is indistinguishable from a blank preview.
+  useEffect(() => {
+    if (compileError !== null) setConsoleOpen(true);
+  }, [compileError]);
 
   // One-shot feedback belongs to one source: a version switch clears it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the three ids ARE the source identity; `setCopyResult`/`setWindowBlocked` are stable setters.
@@ -258,7 +276,24 @@ export function ArtifactSurface({
 
   const canReload = sandbox.active && !sandbox.oversized;
   const canActOnSource = source !== null && kind !== null && !streaming;
-  const canOpenWindow = canActOnSource && isSandboxedArtifactKind(kind);
+  const isTsx = kind !== null && isTsxArtifactKind(kind);
+  // TSX/JSX opens the ASSEMBLED harness (the srcdoc), never raw TSX; HTML/SVG
+  // open their exact source as before.
+  const openWindowDocument = isTsx ? sandbox.srcdoc : source;
+  const canOpenWindow =
+    canActOnSource &&
+    isSandboxedArtifactKind(kind) &&
+    openWindowDocument !== null &&
+    !(isTsx && (sandbox.compiling || compileError !== null));
+  /** Why Open in window is disabled, or null when it is not. */
+  const openWindowReason = canOpenWindow
+    ? null
+    : !canActOnSource
+      ? copy.artifactSourceUnavailable
+      : isTsx && sandbox.compiling
+        ? copy.artifactOpenWindowCompiling
+        : copy.artifactOpenWindowUnavailable;
+  const canToggleConsole = canReload || compileError !== null;
   /** Why Copy/Download are disabled, or null when they are not. */
   const sourceActionReason = canActOnSource
     ? null
@@ -275,8 +310,10 @@ export function ArtifactSurface({
     downloadArtifactSource(source, kind);
   };
   const onOpenWindow = () => {
-    if (source === null || kind === null) return;
-    setWindowBlocked(!openArtifactInExternalWindow(source, kind));
+    if (source === null || kind === null || openWindowDocument === null) return;
+    setWindowBlocked(
+      !openArtifactInExternalWindow(source, kind, isTsx ? openWindowDocument : null),
+    );
   };
 
   /** Preview + sandbox, kept mounted across view switches (hidden in Code). */
@@ -312,6 +349,8 @@ export function ArtifactSurface({
           log={sandbox.log}
           onClear={sandbox.clearLog}
           fix={{ onFixWithAi: fix.fix, disabled: fix.disabled, sent: fix.sent }}
+          compileError={compileError}
+          compiling={sandbox.compiling}
         />
       ) : null}
     </div>
@@ -509,7 +548,7 @@ export function ArtifactSurface({
             label={windowBlocked ? copy.artifactOpenWindowBlocked : copy.artifactOpenWindow}
             icon={<ExternalLink aria-hidden="true" className="size-3" />}
             disabled={!canOpenWindow}
-            title={canOpenWindow ? copy.artifactOpenWindow : copy.artifactOpenWindowUnavailable}
+            title={openWindowReason ?? copy.artifactOpenWindow}
             onClick={onOpenWindow}
           />
           {/*
@@ -534,9 +573,9 @@ export function ArtifactSurface({
                 : copy.artifactConsole
             }
             icon={<Terminal aria-hidden="true" className="size-3" />}
-            disabled={!canReload}
+            disabled={!canToggleConsole}
             pressed={consoleOpen}
-            title={canReload ? copy.artifactConsole : copy.artifactConsoleUnavailable}
+            title={canToggleConsole ? copy.artifactConsole : copy.artifactConsoleUnavailable}
             onClick={() => setConsoleOpen((open) => !open)}
           />
         </div>

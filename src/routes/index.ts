@@ -26,7 +26,8 @@ import memoriesApp from "./memories";
 import quickMessagesApp from "./quick-messages";
 import workspaceApp from "./workspace";
 import foldersApp from "./folders";
-import workbenchApp from "./workbench";
+import workbenchApp, { previewLibsCors } from "./workbench";
+import { PREVIEW_LIBS_ROUTE_PREFIX } from "../config/preview-libs";
 import opencodeApp from "./opencode";
 import opencodeBridgeApp from "./opencodeBridge";
 import serverApp from "./server";
@@ -56,6 +57,12 @@ const app = new Hono<{ Variables: { requestId: string } }>();
  * restart transition is still open (`REPLACED_PORT_TRUST_WINDOW_MS`), so the
  * old origin does not stay trusted for the life of the process.
  */
+// The preview-libs exception is registered FIRST, deliberately. Hono's `cors`
+// answers OPTIONS itself and never calls `next()`, so a route-scoped branch
+// registered after it would never run. The route is read-only static content
+// and answers its own `Access-Control-Allow-Origin: *` for GET/OPTIONS (see
+// `previewLibsCors`); every other path below keeps the origin allowlist.
+app.use(`${PREVIEW_LIBS_ROUTE_PREFIX}/*`, previewLibsCors);
 app.use(
   "*",
   cors({

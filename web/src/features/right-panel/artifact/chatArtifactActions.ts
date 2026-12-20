@@ -49,6 +49,9 @@ const ARTIFACT_FENCE_LANGUAGES: ReadonlySet<string> = new Set([
   "markdown",
   "md",
   "mermaid",
+  // The JSX dialect routes to the React sandbox; plain ts/js stays code.
+  "tsx",
+  "jsx",
 ]);
 
 /** Whether a fence language resolves to an Artifact kind. */

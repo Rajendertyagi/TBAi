@@ -24,8 +24,21 @@ import type { ArtifactRef } from "./rightPanelStore";
 
 /* ── the result contract ─────────────────────────────────────────────────── */
 
-/** What an artifact source can render as. `code` is the plain-text fallback. */
-export type ArtifactKind = "html" | "svg" | "markdown" | "json" | "mermaid" | "code";
+/**
+ * What an artifact source can render as. `code` is the plain-text fallback.
+ *
+ * `tsx`/`jsx` route to the React sandbox (transpiled by the backend); plain
+ * `ts`/`js` deliberately stay `code` - they are not a component module.
+ */
+export type ArtifactKind =
+  | "html"
+  | "svg"
+  | "markdown"
+  | "json"
+  | "mermaid"
+  | "tsx"
+  | "jsx"
+  | "code";
 
 /**
  * Why a ref does not resolve. Each reason distinguishes one missing entity, so
@@ -154,7 +167,12 @@ export function parsePartId(partId: string): { partIndex: number; fenceIndex: nu
   return { partIndex, fenceIndex };
 }
 
-/** Fence language -> artifact kind. Unknown languages render as plain code. */
+/**
+ * Fence language -> artifact kind. Unknown languages render as plain code.
+ *
+ * `ts`/`js` are intentionally absent: only the JSX dialect is a component
+ * module, so plain TypeScript/JavaScript stays `code` (the default).
+ */
 const KIND_BY_LANGUAGE: Readonly<Record<string, ArtifactKind>> = {
   html: "html",
   htm: "html",
@@ -163,6 +181,8 @@ const KIND_BY_LANGUAGE: Readonly<Record<string, ArtifactKind>> = {
   md: "markdown",
   json: "json",
   mermaid: "mermaid",
+  tsx: "tsx",
+  jsx: "jsx",
 };
 
 export function artifactKindOf(language: string): ArtifactKind {
