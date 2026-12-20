@@ -49,19 +49,40 @@ function trackedTextFiles(): string[] {
 }
 
 /**
+ * How many files are read at once.
+ *
+ * The scan is I/O-bound: ~1.8k files, two filesystem round trips each
+ * (`exists` then `text`). Read strictly sequentially it pays one round trip's
+ * latency at a time, which took the test from ~0.3 s standalone to a 30 s
+ * timeout under `test:parallel` when the other worker ran a heavy suite. A
+ * bounded pool overlaps that latency while keeping memory flat; the same file
+ * set, the same skip rule and the same matcher are used either way.
+ */
+const READ_CONCURRENCY = 32;
+
+/**
  * Scans repository-relative text files for mojibake under `root`, returning
- * the offenders. A tracked path can be absent from the working tree (an
- * uncommitted deletion): it has no bytes to scan and is skipped, while every
- * file that does exist is still checked.
+ * the offenders in the order `files` gave them. A tracked path can be absent
+ * from the working tree (an uncommitted deletion): it has no bytes to scan and
+ * is skipped, while every file that does exist is still checked.
  */
 async function findMojibakeOffenders(files: string[], root: string): Promise<string[]> {
-  const offenders: string[] = [];
-  for (const file of files) {
-    const source = Bun.file(path.join(root, file));
-    if (!(await source.exists())) continue;
-    if (MOJIBAKE.test(await source.text())) offenders.push(file);
+  const offenders: Array<string | undefined> = new Array(files.length);
+  let next = 0;
+
+  async function worker(): Promise<void> {
+    while (next < files.length) {
+      const index = next++;
+      const file = files[index];
+      const source = Bun.file(path.join(root, file));
+      if (!(await source.exists())) continue;
+      if (MOJIBAKE.test(await source.text())) offenders[index] = file;
+    }
   }
-  return offenders;
+
+  const workers = Array.from({ length: Math.min(READ_CONCURRENCY, files.length) }, worker);
+  await Promise.all(workers);
+  return offenders.filter((file): file is string => file !== undefined);
 }
 
 describe("no double-encoded utf-8", () => {

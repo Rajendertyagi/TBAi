@@ -281,7 +281,7 @@ describe("mermaid multi-diagram streaming arrival", () => {
     const [mindmap, flowchart, gantt] = SOURCES;
 
     // Fence 1 streaming (incomplete): nothing enqueued.
-    const { root, container } = await mount(<>{fence("mindmap\n  root((r))", true)}</>);
+    const { root, container } = await mount(fence("mindmap\n  root((r))", true));
     await flush();
     expect(fake.calls).toEqual([]);
 

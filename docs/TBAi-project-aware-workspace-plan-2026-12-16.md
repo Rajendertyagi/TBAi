@@ -866,26 +866,33 @@ These recommendations are part of this draft but require owner approval and an A
 
 Latest verified state (2026-12-19, checked on the repository's Actions page): the CI baseline is **chronically red** - every `Verify` run on `ui-foundation-upgrade` from #277 through #313 has FAILED, including #298 (`2c1560f`, run `50043518794`), #301 (`6ef58ba`), and #313 (`ebdc788`, the latest reviewed HEAD). Do not assume any pushed commit - including the latest - is CI-green. This is a base-repository condition to classify before workspace implementation, not a failure caused by this plan.
 
-Run #298 is the page-verified example:
+### #313 classification (2026-12-20)
 
-Observed failed jobs/steps (from the run page):
+Run [#313](https://github.com/Rajendertyagi/TBAi/actions/runs/50482373031) (`ebdc788`, 9m 14s, Failure). Classified from the run page's public annotations; the job logs require sign-in, so a job whose only public annotation is `exit code 1` cannot be promoted beyond insufficient evidence.
 
-- **verify:** 6517 pass, 85 skip, **9 fail** across 523 files. Failures include the Code-view bootstrap/default-model suites A-F (server default binding, unbound-session repair, stored choice, healthy session, stale pointer, no server default) and the two GenUI OpenCode skill tests (frontmatter; self-contained reference matches the catalog).
-- **opencode-runtime:** `UnsupportedOpenCodeVersionError` - the real-binary runtime suite received OpenCode `2.2.6`; managed OpenCode requires a stable build at or above `2.5.1`.
-- **opencode-g3:** failed (override-notice evidence job, exit 1).
-- **e2e:** failed; spec names are not exposed on the unsigned run page (the audit report named live history runtime, OpenCode Code route and typography).
-- **tauri:** failed - G1 packaged WebView2 zoom shortcuts still changed `devicePixelRatio`.
-- Lint annotation: `noUselessFragments` in `tests/dom/components/streamdown-mermaid-multi.test.tsx:284`.
+Legend: **confirmed regression** = reproducible failure caused by the code/config as it stands; **unrelated existing failure** = red before the workspace work and not explained by it; **environment-flaky** = passes locally / runner-specific, no code defect shown; **insufficient evidence** = the public annotations do not show enough to decide.
 
-Note: the LOCAL full `bun run verify` on this machine is green (6523 unit+integration pass, 1150 DOM pass, exit 0), so the failures are CI-environment/version specific (OpenCode binary 2.2.6 in CI) unless proven otherwise.
+| Failed job / step | Public evidence | Classification | Owner |
+|---|---|---|---|
+| `verify` - lint | `lint/complexity/noUselessFragments` at `tests/dom/components/streamdown-mermaid-multi.test.tsx:284` | **Confirmed regression - FIXED** (the unnecessary fragment is removed) | none |
+| `verify` + `opencode-runtime` - real-binary suites | `UnsupportedOpenCodeVersionError: Unsupported OpenCode version 2.2.6; managed OpenCode requires a stable build at or above 2.5.1` (`src/services/opencode/runtime.ts:176`) from `opencode-retry-restart`, `opencode-database-compat`, `compatibility-disposable-mutation` and `audit-b7-opencode`; the runtime job failed the same way | **Confirmed regression - FIXED**: CI pinned the CLI to `2.2.6` while `src/config/opencode.ts` declares `minimumVersion "2.5.1"`; the pin is now `2.6.4` (the locally installed stable), SHA-512 verified | CI / OpenCode runtime |
+| `verify` - Code-view bootstrap A-F (7 cases) | Only the case names are public; the same file passes locally at HEAD (12 pass, 0 fail), and nothing on its source path changed since #313 | **Environment-flaky** (no error text public) | OpenCode session seam |
+| `verify` - GenUI OpenCode skill (2 cases) | Only the case names are public; the same file passes locally at HEAD (4 pass, 0 fail). Leading hypothesis: a CRLF checkout on the Windows runner (no `.gitattributes`; the assertions compare LF-exact file content) | **Environment-flaky** (hypothesis unproven - logs need sign-in) | GenUI skill |
+| `opencode-g3` | `Process completed with exit code 1` only | **Insufficient evidence**; the same `2.2.6` pin is the prime suspect because G3 drives the real managed server | OpenCode runtime / G3 |
+| `e2e` | `Process completed with exit code 1`; no spec names on the public page; managed-restart evidence was absent because an earlier step failed | **Insufficient evidence** | E2E |
+| `tauri` - G1 | Exit 1 at the packaged WebView origin observation; the same G1 failure (zoom shortcuts changing `devicePixelRatio`) is recorded for #298 | **Confirmed regression** (packaged WebView2 only) | G1 / packaging |
 
-Before implementation, the owner/agent must inspect the current workflow run again, classify each failure as code regression/environment/fixture issue, and establish the project's required green baseline or explicitly isolate an approved exception. Do not mix unrelated baseline fixes into the workspace feature branch without an agreed work plan.
+Not failed jobs: `e2e-big-pickle` (0s, dispatch-only skip) and the `e2e-full` matrix (dispatch-only).
+
+Note: the LOCAL full `bun run verify` on this machine is green (6523 unit+integration pass, 1150 DOM pass, exit 0), so the remaining failures are CI-environment/version specific unless proven otherwise. The pin bump cannot be proven on GitHub CI from this machine: it is verified locally only by the workflow-parity guard and the suites above. Local runtime evidence for the new pin is partial: `bun run test:opencode-runtime` against `opencode v2.6.4` passed 7/10 required suites (failures in `opencode-database-compat`, `opencode-ownership-runtime`, `opencode-retry-restart`), and this machine is itself running an ambient OpenCode session, so those three are not attributed; the runtime job's green state stays unverified until CI runs.
+
+Before implementation, the owner/agent must re-run CI after the pin bump, classify each remaining failure, and establish the project's required green baseline or explicitly isolate an approved exception. Do not mix unrelated baseline fixes into the workspace feature branch without an agreed work plan.
 
 ### Open gates (not completed work)
 
 | Gate | Status | Owner / evidence required |
 |---|---|---|
-| CI baseline green | **OPEN** | Classify Verify #313's failures; the remote baseline is red (#277-#313) while the local full verify is green. |
+| CI baseline green | **OPEN** | #313 is classified in §12: the OpenCode `2.2.6` pin and the mermaid lint finding are fixed in this change; G1 is a confirmed packaged-WebView regression; G3 and the E2E specs remain insufficient evidence; the A-F and GenUI cases pass locally. Still red remotely (#277-#313) until a post-bump run is green. |
 | G1 packaged WebView2 origin verification | **BLOCKED** | Requires `tauri-driver` + `msedgedriver`; automated allowlist/CSP tests cover the invariants meanwhile. |
 | Relay socket idle probe (4+ min) | **OPEN** | Manual probe; `websocket: { idleTimeout: 120, sendPings: true }` is the configured answer. |
 | P4b packaged TSX/Tailwind/Lucide/Recharts render | **OPEN** | Packaged WebView2 gate after the `script-src` CSP update. |

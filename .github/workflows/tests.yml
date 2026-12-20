@@ -50,10 +50,13 @@ env:
 
   # OpenCode CLI, for the integration tests that drive the managed server.
   #
-  # CI pins the managed OpenCode CLI to 2.2.6, the sole supported runtime
-  # version declared in src/config/opencode.ts (minimumVersion "2.2.6"). The
-  # application manifests pin `@opencode/client` 2.2.6 (root and web), so CI
-  # exercises the supported server with the matching client SDK.
+  # CI pins the managed OpenCode CLI to one exact stable release. The supported
+  # floor is declared in src/config/opencode.ts (minimumVersion "2.5.1"), and
+  # there is no upper bound for stable releases. 2.6.4 is the binary installed
+  # on the development machine (`opencode v2.6.4`), so CI runs the version the
+  # local runtime evidence was gathered against - never a floating `latest`.
+  # The application manifests pin `@opencode/client` 2.5.1 (root and web): the
+  # client is the HTTP contract, the server is the separately installed runtime.
   #
   # The npm package ships the prebuilt Windows binary; there are no GitHub
   # release assets for the 2.x tags, and `opencode-ai` on npm is the unrelated
@@ -62,9 +65,10 @@ env:
   # binary is trusted.
   #
   # The integrity is the registry's own `dist.integrity` for
-  # `@opencode/cli-windows-x64@2.2.6` (verified from npm metadata).
-  OPENCODE_VERSION: "2.2.6"
-  OPENCODE_CLI_SHA512: "sha512-Wcmduf9DaGQgJG3GMliHilaI+YvdckW7O6aLzRwz1r3iIkP82MSoUlSU+ovlOEDj8O+Gy5Ywy5LL6Iv77YuzFw=="
+  # `@opencode/cli-windows-x64@2.6.4`, independently recomputed from the
+  # downloaded tarball with SHA-512.
+  OPENCODE_VERSION: "2.6.4"
+  OPENCODE_CLI_SHA512: "sha512-TH9csU9igxKCyGWHHGaF7jL9XtyKtxf5dVTp9s5Ew1Qu/iVro6niPTTt4mMQzZv5ABULdp28lFb8JulNQDVNhg=="
 
 jobs:
   verify:
