@@ -1,5 +1,17 @@
-import { describe, it, expect } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import {
+  DEFAULT_STAGES,
+  HEAVY_STAGE_LIMIT,
+  type RunningChild,
+  type SpawnOutcome,
+  type StageSpec,
+  TEST_WORKER_LIMIT,
+  logFilePath,
+  runVerifyPlan,
+} from "../../../scripts/run-verify";
 import { REPO_ROOT } from "../../helpers/repo-root";
 
 /**
@@ -25,11 +37,17 @@ import { REPO_ROOT } from "../../helpers/repo-root";
  * Why the sequence is pinned rather than documented
  * ------------------------------------------------
  *
- * These assertions read the CI workflow's ACTUAL steps and compare them to
- * package.json, sequence included. An earlier version of this file asserted
- * only that a particular comment string still existed in the workflow, which is
- * exactly the kind of check that passes while the thing it names has drifted.
- * A comment is a claim about the steps; the steps are the thing.
+ * These assertions read the CI workflow's ACTUAL steps and compare them to the
+ * coordinator's ACTUAL plan, sequence included. An earlier version of this file
+ * asserted only that a particular comment string still existed in the workflow,
+ * which is exactly the kind of check that passes while the thing it names has
+ * drifted. A comment is a claim about the steps; the steps are the thing.
+ *
+ * The coordinator's execution and failure behaviour is exercised through an
+ * INJECTED fake spawner: a unit test must never start the real multi-minute
+ * gate, but it can still prove that a child failure is not masked, that a
+ * failed prerequisite blocks its dependents, and that no dist-inspecting test
+ * starts before the build and chart check have both succeeded.
  *
  * The CI workflow cannot be executed from here, so this test cannot prove CI is
  * green. What it proves is that the two definitions of "the checks" cannot
@@ -44,7 +62,10 @@ const WORKFLOW = ".github/workflows/tests.yml";
 const QUALITY_DOC = "docs/engineering-quality.md";
 const PACKAGE_JSON = "package.json";
 
-/** The steps both definitions of "the checks" must agree on, in this order. */
+/** The one coordinator stage that is not a `bun run` gate in CI. */
+const CHART_CHUNK_STAGE = "chart-chunk";
+
+/** The steps both definitions of "the checks" must agree on, in CI order. */
 const EXPECTED_SEQUENCE = [
   "typecheck",
   "lint",
@@ -177,16 +198,12 @@ export function ciGateSequence(job: string): string[] {
   return gates;
 }
 
-/** The ordered gate names `bun run verify` runs. */
-export function localGateSequence(pkg: PackageJson): string[] {
-  return (pkg.scripts.verify ?? "")
-    .split("&&")
-    .map((s) => s.trim())
-    .map((s) => /\bbun run ([a-z:][\w:-]*)/.exec(s)?.[1])
-    .filter((name): name is string => name !== undefined);
+/** The gate names the coordinator's plan covers, in plan order. */
+export function coordinatorGateSequence(stages: readonly StageSpec[] = DEFAULT_STAGES): string[] {
+  return stages.filter((stage) => stage.name !== CHART_CHUNK_STAGE).map((stage) => stage.name);
 }
 
-describe("verify and the CI verify job run the same gates in the same order", () => {
+describe("verify and the CI verify job run the same gates", () => {
   it("reads a non-empty gate sequence out of CI", async () => {
     // Non-vacuity. A parser that silently matched nothing would make every
     // parity assertion below pass vacuously.
@@ -200,19 +217,45 @@ describe("verify and the CI verify job run the same gates in the same order", ()
     expect(ciGateSequence(verifyJobBlock(workflow))).toEqual([...EXPECTED_SEQUENCE]);
   });
 
-  it("runs the expected gates, in the expected order, locally", async () => {
-    const pkg = await readPackageJson();
-    expect(localGateSequence(pkg)).toEqual([...EXPECTED_SEQUENCE]);
+  it("covers the expected gates in the coordinator", () => {
+    // The coordinator deliberately runs the DOM suite beside the main suite,
+    // so its order is not CI's order. The contract is the SET of mandatory
+    // gates; execution ordering is proven separately, against the scheduler.
+    expect([...coordinatorGateSequence()].sort()).toEqual([...EXPECTED_SEQUENCE].sort());
+  });
+
+  it("runs the chart-chunk check, and only after the build", () => {
+    const chart = DEFAULT_STAGES.find((stage) => stage.name === CHART_CHUNK_STAGE);
+    expect(chart).toBeDefined();
+    expect(chart?.dependsOn).toContain("build");
   });
 
   it("has the two definitions agree with each other", async () => {
-    // The assertion above states what each side must look like; this one states
-    // the relationship directly, so a future edit to either side that breaks
-    // parity is reported as a parity break rather than as two unrelated
-    // failures.
     const workflow = await readRepoFile(WORKFLOW);
+    expect([...ciGateSequence(verifyJobBlock(workflow))].sort()).toEqual(
+      [...coordinatorGateSequence()].sort(),
+    );
+  });
+});
+
+describe("verify's entry points", () => {
+  it("makes the coordinator canonical and keeps the serial chain as verify:serial", async () => {
     const pkg = await readPackageJson();
-    expect(ciGateSequence(verifyJobBlock(workflow))).toEqual(localGateSequence(pkg));
+    expect(pkg.scripts.verify).toBe("bun scripts/run-verify.ts");
+    const serial = pkg.scripts["verify:serial"] ?? "";
+    // Every gate stays runnable through the rollback chain.
+    for (const gate of EXPECTED_SEQUENCE) expect(serial).toContain(`bun run ${gate}`);
+    expect(serial).toContain("bun scripts/check-chart-chunk.ts");
+  });
+
+  it("runs the measured 2-worker forms for the concurrent test pair", async () => {
+    const pkg = await readPackageJson();
+    const commands = new Map(DEFAULT_STAGES.map((stage) => [stage.name, stage.argv.join(" ")]));
+    expect(commands.get("test")).toBe("bun run test:parallel");
+    expect(commands.get("test:dom")).toBe("bun run test:dom:parallel");
+    // The worker count lives in the scripts, so it is pinned there too.
+    expect(pkg.scripts["test:parallel"]).toContain("--parallel=2");
+    expect(pkg.scripts["test:dom:parallel"]).toContain("--parallel=2");
   });
 });
 
@@ -329,19 +372,317 @@ describe("a command that does not actually run is not counted as a gate", () => 
   });
 });
 
+/* ------------------------------------------------------------------ */
+/* The coordinator's execution, with injected fake children            */
+/* ------------------------------------------------------------------ */
+
+/** What one fake child does. Defaults: exit 0, a valid Bun summary. */
+type FakeBehavior = {
+  readonly exitCode?: number | null;
+  readonly signal?: string | null;
+  /** Replaces the summary text; null writes no summary at all. */
+  readonly summary?: string | null;
+  readonly writeLogs?: boolean;
+  readonly delayMs?: number;
+  readonly error?: string;
+};
+
+const FAKE_SUMMARY = " 3 pass\n 0 fail\nRan 3 tests across 2 files. [1.00ms]\n";
+const DEFAULT_FAKE_DELAY_MS = 5;
+
+const tempDirs: string[] = [];
+function makeLogDir(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "tbai-verify-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+interface FakeHarness {
+  readonly events: string[];
+  readonly startChild: (context: {
+    name: string;
+    argv: readonly string[];
+    logDir: string;
+    kind: "heavy" | "quick" | "test";
+    workers: number;
+  }) => RunningChild;
+  maxHeavy(): number;
+  maxWorkers(): number;
+  started(): string[];
+  terminated(): string[];
+}
+
+/**
+ * A spawner that writes the same log layout the real one does, tracks the
+ * concurrency it observes, and resolves after a short real delay so the
+ * scheduler's overlap is exercised rather than simulated away.
+ */
+function createFakeHarness(behaviors: Record<string, FakeBehavior> = {}): FakeHarness {
+  const events: string[] = [];
+  let activeHeavy = 0;
+  let peakHeavy = 0;
+  let activeWorkers = 0;
+  let peakWorkers = 0;
+
+  const startChild: FakeHarness["startChild"] = (context) => {
+    events.push(`start:${context.name}`);
+    if (context.kind === "heavy") {
+      activeHeavy += 1;
+      peakHeavy = Math.max(peakHeavy, activeHeavy);
+    }
+    if (context.kind === "test") {
+      activeWorkers += context.workers;
+      peakWorkers = Math.max(peakWorkers, activeWorkers);
+    }
+
+    const behavior = behaviors[context.name] ?? {};
+    if (behavior.writeLogs !== false) {
+      const summary = behavior.summary === undefined ? FAKE_SUMMARY : (behavior.summary ?? "");
+      writeFileSync(
+        logFilePath(context.logDir, context.name, "stdout"),
+        `$ ${context.argv.join(" ")}\n${summary}`,
+      );
+      writeFileSync(logFilePath(context.logDir, context.name, "stderr"), "");
+    }
+
+    const done = new Promise<SpawnOutcome>((resolve) => {
+      setTimeout(() => {
+        if (context.kind === "heavy") activeHeavy -= 1;
+        if (context.kind === "test") activeWorkers -= context.workers;
+        events.push(`end:${context.name}`);
+        resolve({
+          exitCode: behavior.exitCode === undefined ? 0 : behavior.exitCode,
+          signal: behavior.signal ?? null,
+          ...(behavior.error === undefined ? {} : { error: behavior.error }),
+        });
+      }, behavior.delayMs ?? DEFAULT_FAKE_DELAY_MS);
+    });
+
+    return { done, terminate: () => events.push(`terminate:${context.name}`) };
+  };
+
+  const namesFor = (prefix: string): string[] =>
+    events.filter((event) => event.startsWith(prefix)).map((event) => event.slice(prefix.length));
+
+  return {
+    events,
+    startChild,
+    maxHeavy: () => peakHeavy,
+    maxWorkers: () => peakWorkers,
+    started: () => namesFor("start:"),
+    terminated: () => namesFor("terminate:"),
+  };
+}
+
+async function runFakePlan(
+  behaviors: Record<string, FakeBehavior> = {},
+  options: { stages?: readonly StageSpec[]; signal?: AbortSignal } = {},
+): Promise<{ harness: FakeHarness; report: Awaited<ReturnType<typeof runVerifyPlan>> }> {
+  const harness = createFakeHarness(behaviors);
+  const report = await runVerifyPlan({
+    stages: options.stages ?? DEFAULT_STAGES,
+    startChild: harness.startChild,
+    logDir: makeLogDir(),
+    signal: options.signal,
+  });
+  return { harness, report };
+}
+
+describe("the coordinator executes the plan under its bounds", () => {
+  it("runs every mandatory stage and reports pass", async () => {
+    const { harness, report } = await runFakePlan();
+    expect(report.ok).toBe(true);
+    expect(report.blocked).toEqual([]);
+    expect(report.results.map((result) => result.name).sort()).toEqual(
+      DEFAULT_STAGES.map((stage) => stage.name).sort(),
+    );
+    for (const result of report.results) expect(result.exitCode).toBe(0);
+    expect(harness.started().length).toBe(DEFAULT_STAGES.length);
+  });
+
+  it("records the exact command and log destinations for every child", async () => {
+    const { report } = await runFakePlan();
+    for (const result of report.results) {
+      const stage = DEFAULT_STAGES.find((candidate) => candidate.name === result.name);
+      expect(result.command).toEqual(stage?.argv ?? []);
+      expect(result.stdoutPath).toBe(logFilePath(report.logDir, result.name, "stdout"));
+      expect(result.stderrPath).toBe(logFilePath(report.logDir, result.name, "stderr"));
+      expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("never runs more than two heavyweight stages at once", async () => {
+    const { harness } = await runFakePlan();
+    expect(harness.maxHeavy()).toBeLessThanOrEqual(HEAVY_STAGE_LIMIT);
+    // Non-vacuity: the conservative schedule is supposed to FILL the budget
+    // (typecheck + lint), not accidentally serialise everything.
+    expect(harness.maxHeavy()).toBe(HEAVY_STAGE_LIMIT);
+  });
+
+  it("never runs more than four aggregate test workers", async () => {
+    const { harness } = await runFakePlan();
+    expect(harness.maxWorkers()).toBeLessThanOrEqual(TEST_WORKER_LIMIT);
+    // 2 main + 2 DOM run together; the lifecycle chain then runs alone.
+    expect(harness.maxWorkers()).toBe(TEST_WORKER_LIMIT);
+  });
+
+  it("starts no dist-inspecting test before the build and chart check succeed", async () => {
+    const { harness } = await runFakePlan();
+    const position = (event: string): number => harness.events.indexOf(event);
+    expect(position("start:build")).toBeGreaterThan(-1);
+    expect(position("start:chart-chunk")).toBeGreaterThan(position("end:build"));
+    expect(position("start:test")).toBeGreaterThan(position("end:build"));
+    expect(position("start:test:dom")).toBeGreaterThan(position("end:build"));
+    expect(position("start:test")).toBeGreaterThan(position("end:chart-chunk"));
+    expect(position("start:test:dom")).toBeGreaterThan(position("end:chart-chunk"));
+  });
+
+  it("runs lifecycle and quarantine after the main/DOM pair, one process at a time", async () => {
+    const { harness } = await runFakePlan();
+    const position = (event: string): number => harness.events.indexOf(event);
+    for (const lifecycle of [
+      "test:shutdown",
+      "test:startup-rollback",
+      "test:lifecycle-integration",
+      "test:quarantine",
+    ]) {
+      expect(position(`start:${lifecycle}`)).toBeGreaterThan(position("end:test"));
+      expect(position(`start:${lifecycle}`)).toBeGreaterThan(position("end:test:dom"));
+    }
+    expect(position("start:test:startup-rollback")).toBeGreaterThan(position("end:test:shutdown"));
+    expect(position("start:test:lifecycle-integration")).toBeGreaterThan(
+      position("end:test:startup-rollback"),
+    );
+    expect(position("start:test:quarantine")).toBeGreaterThan(
+      position("end:test:lifecycle-integration"),
+    );
+  });
+});
+
+describe("the coordinator fails closed", () => {
+  it("fails the run when any child fails, without discarding its exit code", async () => {
+    const { report } = await runFakePlan({ lint: { exitCode: 3 } });
+    const lint = report.results.find((result) => result.name === "lint");
+    expect(lint?.status).toBe("failed");
+    expect(lint?.exitCode).toBe(3);
+    expect(report.ok).toBe(false);
+    expect(report.blocked.map((stage) => stage.name)).toContain("test");
+  });
+
+  it("records both failures when concurrent test children fail", async () => {
+    const { report } = await runFakePlan({
+      test: { exitCode: 1 },
+      "test:dom": { exitCode: 2 },
+    });
+    const failed = report.results
+      .filter((result) => result.status === "failed")
+      .map((result) => [result.name, result.exitCode]);
+    expect(failed).toEqual(
+      expect.arrayContaining([
+        ["test", 1],
+        ["test:dom", 2],
+      ]),
+    );
+    expect(report.ok).toBe(false);
+  });
+
+  it("does not start a stage whose prerequisite failed", async () => {
+    const { harness, report } = await runFakePlan({
+      typecheck: { exitCode: 1 },
+      lint: { delayMs: 30 },
+    });
+    expect(harness.started()).not.toContain("build");
+    expect(harness.started()).not.toContain("test");
+    expect(harness.started()).not.toContain("test:dom");
+    expect(report.ok).toBe(false);
+  });
+
+  it("fails a test stage that exits 0 without a Bun summary", async () => {
+    const { report } = await runFakePlan({ test: { summary: null } });
+    const stage = report.results.find((result) => result.name === "test");
+    expect(stage?.status).toBe("failed");
+    expect(stage?.reason).toContain("summary");
+    expect(report.ok).toBe(false);
+  });
+
+  it("fails a test stage that discovers zero files", async () => {
+    const { report } = await runFakePlan({
+      test: { summary: " 0 pass\n 0 fail\nRan 0 tests across 0 files. [0.00ms]\n" },
+    });
+    const stage = report.results.find((result) => result.name === "test");
+    expect(stage?.status).toBe("failed");
+    expect(stage?.summary?.files).toBe(0);
+    expect(stage?.reason).toContain("zero");
+  });
+
+  it("fails a test stage whose summary reports failures even when it exits 0", async () => {
+    const { report } = await runFakePlan({
+      test: { summary: " 2 pass\n 1 fail\nRan 3 tests across 2 files. [1.00ms]\n" },
+    });
+    const stage = report.results.find((result) => result.name === "test");
+    expect(stage?.status).toBe("failed");
+    expect(stage?.summary?.fail).toBe(1);
+  });
+
+  it("fails a child killed by a signal", async () => {
+    const { report } = await runFakePlan({
+      "test:shutdown": { exitCode: null, signal: "SIGKILL" },
+    });
+    const stage = report.results.find((result) => result.name === "test:shutdown");
+    expect(stage?.status).toBe("failed");
+    expect(stage?.signal).toBe("SIGKILL");
+  });
+
+  it("fails when a child's logs are missing", async () => {
+    const { report } = await runFakePlan({ "test:locations": { writeLogs: false } });
+    const stage = report.results.find((result) => result.name === "test:locations");
+    expect(stage?.status).toBe("failed");
+    expect(stage?.reason).toContain("log");
+  });
+
+  it("terminates running children on cancellation and awaits them", async () => {
+    const controller = new AbortController();
+    const harness = createFakeHarness();
+    const plan = runVerifyPlan({
+      stages: DEFAULT_STAGES,
+      startChild: harness.startChild,
+      logDir: makeLogDir(),
+      signal: controller.signal,
+    });
+    // The first batch starts synchronously before the plan's first await.
+    controller.abort();
+    const report = await plan;
+
+    expect(report.cancelled).toBe(true);
+    expect(report.ok).toBe(false);
+    expect(harness.terminated().length).toBeGreaterThan(0);
+    for (const name of harness.terminated()) expect(harness.started()).toContain(name);
+    // Nothing new starts after the abort.
+    expect(harness.started()).not.toContain("build");
+    expect(harness.started()).not.toContain("test");
+  });
+});
+
 describe("verify runs the suites the way CI must", () => {
   it("uses the scoped test script, never bare `bun test`", async () => {
     const pkg = await readPackageJson();
-    const steps = (pkg.scripts.verify ?? "").split("&&").map((s) => s.trim());
+    const steps = (pkg.scripts["verify:serial"] ?? "").split("&&").map((s) => s.trim());
     // Matched as a whole command, so `bun run test:locations` cannot satisfy a
     // demand for `bun run test`, and `bun test` cannot satisfy `bun run test`.
     expect(steps).not.toContain("bun test");
     expect(steps).toContain("bun run test");
+    for (const stage of DEFAULT_STAGES) {
+      expect(stage.argv.join(" ")).not.toBe("bun test");
+    }
   });
 
   it("builds before the suites, because the suites assert on the artifact", async () => {
     const pkg = await readPackageJson();
-    const steps = (pkg.scripts.verify ?? "").split("&&").map((s) => s.trim());
+    const steps = (pkg.scripts["verify:serial"] ?? "").split("&&").map((s) => s.trim());
     expect(steps.indexOf("bun run build")).toBeLessThan(steps.indexOf("bun run test"));
   });
 
@@ -349,7 +690,7 @@ describe("verify runs the suites the way CI must", () => {
     // Ordering matters: the policy check is cheap, and a misplaced test file
     // should fail before the multi-minute suites run.
     const pkg = await readPackageJson();
-    const steps = (pkg.scripts.verify ?? "").split("&&").map((s) => s.trim());
+    const steps = (pkg.scripts["verify:serial"] ?? "").split("&&").map((s) => s.trim());
     expect(steps.indexOf("bun run test:locations")).toBeLessThan(steps.indexOf("bun run test"));
   });
 

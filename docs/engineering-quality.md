@@ -110,9 +110,12 @@ is the defect this section exists to prevent.
 
 The `verify` job in `.github/workflows/tests.yml` runs, in order: typecheck, lint,
 format check, the test-location policy, **build**, the unit/integration suite, the
-three isolated lifecycle suites, and the DOM suite. That is the same sequence
-`bun run verify` runs locally, and the two are kept in step deliberately: a local
-gate that runs less than CI hides exactly the regressions CI exists to catch.
+three isolated lifecycle suites, and the DOM suite. Locally, `bun run verify` runs the
+bounded coordinator (`scripts/run-verify.ts`) over the same mandatory checks - it
+overlaps independent stages under a resource budget (max 2 heavyweight groups,
+max 4 aggregate test workers) while preserving every child's exit code and log.
+CI and local keep the same gate set deliberately: a local gate that runs less than
+CI hides exactly the regressions CI exists to catch.
 
 The three lifecycle suites (`test:shutdown`, `test:startup-rollback`,
 `test:lifecycle-integration`) each close the process-wide database singleton, so

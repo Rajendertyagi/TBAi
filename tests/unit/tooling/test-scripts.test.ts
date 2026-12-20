@@ -1,6 +1,8 @@
 /**
- * The `:parallel` scripts are opt-in parallel forms of the sequential suites;
- * the sequential scripts stay the fallback that `verify` runs.
+ * The `:parallel` scripts are opt-in parallel forms of the sequential suites.
+ * `bun run verify` runs the bounded coordinator (scripts/run-verify.ts), which
+ * invokes the parallel forms; the sequential scripts remain the fallback
+ * (`verify:serial`).
  *
  * Each pair MUST scope the same suite - same roots, same exclusions, same
  * preload, same timeout. If a sequential script gains an exclusion or a root

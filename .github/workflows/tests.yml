@@ -57,6 +57,12 @@ env:
   # local runtime evidence was gathered against - never a floating `latest`.
   # The application manifests pin `@opencode/client` 2.5.1 (root and web): the
   # client is the HTTP contract, the server is the separately installed runtime.
+  # Verified 2026-12-20 against this pin: client 2.5.1 drives a 2.6.4 server
+  # through every endpoint TBAi uses - session create (caller-supplied id and
+  # model), get, switchModel (including a variant), model default and agent
+  # list - and a missing session still yields an observed 404. The two pins are
+  # compatible; a server bump that breaks a client call is the time to
+  # reconsider, not before.
   #
   # The npm package ships the prebuilt Windows binary; there are no GitHub
   # release assets for the 2.x tags, and `opencode-ai` on npm is the unrelated

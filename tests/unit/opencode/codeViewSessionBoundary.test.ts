@@ -30,6 +30,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { conversationService } from "@/services/storage";
+import { installManagedTarget } from "@/services/opencode/connectionState.ts";
 import { OpenCodeError } from "@/services/opencode/errors.ts";
 import { REPO_ROOT } from "../../helpers/repo-root";
 import * as realOpenCodeClient from "@/services/opencode/client.ts";
@@ -171,6 +172,12 @@ beforeEach(() => {
   serverDefault = SERVER_DEFAULT;
   created = [];
   switched = [];
+  // A managed target is pre-installed so service resolution never starts a real
+  // OpenCode child. The client is replaced above, so nothing here would talk to
+  // one; without this the route spawned the machine's installed binary, and the
+  // file depended on that binary's startup time (which bun's default 5s test
+  // timeout does not cover - `bun run test` passes --timeout=30000).
+  installManagedTarget({ baseUrl: "http://127.0.0.1:1", password: "code-view-boundary" });
 });
 
 afterEach(() => mock.restore());

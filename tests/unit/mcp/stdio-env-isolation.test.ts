@@ -8,6 +8,9 @@
  * 4. Secrets printed to stderr are redacted before being logged as diagnostics.
  */
 import { describe, it, expect } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildTransport, redactStderr } from "@/services/mcp/transport.ts";
 import { Client } from "@modelcontextprotocol/client";
 import type { McpServerConfig } from "@/services/mcp/types.ts";
@@ -27,6 +30,23 @@ function config(partial: Partial<McpServerConfig>): McpServerConfig {
     updatedAt: 0,
     ...partial,
   };
+}
+
+/**
+ * Poll `read` until it yields a value or the deadline passes.
+ *
+ * This is a condition wait, not a sleep: the caller proceeds the moment the
+ * observable state it needs actually exists, and a slow machine only makes it
+ * wait longer instead of failing.
+ */
+async function waitFor<T>(read: () => T | undefined, timeoutMs = 10000): Promise<T | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (Date.now() >= deadline) return undefined;
+    await Bun.sleep(10);
+  }
 }
 
 describe("F2 — Stdio environment isolation (real child process)", () => {
@@ -209,23 +229,41 @@ describe("F2 — Stdio environment isolation (real child process)", () => {
     const cutoff = logger.lastSeq;
     const serverName = "test-incremental-diagnostics";
 
+    // The child and the test take turns through a handshake directory instead
+    // of sleeping for a fixed time. A fixed window raced the child's startup
+    // under parallel load: the first stderr chunk had simply not arrived yet at
+    // the check, so nothing was observed. Here each step is observed before the
+    // next is allowed, which also guarantees the two chunks are separate
+    // writes (a real pipe is free to coalesce anything written back to back).
+    const handshakeDir = mkdtempSync(join(tmpdir(), "tbai-stdio-env-isolation-"));
+    const RELEASE_CHUNK2 = "release-chunk2";
+    const RELEASE_EXIT = "release-exit";
+
     // Script that:
     // 1. Emits a normal startup diagnostic line
     // 2. Emits an oversized chunk (> 4096 bytes) with NO newline to trigger discard mode
-    // 3. Waits 100ms
-    // 4. Emits remainder of the discarded line with a newline, followed by a subsequent safe line
-    // 5. Sleeps to stay alive so we prove incremental logging occurs before process exit
+    // 3. Waits for the test to observe that, then emits the remainder of the
+    //    discarded line with a newline, followed by a subsequent safe line
+    // 4. Waits for the test to observe those too, keeping the process alive so
+    //    the logs are provably incremental and not an end-of-process flush
     const chunk1 = "X".repeat(5000);
     const chunk2 =
       "more-oversized-garbageBearer secret-overflow-token==\nSUBSEQUENT_HEALTHY_LOG_LINE\n";
     const script = `
+      const dir = ${JSON.stringify(handshakeDir)};
+      const waitForRelease = async (name) => {
+        while (!(await Bun.file(dir + "/" + name).exists())) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
+
       console.error("INITIAL_STARTUP_LINE_OK");
       // Chunk 1: exceeds 4096 bytes without newline -> enters discardingLine
       process.stderr.write(${JSON.stringify(chunk1)});
-      await new Promise((r) => setTimeout(r, 100));
+      await waitForRelease(${JSON.stringify(RELEASE_CHUNK2)});
       // Chunk 2: remainder of discarded line + newline + next safe line
       process.stderr.write(${JSON.stringify(chunk2)});
-      await new Promise((r) => setTimeout(r, 2000));
+      await waitForRelease(${JSON.stringify(RELEASE_EXIT)});
       process.exit(0);
     `;
 
@@ -239,43 +277,57 @@ describe("F2 — Stdio environment isolation (real child process)", () => {
 
     const client = new Client({ name: "test-inc-client", version: "1.0.0" });
     const connectPromise = client.connect(transport).catch(() => {});
+    const stderrLogs = () =>
+      logger
+        .getRecentEntries(cutoff)
+        .filter((e) => e.event === "mcp.stdio_stderr" && e.mcpServer === serverName);
+    const findLog = (text: string) => stderrLogs().find((l) => (l.output as string).includes(text));
 
-    // Check after 800ms — process is still alive (it sleeps for 2000ms)
-    await new Promise((r) => setTimeout(r, 800));
-
-    const earlyLogs = logger
-      .getRecentEntries(cutoff)
-      .filter((e) => e.event === "mcp.stdio_stderr" && e.mcpServer === serverName);
-
-    // Proves lines were emitted INCREMENTALLY while process was still sleeping
-    const initialLog = earlyLogs.find((l) =>
-      (l.output as string).includes("INITIAL_STARTUP_LINE_OK"),
-    );
-    expect(initialLog).toBeDefined();
-
-    // Proves oversized line was discarded safely
-    const discardNotice = earlyLogs.find((l) =>
-      (l.output as string).includes("[discarded oversized stderr line]"),
-    );
-    expect(discardNotice).toBeDefined();
-
-    // Proves sensitive overflow text in discarded line never leaked
-    for (const log of earlyLogs) {
-      expect((log.output as string).includes("secret-overflow-token")).toBe(false);
-      expect((log.output as string).includes("more-oversized-garbage")).toBe(false);
-    }
-
-    // Proves subsequent safe line AFTER the newline was captured cleanly across the chunk boundary
-    const subsequentLog = earlyLogs.find((l) =>
-      (l.output as string).includes("SUBSEQUENT_HEALTHY_LOG_LINE"),
-    );
-    expect(subsequentLog).toBeDefined();
-
-    await connectPromise;
     try {
-      await client.close();
-    } catch {
-      /* ignore */
+      // Proves lines were emitted INCREMENTALLY while the process was still
+      // running: it cannot exit before RELEASE_EXIT, which the test only
+      // creates after every assertion below has been made.
+      const initialLog = await waitFor(() => findLog("INITIAL_STARTUP_LINE_OK"));
+      expect(initialLog).toBeDefined();
+
+      // Proves the oversized line entered discard mode before its newline arrived.
+      const discardNotice = await waitFor(() => findLog("[discarded oversized stderr line]"));
+      expect(discardNotice).toBeDefined();
+
+      // Chunk 2 has not been written yet (the child is blocked on the
+      // handshake), so no sensitive overflow text can have leaked.
+      for (const log of stderrLogs()) {
+        expect((log.output as string).includes("secret-overflow-token")).toBe(false);
+        expect((log.output as string).includes("more-oversized-garbage")).toBe(false);
+      }
+
+      writeFileSync(join(handshakeDir, RELEASE_CHUNK2), "");
+
+      // Proves the subsequent safe line AFTER the newline was captured cleanly
+      // across the chunk boundary, i.e. the state machine resumed.
+      const subsequentLog = await waitFor(() => findLog("SUBSEQUENT_HEALTHY_LOG_LINE"));
+      expect(subsequentLog).toBeDefined();
+
+      for (const log of stderrLogs()) {
+        expect((log.output as string).includes("secret-overflow-token")).toBe(false);
+        expect((log.output as string).includes("more-oversized-garbage")).toBe(false);
+      }
+    } finally {
+      // Never leave the child waiting on a handshake that will not be sent.
+      for (const release of [RELEASE_CHUNK2, RELEASE_EXIT]) {
+        try {
+          writeFileSync(join(handshakeDir, release), "");
+        } catch {
+          /* directory already gone */
+        }
+      }
+      await connectPromise;
+      try {
+        await client.close();
+      } catch {
+        /* ignore */
+      }
+      rmSync(handshakeDir, { recursive: true, force: true });
     }
   }, 30000);
 });
