@@ -50,6 +50,9 @@ export function ArtifactConsoleDrawer({
   compiling?: boolean;
 }) {
   const hasEntries = log.entries.length > 0;
+  // A compile failure or an in-flight compile already explains the empty
+  // drawer; "No console output yet." beside it would contradict that notice.
+  const showEmpty = !hasEntries && !compileError && !compiling;
   return (
     <section
       data-testid="artifact-console"
@@ -129,9 +132,14 @@ export function ArtifactConsoleDrawer({
             </li>
           ))}
         </ol>
-      ) : (
-        <p className="px-3 pb-2 text-2xs text-muted-foreground">{copy.artifactConsoleEmpty}</p>
-      )}
+      ) : showEmpty ? (
+        <p
+          data-testid="artifact-console-empty"
+          className="px-3 pb-2 text-2xs text-muted-foreground"
+        >
+          {copy.artifactConsoleEmpty}
+        </p>
+      ) : null}
     </section>
   );
 }

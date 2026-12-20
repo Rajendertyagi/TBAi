@@ -417,7 +417,7 @@ export async function waitForServer(options: {
  * The two gates are deliberately redundant — the rebuild is the convenience, the
  * stamp check is the guarantee.
  */
-function ensureFreshWebBuild(): boolean {
+async function ensureFreshWebBuild(): Promise<boolean> {
   if (process.env.TBAI_E2E_SKIP_BUILD === "1") {
     const freshness = assessWebBuild(WEB_ROOT, WEB_DIST);
     console.log(`[e2e] TBAI_E2E_SKIP_BUILD=1 — ${describeBuildFreshness(freshness)}`);
@@ -427,7 +427,7 @@ function ensureFreshWebBuild(): boolean {
   }
 
   console.log("[e2e] building the web bundle the suite will serve…");
-  if (!buildWebAndStamp(runWebBuild, (message) => console.log(`[e2e] ${message}`))) {
+  if (!(await buildWebAndStamp(runWebBuild, (message) => console.log(`[e2e] ${message}`)))) {
     console.error(
       "[e2e] build FAILED — refusing to run E2E against a stale or unstamped bundle. " +
         "Fix the build and re-run.",
@@ -478,7 +478,7 @@ async function main(): Promise<number> {
     );
   }
 
-  if (!ensureFreshWebBuild()) return 1;
+  if (!(await ensureFreshWebBuild())) return 1;
 
   console.log(
     `[e2e] ${files.length} spec file(s), project=${args.project}, live=${runLive}` +

@@ -278,16 +278,90 @@ describe("tailwind browser runtime resolution", () => {
 });
 
 describe("build wiring", () => {
-  it("runs the pre-build from build and from dev", async () => {
+  it("runs the pre-build from build:web, dev and dev:shell, and never twice in build", async () => {
     const pkg = (await Bun.file(path.join(REPO_ROOT, "package.json")).json()) as {
       scripts: Record<string, string>;
     };
     expect(pkg.scripts["build:preview-libs"]).toBe("bun scripts/build-preview-libs.ts");
-    expect(pkg.scripts.build).toContain("bun run build:preview-libs");
+    expect(pkg.scripts["build:web"]).toBe("bun scripts/build-web.ts");
+    // build:web now owns the preview-libs step (it has to run after the SPA
+    // build, which empties dist/web), so `build` must not repeat it.
+    expect(pkg.scripts.build).toBe("bun run build:backend && bun run build:web");
     expect(pkg.scripts.dev).toContain("bun run build:preview-libs");
-    // The SPA build empties dist/web, so preview-libs must come after it.
-    expect(pkg.scripts.build.indexOf("build:web")).toBeLessThan(
-      pkg.scripts.build.indexOf("build:preview-libs"),
+    // The desktop dev shell serves dist/web without rebuilding its SPA half,
+    // so it must at least rebuild the preview libraries it serves.
+    expect(pkg.scripts["dev:shell"]).toStartWith("bun run build:preview-libs && ");
+  });
+
+  it("build:web's preview step IS the preview-libs build, ordered after the SPA build and before the stamp", async () => {
+    const { buildWebAndStamp, defaultPreviewLibsBuild } = await import(
+      "../../../scripts/build-web.ts"
     );
+    // Identity, not a reimplementation: build:web runs exactly this build.
+    expect(defaultPreviewLibsBuild).toBe(buildPreviewLibs);
+
+    // Executed, not read: order and the stamp are observable effects.
+    const root = tempDir("tbai-build-web-");
+    const webRoot = tempDir("tbai-build-web-src-");
+    const webDist = path.join(root, "web");
+    fs.mkdirSync(webDist, { recursive: true });
+    const order: string[] = [];
+    const ok = await buildWebAndStamp(
+      () => {
+        order.push("web");
+        return 0;
+      },
+      () => {},
+      {
+        webRoot,
+        webDist,
+        buildPreviewLibs: async () => {
+          order.push("preview-libs");
+        },
+      },
+    );
+    expect(ok).toBe(true);
+    expect(order).toEqual(["web", "preview-libs"]);
+    expect(fs.existsSync(path.join(root, "web-build-stamp.json"))).toBe(true);
+  });
+
+  it("runs no preview step after a failed SPA build, and stamps nothing when the preview step fails", async () => {
+    const { buildWebAndStamp } = await import("../../../scripts/build-web.ts");
+    const root = tempDir("tbai-build-web-fail-");
+    const webRoot = tempDir("tbai-build-web-fail-src-");
+    const webDist = path.join(root, "web");
+    fs.mkdirSync(webDist, { recursive: true });
+    const stamp = path.join(root, "web-build-stamp.json");
+
+    const ranAfterFailedWebBuild: string[] = [];
+    const failedWeb = await buildWebAndStamp(
+      () => 1,
+      () => {},
+      {
+        webRoot,
+        webDist,
+        buildPreviewLibs: async () => {
+          ranAfterFailedWebBuild.push("preview-libs");
+        },
+      },
+    );
+    expect(failedWeb).toBe(false);
+    expect(ranAfterFailedWebBuild).toEqual([]);
+    expect(fs.existsSync(stamp)).toBe(false);
+
+    const failedPreview = await buildWebAndStamp(
+      () => 0,
+      () => {},
+      {
+        webRoot,
+        webDist,
+        buildPreviewLibs: async () => {
+          throw new Error("preview bundle failed");
+        },
+      },
+    );
+    expect(failedPreview).toBe(false);
+    // A bundle without its preview libraries must never look trusted.
+    expect(fs.existsSync(stamp)).toBe(false);
   });
 });

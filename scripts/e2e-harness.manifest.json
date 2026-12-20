@@ -22,7 +22,7 @@
     },
     {
       "path": "scripts/run-e2e.ts",
-      "sha256": "2469ef30a34be26220d42636805c8a426cf1ecee1187186a0d03b07345658998"
+      "sha256": "dc0c97a5870e43a3b8d320c1bf01357e0fa8e4ea16b99c5751823ec4cca8ab85"
     },
     {
       "path": "web/playwright.json-reporter.config.ts",

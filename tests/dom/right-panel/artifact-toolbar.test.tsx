@@ -18,6 +18,7 @@ import {
   type ArtifactTabRecord,
 } from "@web/features/right-panel/state/rightPanelStore";
 import { rightPanelConfig } from "@web/features/right-panel/config";
+import { resetPreviewLibsManifestForTests } from "@web/features/right-panel/artifact/previewRuntime";
 
 // The Mermaid engine is faked (as in the renderer-registry suite): these tests
 // prove the toolbar's target element, not the diagram engine.
@@ -49,6 +50,7 @@ afterEach(() => {
     entry.container.remove();
   }
   while (restores.length > 0) restores.pop()!();
+  resetPreviewLibsManifestForTests();
 });
 
 async function waitFor(predicate: () => boolean, budgetMs = 15000): Promise<boolean> {
@@ -255,6 +257,59 @@ describe("toolbar actions", () => {
     await flush();
     expect(openedUrl).toBe("blob:artifact-window");
     expect(fakeWindow.opener).toBeNull();
+  }, 60000);
+
+  it("opens Tailwind-bearing HTML with its Tailwind runtime, not the raw source", async () => {
+    const manifest = {
+      version: 1,
+      modules: { react: "react-abc.js" },
+      globals: { "@tailwindcss/browser": "tailwindcss-browser-jkl.js" },
+      files: ["react-abc.js", "tailwindcss-browser-jkl.js"],
+    };
+    stub(
+      globalThis,
+      "fetch",
+      (async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify(manifest), { status: 200 })) as typeof fetch,
+    );
+    const opened: Array<{ opener: WindowProxy | null }> = [];
+    stub(window, "open", (() => {
+      const fakeWindow = { opener: {} as WindowProxy | null };
+      opened.push(fakeWindow);
+      return fakeWindow as Window;
+    }) as typeof window.open);
+    const blobs: Blob[] = [];
+    stub(URL, "createObjectURL", (blob: Blob | MediaSource) => {
+      blobs.push(blob as Blob);
+      return "blob:tailwind-window";
+    });
+    stub(URL, "revokeObjectURL", () => {});
+
+    const source = '<div class="flex items-center gap-2 p-4">styled</div>';
+    const { container } = await renderArtifact({
+      status: "ok",
+      kind: "html",
+      language: "html",
+      source,
+    });
+    const srcdoc = () =>
+      container
+        .querySelector<HTMLIFrameElement>('[data-testid="artifact-sandbox-iframe"]')
+        ?.getAttribute("srcdoc") ?? "";
+    // The Tailwind runtime is injected once the manifest arrives.
+    expect(await waitFor(() => srcdoc().includes("tailwindcss-browser-jkl.js"))).toBe(true);
+    expect(await waitFor(() => action(container, "window")?.disabled === false)).toBe(true);
+    click(container, '[data-testid="artifact-action-window"]');
+    await flush();
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.opener).toBeNull();
+    expect(blobs).toHaveLength(1);
+    const documentText = await blobs[0]!.text();
+    // The assembled document, not the raw source: it is what carries Tailwind.
+    expect(documentText).toBe(srcdoc());
+    expect(documentText).toContain("tailwindcss-browser-jkl.js");
+    expect(documentText).toContain(source);
   }, 60000);
 
   it("asks the shared preview pane for fullscreen (HTML sandbox inside it)", async () => {

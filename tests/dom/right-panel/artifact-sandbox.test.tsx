@@ -424,8 +424,11 @@ describe("console/error bridge", () => {
     expect(await waitFor(() => iframeOf(container) !== null)).toBe(true);
     const iframe = iframeOf(container)!;
     click(container, '[data-testid="artifact-action-console"]');
+    // Nothing has been logged yet, so the drawer says exactly that.
+    expect(container.querySelector('[data-testid="artifact-console-empty"]')).not.toBeNull();
     const token = tokenOf(container)!;
     post(container, { token, type: "console", payload: { level: "warn", text: "kept" } });
+    expect(container.querySelector('[data-testid="artifact-console-empty"]')).toBeNull();
 
     click(container, '[data-testid="artifact-view-toggle"] [data-view="code"]');
     // The iframe is hidden with the preview, not unmounted...

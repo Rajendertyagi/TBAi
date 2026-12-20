@@ -27,6 +27,10 @@
  *
  * Usage:
  *   bun scripts/verify-compiled-transpile.ts
+ *   TBAI_SERVER_BINARY=dist/tbai-server-aot.exe bun scripts/verify-compiled-transpile.ts
+ *
+ * `TBAI_SERVER_BINARY` tests an already-built executable (resolved against the
+ * cwd) instead of rebuilding `dist/tbai-server`; the default is unchanged.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -39,7 +43,16 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const SERVER_ENTRY = path.join(REPO_ROOT, "src", "index.ts");
 /** Same output `bun run build:backend` produces; Bun appends `.exe` on Windows. */
 const SERVER_OUTFILE = path.join(REPO_ROOT, "dist", "tbai-server");
-const SERVER_BINARY = process.platform === "win32" ? `${SERVER_OUTFILE}.exe` : SERVER_OUTFILE;
+/**
+ * The binary under test. `TBAI_SERVER_BINARY` points the smoke at an
+ * already-built executable (for example an AOT variant) and skips the build;
+ * without it the script builds and tests the standard `dist/tbai-server`.
+ */
+const SERVER_BINARY = process.env.TBAI_SERVER_BINARY
+  ? path.resolve(process.env.TBAI_SERVER_BINARY)
+  : process.platform === "win32"
+    ? `${SERVER_OUTFILE}.exe`
+    : SERVER_OUTFILE;
 
 const BUILD_TIMEOUT_MS = 10 * 60 * 1000;
 const READY_TIMEOUT_MS = 60_000;
@@ -186,8 +199,12 @@ async function main(): Promise<number> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "tbai-compiled-transpile-"));
   let child: ChildProcess | null = null;
   try {
-    log(`building ${path.relative(REPO_ROOT, SERVER_BINARY)}`);
-    buildBackend();
+    if (process.env.TBAI_SERVER_BINARY) {
+      log(`using prebuilt ${path.relative(REPO_ROOT, SERVER_BINARY)} (TBAI_SERVER_BINARY)`);
+    } else {
+      log(`building ${path.relative(REPO_ROOT, SERVER_BINARY)}`);
+      buildBackend();
+    }
 
     child = startServer(port, dataDir);
     const serverLog: string[] = [];

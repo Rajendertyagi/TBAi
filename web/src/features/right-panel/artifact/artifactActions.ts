@@ -19,10 +19,13 @@
  *   For TSX/JSX the document is the ASSEMBLED harness (import map, Tailwind,
  *   bootstrap), never the raw TSX: a blob window is a top-level page, so it
  *   loads the absolute preview-lib URLs and is not the parent's CSP-bound
- *   srcdoc. Without an assembled harness the action reports `false` (the
- *   caller disables it with a reason) - it never falls back to plain text.
- *   The URL lives for {@link ARTIFACT_EXTERNAL_URL_TTL_MS} so the new window
- *   can load it, then revokes itself.
+ *   srcdoc. Tailwind-bearing HTML opens the same assembled srcdoc, because
+ *   that is the document carrying the Tailwind runtime; plain HTML/SVG open
+ *   their exact source. Without an assembled document a React artifact
+ *   reports `false` (the caller disables it with a reason) - it never falls
+ *   back to plain text. The URL lives for
+ *   {@link ARTIFACT_EXTERNAL_URL_TTL_MS} so the new window can load it, then
+ *   revokes itself.
  */
 
 import type { ArtifactKind } from "../state/artifactSource";
@@ -100,9 +103,12 @@ function openBlobWindow(documentText: string, mimeType: string): boolean {
 /**
  * Open the artifact in a separate browser window through a blob URL.
  *
- * @param source The exact resolved source (used for HTML/SVG).
+ * @param source The exact resolved source, opened as-is when no assembled
+ *   document exists (HTML/SVG).
  * @param kind The artifact kind (decides what is standalone).
- * @param assembledHarness TSX/JSX only: the compiled harness HTML.
+ * @param assembledDocument The assembled document to open INSTEAD of the raw
+ *   source when one exists: the compiled harness for TSX/JSX, or the
+ *   Tailwind-injected sandbox document for HTML that uses Tailwind utilities.
  * @returns False when the kind is not a standalone document, a React
  *   artifact has no compiled harness yet, or the window was blocked; the
  *   caller surfaces that instead of pretending it opened.
@@ -110,14 +116,14 @@ function openBlobWindow(documentText: string, mimeType: string): boolean {
 export function openArtifactInExternalWindow(
   source: string,
   kind: ArtifactKind,
-  assembledHarness?: string | null,
+  assembledDocument?: string | null,
 ): boolean {
   if (isTsxArtifactKind(kind)) {
     // Never raw TSX text: a React artifact opens as its assembled document.
-    return assembledHarness ? openBlobWindow(assembledHarness, HARNESS_MIME_TYPE) : false;
+    return assembledDocument ? openBlobWindow(assembledDocument, HARNESS_MIME_TYPE) : false;
   }
   if (!isSandboxedArtifactKind(kind)) return false;
-  return openBlobWindow(source, SOURCE_MIME_TYPE[kind]);
+  return openBlobWindow(assembledDocument ?? source, SOURCE_MIME_TYPE[kind]);
 }
 
 /** Put `element` into fullscreen; false when the API is absent or refused. */

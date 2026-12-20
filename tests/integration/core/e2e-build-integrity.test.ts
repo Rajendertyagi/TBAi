@@ -362,10 +362,11 @@ describe("buildWebAndStamp — a failed build can never leave a trusted artifact
     const webRoot = makeFakeWebRoot();
     const webDist = makeFakeDist();
     // No real build is needed: this test isolates orchestration and stamp order.
-    const ok = buildWebAndStamp(
+    // The preview-libs step is injected because it is orchestration here too.
+    const ok = await buildWebAndStamp(
       () => 0,
       () => undefined,
-      { webRoot, webDist },
+      { webRoot, webDist, buildPreviewLibs: async () => undefined },
     );
     expect(ok).toBe(true);
     expect(readBuildStamp(webDist)).not.toBeNull();
@@ -380,10 +381,10 @@ describe("buildWebAndStamp — a failed build can never leave a trusted artifact
     const stampBefore = readBuildStamp(webDist);
     expect(stampBefore).not.toBeNull(); // precondition: a trusted artifact exists
 
-    const ok = buildWebAndStamp(
+    const ok = await buildWebAndStamp(
       () => 1,
       () => undefined,
-      { webRoot, webDist },
+      { webRoot, webDist, buildPreviewLibs: async () => undefined },
     );
     expect(ok).toBe(false);
     // The old bundle is still physically present — that is exactly why existence
@@ -398,12 +399,12 @@ describe("buildWebAndStamp — a failed build can never leave a trusted artifact
     const webRoot = makeFakeWebRoot();
     const webDist = makeFakeDist();
     writeBuildStamp(webDist, hashWebSource(webRoot), "test: initial successful artifact");
-    const ok = buildWebAndStamp(
+    const ok = await buildWebAndStamp(
       () => {
         throw new Error("tsc exited with diagnostics");
       },
       () => undefined,
-      { webRoot, webDist },
+      { webRoot, webDist, buildPreviewLibs: async () => undefined },
     );
     expect(ok).toBe(false);
     expect(readBuildStamp(webDist)).toBeNull();
@@ -413,10 +414,10 @@ describe("buildWebAndStamp — a failed build can never leave a trusted artifact
     const { buildWebAndStamp } = await import("../../../scripts/build-web.ts");
     const webRoot = makeFakeWebRoot();
     const webDist = makeFakeDist();
-    buildWebAndStamp(
+    await buildWebAndStamp(
       () => 0,
       () => undefined,
-      { webRoot, webDist },
+      { webRoot, webDist, buildPreviewLibs: async () => undefined },
     );
     expect(assessWebBuild(webRoot, webDist).status).toBe("current");
   });

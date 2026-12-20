@@ -24,10 +24,21 @@
  * stamp has to be checked by whoever serves it. Keeping that in one place means
  * `bun run build:web` (a developer at a terminal) and `bun run test:e2e` produce
  * byte-identical provenance, instead of two code paths that can drift.
+ *
+ * ## Why preview-libs is part of this build
+ *
+ * The SPA build empties `dist/web` (Vite `emptyOutDir`), and preview-libs lives
+ * inside it (`dist/web/preview-libs`). A separate preview-libs step AFTER the
+ * SPA build therefore had to be remembered by every caller - and `dev:shell`
+ * never ran it at all, so the artifact sandbox lost its libraries whenever the
+ * shell was the one serving the bundle. This script rebuilds preview-libs at
+ * the end of a successful build, before the stamp, so "stamped" keeps meaning
+ * "the whole served artifact is current".
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildPreviewLibs } from "./build-preview-libs";
 import { clearBuildStamp, hashWebSource, writeBuildStamp } from "./web-build-provenance";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,28 +53,39 @@ export interface BuildWebAndStampOptions {
   readonly webRoot?: string;
   readonly webDist?: string;
   readonly buildLabel?: string;
+  /** Preview-libs step; defaults to {@link defaultPreviewLibsBuild}. Test seam. */
+  readonly buildPreviewLibs?: () => Promise<unknown>;
 }
 
 /**
- * Build the web bundle and stamp it on success.
+ * The preview-libs step this build runs by default.
+ *
+ * Exported because it is wiring, not an implementation detail: a test asserts
+ * it IS the one preview-libs build, so a reimplementation cannot drift from
+ * the libraries the sandbox actually serves.
+ */
+export const defaultPreviewLibsBuild = buildPreviewLibs;
+
+/**
+ * Build the web bundle, then preview-libs, and stamp only when both succeed.
  *
  * Exported with an injectable build function so the orchestration can be tested
  * by EXECUTING it — including the failure path — instead of asserting that two
  * lines of code appear in the right order. A test that reads the source proves
  * nothing about what happens when the build fails.
  *
- * @param build - Runs the actual build. Throwing or returning a non-zero code
- * both count as failure.
+ * @param build - Runs the actual SPA build. Throwing or returning a non-zero
+ *   code both count as failure.
  * @param onLog - Progress output; defaults to stderr.
- * @param options - Optional test-only target paths. Defaults to the repository's
- *   real web source and build-output directories.
- * @returns True when the build succeeded AND the stamp was written.
+ * @param options - Optional test-only target paths and the preview-libs seam.
+ *   Defaults to the repository's real web source and build-output directories.
+ * @returns True when both builds succeeded AND the stamp was written.
  */
-export function buildWebAndStamp(
+export async function buildWebAndStamp(
   build: () => number | undefined,
   onLog: (message: string) => void = (m) => process.stderr.write(`[build:web] ${m}\n`),
   options: BuildWebAndStampOptions = {},
-): boolean {
+): Promise<boolean> {
   const webRoot = options.webRoot ?? WEB_ROOT;
   const webDist = options.webDist ?? WEB_DIST;
   const buildLabel = options.buildLabel ?? BUILD_LABEL;
@@ -84,6 +106,16 @@ export function buildWebAndStamp(
     onLog(
       `build failed (exit ${code}); dist/web is left unstamped and will be refused by the E2E server`,
     );
+    return false;
+  }
+
+  // After the SPA build, which empties dist/web (preview-libs lives inside
+  // it), and before the stamp: a bundle without its preview libraries is not
+  // shippable.
+  try {
+    await (options.buildPreviewLibs ?? defaultPreviewLibsBuild)();
+  } catch (error) {
+    onLog(`preview-libs build failed: ${String(error)}; dist/web is left unstamped`);
     return false;
   }
 
@@ -115,6 +147,6 @@ export function runWebBuild(): number {
 }
 
 if (import.meta.main) {
-  const ok = buildWebAndStamp(runWebBuild);
+  const ok = await buildWebAndStamp(runWebBuild);
   process.exit(ok ? 0 : 1);
 }

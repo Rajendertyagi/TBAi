@@ -484,12 +484,16 @@ describe("React artifact sandbox", () => {
     expect(block.dataset.kind).toBe("syntax");
     expect(block.textContent).toContain("Unexpected token");
     expect(block.textContent).toContain("Line 3, column 7");
+    // The error already explains the empty drawer; the empty copy would
+    // contradict it.
+    expect(container.querySelector('[data-testid="artifact-console-empty"]')).toBeNull();
 
     await selectVersion(1);
     expect(await waitFor(() => transpileCalls.length === 2)).toBe(true);
     // Cleared for the new attempt; the drawer reports the compile instead.
     expect(container.querySelector('[data-testid="artifact-compile-error"]')).toBeNull();
     expect(container.querySelector('[data-testid="artifact-console-compiling"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="artifact-console-empty"]')).toBeNull();
   });
 
   it("creates the Blob URL inside the bootstrap, never in the parent", async () => {

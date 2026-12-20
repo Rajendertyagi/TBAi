@@ -25,7 +25,11 @@ import {
   openArtifactInExternalWindow,
   requestArtifactFullscreen,
 } from "../artifact/artifactActions";
-import { isSandboxedArtifactKind, isTsxArtifactKind } from "../artifact/artifactHarness";
+import {
+  isSandboxedArtifactKind,
+  isTsxArtifactKind,
+  tailwindBearingHtml,
+} from "../artifact/artifactHarness";
 import { useArtifactFixAction } from "../artifact/fixWithAi";
 import { ARTIFACT_SRCDOC_MAX_CHARS } from "../artifact/limits";
 import { describeArtifactCompileError } from "../artifact/previewRuntime";
@@ -277,9 +281,13 @@ export function ArtifactSurface({
   const canReload = sandbox.active && !sandbox.oversized;
   const canActOnSource = source !== null && kind !== null && !streaming;
   const isTsx = kind !== null && isTsxArtifactKind(kind);
-  // TSX/JSX opens the ASSEMBLED harness (the srcdoc), never raw TSX; HTML/SVG
-  // open their exact source as before.
-  const openWindowDocument = isTsx ? sandbox.srcdoc : source;
+  // TSX/JSX opens the ASSEMBLED harness (the srcdoc), never raw TSX. HTML that
+  // relies on Tailwind utilities opens its assembled srcdoc too: the raw source
+  // would drop the preview Tailwind runtime. Every other kind opens its exact
+  // source.
+  const opensAssembledDocument =
+    isTsx || (kind === "html" && source !== null && tailwindBearingHtml(source));
+  const openWindowDocument = opensAssembledDocument ? sandbox.srcdoc : source;
   const canOpenWindow =
     canActOnSource &&
     isSandboxedArtifactKind(kind) &&
@@ -312,7 +320,11 @@ export function ArtifactSurface({
   const onOpenWindow = () => {
     if (source === null || kind === null || openWindowDocument === null) return;
     setWindowBlocked(
-      !openArtifactInExternalWindow(source, kind, isTsx ? openWindowDocument : null),
+      !openArtifactInExternalWindow(
+        source,
+        kind,
+        opensAssembledDocument ? openWindowDocument : null,
+      ),
     );
   };
 
