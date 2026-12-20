@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "bun:test";
+﻿import { describe, expect, it, jest } from "bun:test";
 import {
   LazyCapabilityRegistry,
   SseStreamParser,
@@ -286,31 +286,45 @@ describe("B7 Audit — RULE 3: Reconnection behavior", () => {
   });
 
   it("immediately aborts during retry delay without hanging", async () => {
-    const controller = new AbortController();
-    let callCount = 0;
+    // Fake time, not wall time: the assertion is that the abort cancels the
+    // pending retry delay, which is a property of the timer bookkeeping, not
+    // of how fast the machine ran. A wall-clock bound here flakes under
+    // parallel worker load without ever detecting a real defect.
+    jest.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      let callCount = 0;
 
-    const fetchStream = async () => {
-      callCount++;
-      throw new Error("First failure");
-    };
+      const fetchStream = async () => {
+        callCount++;
+        throw new Error("First failure");
+      };
 
-    const startTime = Date.now();
-    const promise = consumeEventStreamWithReconnection(fetchStream, () => undefined, {
-      signal: controller.signal,
-      reconnectOptions: { maxAttempts: 5, initialDelayMs: 1000 }, // long delay
-      onReconnect: () => {
-        // Abort during delay!
-        setTimeout(() => controller.abort(), 20);
-      },
-    });
+      const promise = consumeEventStreamWithReconnection(fetchStream, () => undefined, {
+        signal: controller.signal,
+        reconnectOptions: { maxAttempts: 5, initialDelayMs: 1000 }, // long delay
+        onReconnect: () => {
+          // Abort during delay!
+          setTimeout(() => controller.abort(), 20);
+        },
+      });
 
-    const outcome = await promise;
-    const elapsed = Date.now() - startTime;
+      // Let the first failure settle and both timers register: the 20 ms abort
+      // and the 1000 ms retry delay.
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(jest.getTimerCount()).toBe(2);
 
-    expect(outcome.completedCleanly).toBe(true);
-    // Should complete in < 200ms, NOT wait 1000ms
-    expect(elapsed).toBeLessThan(500);
-    expect(callCount).toBe(1);
+      jest.advanceTimersByTime(20);
+      // The abort must CLEAR the retry delay, not merely race it: if the delay
+      // timer survived, exactly one timer would remain.
+      expect(jest.getTimerCount()).toBe(0);
+
+      const outcome = await promise;
+      expect(outcome.completedCleanly).toBe(true);
+      expect(callCount).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

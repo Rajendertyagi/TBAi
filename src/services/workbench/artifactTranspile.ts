@@ -390,9 +390,11 @@ async function compileArtifact(input: ArtifactCompileInput): Promise<string> {
           // `path` is required by the result type, but the errors abort the
           // build before anything is loaded from it - proven by the host-file
           // test, which names a real temp file and never gets its content.
+          // `text` is the bun-types 1.5 field for a plugin message; the runtime
+          // surfaces it as the BuildMessage's `.message` (probed on 1.5.0).
           return {
             path: args.path,
-            errors: [{ message: `"${args.path}" is not in the preview import map` }],
+            errors: [{ text: `"${args.path}" is not in the preview import map` }],
           };
         }
         return { path: args.path, external: true };

@@ -45,8 +45,8 @@ on:
 env:
   # Pinned, matching tauri-build.yml and the version verified locally. Bun
   # releases weekly and has shipped breaking changes; `latest` made two builds
-  # of one commit differ.
-  BUN_VERSION: "1.4.4"
+  # of one commit differ. Exact "1.5.0" for the Bun 1.5 pilot - never floating.
+  BUN_VERSION: "1.5.0"
 
   # OpenCode CLI, for the integration tests that drive the managed server.
   #

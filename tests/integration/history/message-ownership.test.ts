@@ -308,7 +308,7 @@ describe("message ownership — cross-conversation", () => {
       content: payload("a2"),
     });
 
-    expect(
+    await expect(
       messageService.upsertStored(B, {
         id: "m2",
         parent_id: null,

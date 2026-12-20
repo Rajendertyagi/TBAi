@@ -11,7 +11,7 @@
  * timeout. `Service.discover` is stubbed with a call counter so "never
  * probed" is asserted, not assumed.
  */
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -61,6 +61,14 @@ const EXPECTED_PID = 424242;
 const ORIGIN = "http://127.0.0.1:49152";
 const OTHER_ORIGIN = "http://127.0.0.1:49153";
 const NEVER_EXITED = new Promise<number>(() => undefined);
+// Captured before any test enables fake timers: a real tick is what lets the
+// registration file's real async I/O complete while fake time is in control.
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+/** One real (unfaked) timer tick, so real I/O can make progress under fake time. */
+function realTick(ms = 1): Promise<void> {
+  return new Promise((resolve) => realSetTimeout(resolve, ms));
+}
 
 const FAST_CONFIG: OpenCodeConfig = {
   ...OPENCODE_CONFIG,
@@ -87,6 +95,63 @@ afterEach(() => {
 });
 
 describe("waitForManagedDiscovery safety branches", () => {
+  /**
+   * Advances fake time one poll interval at a time until discovery has been
+   * called `target` times. The registration read is real async I/O, so a real
+   * tick between advances lets it complete; nothing here depends on how long a
+   * timer actually takes to fire, which is what made the old wall-clock
+   * version flake under parallel worker load.
+   */
+  async function advanceUntilDiscoverCalls(target: number): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+      if (discoverCalls >= target) return;
+      jest.advanceTimersByTime(FAST_CONFIG.readyPollMs);
+      await realTick(1);
+    }
+    throw new Error(`discovery reached only ${discoverCalls} calls, expected ${target}`);
+  }
+
+  /**
+   * Runs the wait under fake time against an invalid endpoint: it must retry
+   * at least once, then refuse at its deadline, never handing out a target.
+   */
+  async function expectRetriesThenTimeout(): Promise<void> {
+    jest.useFakeTimers();
+    try {
+      const state: { settled: boolean; error?: unknown } = { settled: false };
+      const pending = waitForManagedDiscovery({
+        file,
+        config: { ...FAST_CONFIG, startupTimeoutMs: 5000 },
+        expectedPid: EXPECTED_PID,
+        getStopping: () => false,
+        exited: NEVER_EXITED,
+      });
+      void pending.then(
+        () => {
+          state.settled = true;
+        },
+        (error) => {
+          state.settled = true;
+          state.error = error;
+        },
+      );
+
+      // Two probes prove the loop kept polling instead of accepting the bad
+      // endpoint or giving up after the first read.
+      await advanceUntilDiscoverCalls(2);
+
+      // Cross the deadline on the fake clock; the bounded wait must reject.
+      for (let i = 0; i < 100 && !state.settled; i++) {
+        jest.advanceTimersByTime(1000);
+        await realTick(1);
+      }
+      expect(state.settled).toBe(true);
+      expect(state.error).toBeInstanceOf(OpenCodeDiscoveryTimeoutError);
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+
   it("returns the endpoint when registration and discovery agree", async () => {
     writeRegistration({ url: ORIGIN, pid: EXPECTED_PID, password: "file-pw", version: "2.5.1" });
     discoverImpl = async () => ({
@@ -140,16 +205,7 @@ describe("waitForManagedDiscovery safety branches", () => {
     writeRegistration({ url: ORIGIN, pid: EXPECTED_PID, version: "2.5.1" });
     discoverImpl = async () => ({ url: ORIGIN, auth: undefined });
 
-    await expect(
-      waitForManagedDiscovery({
-        file,
-        config: FAST_CONFIG,
-        expectedPid: EXPECTED_PID,
-        getStopping: () => false,
-        exited: NEVER_EXITED,
-      }),
-    ).rejects.toBeInstanceOf(OpenCodeDiscoveryTimeoutError);
-    expect(discoverCalls).toBeGreaterThan(1);
+    await expectRetriesThenTimeout();
   });
 
   it("keeps retrying until timeout when the discovered password is blank", async () => {
@@ -159,16 +215,7 @@ describe("waitForManagedDiscovery safety branches", () => {
       auth: { type: "basic", username: "opencode", password: "   " },
     });
 
-    await expect(
-      waitForManagedDiscovery({
-        file,
-        config: FAST_CONFIG,
-        expectedPid: EXPECTED_PID,
-        getStopping: () => false,
-        exited: NEVER_EXITED,
-      }),
-    ).rejects.toBeInstanceOf(OpenCodeDiscoveryTimeoutError);
-    expect(discoverCalls).toBeGreaterThan(1);
+    await expectRetriesThenTimeout();
   });
 
   it("keeps retrying until timeout when the discovered origin differs from the registration origin", async () => {
@@ -178,16 +225,7 @@ describe("waitForManagedDiscovery safety branches", () => {
       auth: { type: "basic", username: "opencode", password: "discovered-pw" },
     });
 
-    await expect(
-      waitForManagedDiscovery({
-        file,
-        config: FAST_CONFIG,
-        expectedPid: EXPECTED_PID,
-        getStopping: () => false,
-        exited: NEVER_EXITED,
-      }),
-    ).rejects.toBeInstanceOf(OpenCodeDiscoveryTimeoutError);
-    expect(discoverCalls).toBeGreaterThan(1);
+    await expectRetriesThenTimeout();
   });
 
   it("cancels promptly when shutdown begins during the wait", async () => {

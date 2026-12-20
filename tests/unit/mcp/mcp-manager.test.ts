@@ -11,16 +11,34 @@
  *
  * Note: `reconnectAttempts` is not observable through the public API; the cap
  * behavior (MAX_RECONNECT_ATTEMPTS = 5, one timer per failure, 5s delay) is
- * asserted behaviorally — timer fire count within a bounded window, no timer
- * after the cap, disconnect clears the timer.
+ * asserted behaviorally under fake time - exactly one pending timer per
+ * failure, none after the cap, disconnect clears the timer.
  */
-import { describe, it, expect, afterAll } from "bun:test";
+import { describe, it, expect, afterAll, jest } from "bun:test";
 import { mcpManager } from "@/services/mcp/manager.ts";
 import { logger } from "@/lib/logger.ts";
 
 const BAD_COMMAND = "definitely-not-a-real-command-xyz";
 const RECONNECT_DELAY_MS = 5000;
 const MAX_RECONNECT_ATTEMPTS = 5;
+
+// Captured before any test enables fake timers: real ticks are how the test
+// waits for actual child-process failures while fake time owns the reconnect
+// delays.
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+async function realTick(ms = 5): Promise<void> {
+  await new Promise<void>((resolve) => realSetTimeout(resolve, ms));
+}
+
+/** Polls a real condition (process events still run on real I/O under fake time). */
+async function waitRealUntil(cond: () => boolean, label: string, tries = 400): Promise<void> {
+  for (let i = 0; i < tries; i++) {
+    if (cond()) return;
+    await realTick();
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
 
 interface CreatedMcp {
   id: string;
@@ -83,41 +101,45 @@ function countReconnectsSince(cutoff: number, serverName: string): number {
 }
 
 describe("MCP reconnect bookkeeping (unit, no real server)", () => {
-  it("caps at MAX_RECONNECT_ATTEMPTS: no reconnect timer after 5 failures (bounded observation)", async () => {
-    const cutoff = logger.lastSeq;
+  it("caps at MAX_RECONNECT_ATTEMPTS: no reconnect timer after 5 failures", async () => {
     const id = await createBadServer("p4-cap");
     expect(statusOf(id)).toBe("error");
     expect(mcpManager.getPendingElicitation()).toBeUndefined();
 
-    // Watch: with a 5s timer delay, all 5 capped timers fire within
-    // ~25s of the first failure. If the cap were broken (unbounded
-    // re-scheduling), a timer would fire well beyond that window
-    // (attempts 6+ at 30s, 35s, ...).
-    const capWindowMs = MAX_RECONNECT_ATTEMPTS * RECONNECT_DELAY_MS + 5000;
-    const start = Date.now();
-    let connectedObserved = false;
-    let lastObserved = statusOf(id);
-    while (Date.now() - start < capWindowMs) {
-      await new Promise((r) => setTimeout(r, 500));
-      const st = statusOf(id);
-      if (st === "connected") connectedObserved = true;
-      lastObserved = st;
+    // Drop the real reconnect timer the first failure armed (and the attempt
+    // counter with it), then drive the whole chain on fake time: each delay is
+    // a timer this test advances, so the cap is decided by timer bookkeeping
+    // instead of by how long the machine takes to run 25 seconds of sleeps.
+    await mcpManager.disconnect(id);
+
+    jest.useFakeTimers();
+    try {
+      void mcpManager.connect(id);
+      await waitRealUntil(
+        () => statusOf(id) === "error" && !mcpManager.hasInflightConnects(),
+        "the first reconnect to be armed",
+      );
+      for (let attempt = 1; attempt <= MAX_RECONNECT_ATTEMPTS; attempt++) {
+        // Exactly one reconnect timer is pending: the next attempt.
+        expect(jest.getTimerCount()).toBe(1);
+        jest.advanceTimersByTime(RECONNECT_DELAY_MS);
+        await waitRealUntil(
+          () => !mcpManager.hasInflightConnects(),
+          `reconnect ${attempt} to settle`,
+        );
+        expect(statusOf(id)).toBe("error");
+      }
+      // The cap: after the fifth failure nothing is re-armed, and the settled
+      // state survives arbitrary further time. A 6th timer would prove
+      // unbounded re-scheduling.
+      expect(jest.getTimerCount()).toBe(0);
+      jest.advanceTimersByTime(RECONNECT_DELAY_MS * 10);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(statusOf(id)).toBe("error");
+    } finally {
+      jest.useRealTimers();
     }
-    expect(connectedObserved).toBe(false);
-    expect(lastObserved).toBe("error");
-    // Settled state: no further timers fire beyond the cap window.
-    await new Promise((r) => setTimeout(r, 2000));
-    expect(statusOf(id)).toBe("error");
-    // The capped chain must fire no more than MAX_RECONNECT_ATTEMPTS times;
-    // a 6th timer would prove unbounded re-scheduling. (Upper bound: the
-    // "mcp" log scope is throttled, so entries may understate firings — an
-    // over-count is the only signal of a cap violation. Exact "5" is
-    // verified by inspection: MAX_RECONNECT_ATTEMPTS = 5 in manager.ts.)
-    expect(countReconnectsSince(cutoff, "p4-cap")).toBeLessThanOrEqual(MAX_RECONNECT_ATTEMPTS);
-    // Cap constant honored, verified by inspection: MAX_RECONNECT_ATTEMPTS = 5
-    // (manager.ts) bounds reconnectAttempts; each failing connect schedules at
-    // most one timer, so the timer chain terminates.
-  }, 40000);
+  }, 30000);
 
   it("disabling the server clears the pending reconnect timer (enabled gating)", async () => {
     const cutoff = logger.lastSeq;

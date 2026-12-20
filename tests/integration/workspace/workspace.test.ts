@@ -91,7 +91,9 @@ describe("folders REST API", () => {
       method: "DELETE",
     });
     expect(del.status).toBe(200);
-    expect((await appFetch(`/api/folders/${folderId}/links`)).json()).resolves;
+    await expect((await appFetch(`/api/folders/${folderId}/links`)).json()).resolves.toHaveLength(
+      0,
+    );
   });
 
   it("folder group CRUD via REST", async () => {

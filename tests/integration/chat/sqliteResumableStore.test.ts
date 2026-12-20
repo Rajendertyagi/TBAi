@@ -147,7 +147,7 @@ describe("sqlite resumable store — acquire/create", () => {
 
   it("rejects an invalid stream id with the contract error code", async () => {
     const { store } = harness();
-    expect(store.acquire("bad id!")).rejects.toBeInstanceOf(ResumableStreamError);
+    await expect(store.acquire("bad id!")).rejects.toBeInstanceOf(ResumableStreamError);
     await expect(store.acquire("bad id!")).rejects.toMatchObject({ code: "invalid-id" });
   });
 });

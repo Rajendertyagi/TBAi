@@ -815,14 +815,14 @@ describe("overlap guard: cron vs manual", () => {
     expect(runs.some((r) => r.occurrenceId === "cron-test-2")).toBe(true);
   });
 
-  it("runJobNow still guards against double-click manual runs", () => {
+  it("runJobNow still guards against double-click manual runs", async () => {
     const job = makeJob();
     // Manually claim a run so hasRunningRun returns true.
     schedulerStore.claimRun(job, "once-double-click", "req-1");
     expect(schedulerStore.hasRunningRun(job.id)).toBe(true);
     // Second runJobNow call should be blocked.
     const result = runJobNow(job.id);
-    expect(result).resolves.toEqual({
+    await expect(result).resolves.toEqual({
       error: "Previous execution still running; manual run skipped",
     });
   });

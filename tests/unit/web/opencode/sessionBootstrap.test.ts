@@ -158,8 +158,8 @@ describe("sessionBootstrap — in-flight singleflight and deduplication", () => 
   it("rejects empty or whitespace-only conversationId synchronously without fetch", async () => {
     const stub = stubBootstrapFetch(() => ({}) as Response);
 
-    expect(bootstrapOpenCodeSession("")).rejects.toThrow("conversationId is required");
-    expect(bootstrapOpenCodeSession("   ")).rejects.toThrow("conversationId is required");
+    await expect(bootstrapOpenCodeSession("")).rejects.toThrow("conversationId is required");
+    await expect(bootstrapOpenCodeSession("   ")).rejects.toThrow("conversationId is required");
     expect(stub.attempts()).toBe(0);
   });
 });

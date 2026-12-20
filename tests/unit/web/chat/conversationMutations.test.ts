@@ -26,7 +26,7 @@ describe("Conversation Mutations Domain Module", () => {
   });
 
   it("renameConversation throws error on empty title", async () => {
-    expect(renameConversation("c123", "   ")).rejects.toThrow("Title cannot be empty");
+    await expect(renameConversation("c123", "   ")).rejects.toThrow("Title cannot be empty");
   });
 
   it("setConversationStatus sends PATCH with status", async () => {
