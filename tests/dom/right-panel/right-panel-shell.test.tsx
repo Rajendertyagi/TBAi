@@ -21,6 +21,8 @@ type ProbeResult =
   | { status: "unknown"; data: null };
 
 let nextProbe: ProbeResult = { status: "unknown", data: null };
+/** Per-id answers; ids absent here fall back to `nextProbe`. */
+let probeResults: Record<string, ProbeResult> = {};
 /** Conversation ids passed to probeConversation, in order (retry-bound evidence). */
 let probeCalls: string[] = [];
 /** When set, the next probe hangs until the test resolves it (pending-state coverage). */
@@ -41,7 +43,7 @@ function deferProbe(): { resolve: (result: ProbeResult) => void } {
 mock.module("@web/features/chat/state/conversationExistence", () => ({
   probeConversation: (id: string) => {
     probeCalls.push(id);
-    return deferredProbe ? deferredProbe.promise : Promise.resolve(nextProbe);
+    return deferredProbe ? deferredProbe.promise : Promise.resolve(probeResults[id] ?? nextProbe);
   },
   classifyExistence: (status: number) =>
     status === 404 ? "gone" : status >= 200 && status < 300 ? "exists" : "unknown",
@@ -133,6 +135,7 @@ function pressShortcut(): void {
 
 beforeEach(() => {
   nextProbe = { status: "unknown", data: null };
+  probeResults = {};
   probeCalls = [];
   deferredProbe = null;
   useDesktopLayout.setState({
@@ -394,6 +397,74 @@ describe("the scope pill reads the active conversation's project", () => {
     act(() => useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: "chat:new" }));
     await settle();
     expect(scopePill()?.textContent).toBe("No chat");
+  });
+});
+
+describe("stored and pinned conversation scopes are pruned only on a confirmed 404", () => {
+  const storedScope = { kind: "conversation", conversationId: "conv-9" } as const;
+
+  it("prunes a stored conversation bucket that is not the active tab", async () => {
+    probeResults = {
+      "conv-1": { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } },
+      "conv-9": { status: "gone", data: null },
+    };
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
+    openWorkbenchContent(storedScope, { kind: "browser", url: "https://nine.example/" });
+
+    mount();
+    await settle();
+
+    expect(useRightPanelStore.getState().scopes["conversation:conv-9"]).toBeUndefined();
+  });
+
+  it("clears a pin whose conversation is confirmed gone, even with no bucket", async () => {
+    probeResults = { "conv-9": { status: "gone", data: null } };
+    useRightPanelStore.getState().pinScope(storedScope);
+
+    mount();
+    await settle();
+
+    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
+  });
+
+  it("keeps a stored scope while its conversation exists", async () => {
+    probeResults = {
+      "conv-9": { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } },
+    };
+    openWorkbenchContent(storedScope, { kind: "browser", url: "https://nine.example/" });
+
+    mount();
+    await settle();
+
+    expect(useRightPanelStore.getState().scopes["conversation:conv-9"]).toBeDefined();
+  });
+
+  it("retries an unknown sweep probe a bounded number of times and never prunes", async () => {
+    jest.useFakeTimers();
+    try {
+      probeResults = { "conv-9": { status: "unknown", data: null } };
+      openWorkbenchContent(storedScope, { kind: "browser", url: "https://nine.example/" });
+      mount();
+      await flush();
+      expect(probeCalls.filter((id) => id === "conv-9")).toHaveLength(1);
+
+      for (const delay of PROBE_RETRY_DELAYS_MS) {
+        await act(async () => {
+          jest.advanceTimersByTime(delay);
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await flush();
+      }
+
+      expect(probeCalls.filter((id) => id === "conv-9")).toHaveLength(
+        1 + PROBE_RETRY_DELAYS_MS.length,
+      );
+      expect(useRightPanelStore.getState().scopes["conversation:conv-9"]).toBeDefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

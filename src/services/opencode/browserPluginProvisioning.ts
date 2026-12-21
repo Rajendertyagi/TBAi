@@ -64,7 +64,7 @@
  * The plugin reads it on EVERY tool call (never at setup, never cached), so a
  * listener restart is picked up by the next call without reloading the plugin.
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
@@ -418,6 +418,22 @@ function mintBridgeToken(): string {
 }
 
 /**
+ * Reads the pointer's bearer token, or null when the file is missing,
+ * unreadable or not a JSON object. Never throws: an unreadable pointer is
+ * simply "not ours", which is the only question the remover asks.
+ */
+function readPointerToken(file: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const token = (parsed as { token?: unknown }).token;
+    return typeof token === "string" ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Creates a bridge-pointer writer.
  *
  * @param options.file Override for tests; defaults to {@link BRIDGE_POINTER_FILE}.
@@ -446,13 +462,26 @@ export function createBridgePointerWriter(
         owner,
       });
       mkdirSync(path.dirname(file), { recursive: true });
+      // Sibling temp file + rename: the plugin reads this pointer on every
+      // tool call, so it must never observe a half-written JSON document.
       // 0600: the token is a credential; only this OS user may read the file.
-      writeFileSync(file, `${JSON.stringify(pointer)}\n`, { encoding: "utf8", mode: 0o600 });
+      const tempFile = `${file}.${process.pid}.${token.slice(0, 8)}.tmp`;
+      try {
+        writeFileSync(tempFile, `${JSON.stringify(pointer)}\n`, { encoding: "utf8", mode: 0o600 });
+        renameSync(tempFile, file);
+      } catch (error) {
+        rmSync(tempFile, { force: true });
+        throw error;
+      }
       // Port only - the token is never a log field.
       logger.debug("opencode", "opencode.browser_bridge_pointer_written", { port });
       return pointer;
     },
     remove(): void {
+      // Ownership-checked: two TBAi instances can share DATA_DIR, and the
+      // last writer owns the pointer. Deleting a file this writer did not
+      // write would strand the other instance's live plugin with no bridge.
+      if (token === null || readPointerToken(file) !== token) return;
       try {
         rmSync(file, { force: true });
       } catch (error) {

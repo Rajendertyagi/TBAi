@@ -152,6 +152,47 @@ export function clearMermaidSvgCache(): void {
 }
 
 /**
+ * The font size Mermaid lays a diagram out at. Mermaid measures labels at a
+ * fixed 16px and emits px geometry, regardless of the host page's root size.
+ */
+const MERMAID_LAYOUT_FONT_PX = 16;
+
+/**
+ * Rewrites an inline SVG's root width to rem so it follows the root font size.
+ *
+ * The app's Interface Size is a root font-size (V7), and Mermaid's output is
+ * px-based: `width="100%"` plus a px `max-width`, or an explicit px width for
+ * natural-width diagrams. Left alone, a 24px interface still paints diagram
+ * text at 16px - the diagram ignores the setting. Expressing the viewBox width
+ * as `viewBoxWidth / 16` rem makes the whole SVG scale with the root font, the
+ * same contract the pre-streamdown renderer implemented. `max-width` is
+ * cleared because it carries the old px width and would clamp the rem width
+ * back; the host scroller handles overflow, as it already does for wide
+ * diagrams.
+ *
+ * Returns the input unchanged when it is not a parseable SVG with a usable
+ * viewBox - the engine's output is always one, so this is a guard, not a path.
+ */
+export function sizeMermaidSvgForRem(svg: string): string {
+  if (typeof DOMParser === "undefined" || typeof XMLSerializer === "undefined") return svg;
+  const document_ = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const root = document_.documentElement;
+  if (root === null || root.tagName.toLowerCase() !== "svg") return svg;
+  const viewBox = root.getAttribute("viewBox");
+  if (viewBox === null) return svg;
+  const width = Number.parseFloat(viewBox.trim().split(/[\s,]+/)[2] ?? "");
+  if (!Number.isFinite(width) || width <= 0) return svg;
+  const style = [
+    root.getAttribute("style")?.trim().replace(/;$/, ""),
+    `width:${(width / MERMAID_LAYOUT_FONT_PX).toFixed(4)}rem`,
+    "max-width:none",
+    "height:auto",
+  ].filter((part): part is string => part !== undefined && part.length > 0);
+  root.setAttribute("style", style.join(";"));
+  return new XMLSerializer().serializeToString(root);
+}
+
+/**
  * Nearest vertically scrollable ancestor of `host`, or null (viewport root).
  *
  * The observer must root at the scroll container, not the viewport: inside
@@ -1010,6 +1051,10 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
 
   const contentWidthPx = fitWidth > 0 ? contentWidthForScale(fitWidth, transform.scale) : undefined;
 
+  // Inline only: the overlay sizes its own content from the measured viewport
+  // (`contentWidthPx`), so a rem width there would fight it.
+  const inlineSvg = useMemo(() => sizeMermaidSvgForRem(svg), [svg]);
+
   // The inline card is a horizontal scroller; when the width-based scale
   // changes, keep the visual centre fixed instead of letting the diagram
   // drift left (grow) or right (shrink).
@@ -1143,7 +1188,7 @@ const MermaidZoomOverlay: FC<{ svg: string; sourceCode: string }> = ({ svg, sour
             className="[&_svg]:mx-auto [&_svg]:h-auto"
             style={{ width: `${transform.scale * 100}%` }}
             // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG comes from the @streamdown/mermaid singleton, which renders with securityLevel "strict" and suppressErrorRendering (plugin defaults); SVG injection is the only way to display engine output, and model-authored source cannot inject markup through the strict engine.
-            dangerouslySetInnerHTML={{ __html: svg }}
+            dangerouslySetInnerHTML={{ __html: inlineSvg }}
           />
         )}
       </div>

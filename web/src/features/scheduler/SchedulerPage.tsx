@@ -134,7 +134,7 @@ export function SchedulerPage() {
     const timer = setInterval(poll, 5000);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      clearInterval(timer);
     };
   }, []);
 

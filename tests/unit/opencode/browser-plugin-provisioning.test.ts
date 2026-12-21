@@ -259,6 +259,59 @@ describe("bridge pointer", () => {
     writer.remove();
   });
 
+  it("never deletes another writer's live pointer on a shared path", () => {
+    // Two TBAi instances sharing DATA_DIR: the last writer owns the file.
+    const first = createBridgePointerWriter({ file: TEST_POINTER_FILE });
+    const second = createBridgePointerWriter({ file: TEST_POINTER_FILE });
+    first.write(3123);
+    second.write(3124);
+
+    first.remove();
+
+    expect(fs.existsSync(TEST_POINTER_FILE)).toBe(true);
+    expect(readPointer(TEST_POINTER_FILE).baseUrl).toBe("http://127.0.0.1:3124");
+    // The owner can still remove its own pointer.
+    second.remove();
+    expect(fs.existsSync(TEST_POINTER_FILE)).toBe(false);
+  });
+
+  it("leaves a pointer it did not write in place", () => {
+    const writer = createBridgePointerWriter({ file: TEST_POINTER_FILE });
+    writer.write(3123);
+    // Simulate a different process rewriting the pointer after ours wrote.
+    const foreign = { ...readPointer(TEST_POINTER_FILE), token: "f".repeat(64) };
+    fs.writeFileSync(TEST_POINTER_FILE, JSON.stringify(foreign));
+
+    writer.remove();
+
+    expect(fs.existsSync(TEST_POINTER_FILE)).toBe(true);
+    expect(readPointer(TEST_POINTER_FILE).token).toBe("f".repeat(64));
+  });
+
+  it("leaves an unreadable pointer in place instead of deleting on a parse failure", () => {
+    const writer = createBridgePointerWriter({ file: TEST_POINTER_FILE });
+    writer.write(3123);
+    fs.writeFileSync(TEST_POINTER_FILE, "{not json");
+
+    writer.remove();
+
+    expect(fs.existsSync(TEST_POINTER_FILE)).toBe(true);
+  });
+
+  it("removes nothing when it never wrote", () => {
+    fs.writeFileSync(
+      TEST_POINTER_FILE,
+      JSON.stringify({
+        version: 1,
+        baseUrl: "http://127.0.0.1:1",
+        token: "a".repeat(64),
+        owner: "local",
+      }),
+    );
+    createBridgePointerWriter({ file: TEST_POINTER_FILE }).remove();
+    expect(fs.existsSync(TEST_POINTER_FILE)).toBe(true);
+  });
+
   it("mints a different token per launch (writer instance)", () => {
     const fileA = `${TEST_POINTER_FILE}.a`;
     const fileB = `${TEST_POINTER_FILE}.b`;

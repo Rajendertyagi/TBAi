@@ -236,15 +236,31 @@ export class DockviewController {
     if (panel) this.api.setActivePanelById(panelId);
   }
 
-  /** Unsubscribe and cancel pending work. Idempotent. */
+  /** Unsubscribe, flush a pending layout write, and cancel pending work. Idempotent. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
-    if (this.persistHandle !== null) {
-      this.clearTimeoutFn(this.persistHandle);
-      this.persistHandle = null;
+    this.flushPendingPersist();
+  }
+
+  /**
+   * Persist the last layout once when a debounced write is still pending, then
+   * cancel it. Teardown must not lose the final change, and must never throw:
+   * dispose runs from React cleanup and window-unload paths.
+   */
+  private flushPendingPersist(): void {
+    if (this.persistHandle === null) return;
+    this.clearTimeoutFn(this.persistHandle);
+    this.persistHandle = null;
+    // Same gate as the debounced callback: a layout seen during restore is
+    // not a user change and is never written.
+    if (this.restoreGuard) return;
+    try {
+      this.deps.persist(this.api.toJSON());
+    } catch {
+      // A persistence failure must not break teardown.
     }
   }
 

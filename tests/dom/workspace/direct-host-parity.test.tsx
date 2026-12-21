@@ -315,18 +315,18 @@ describe("Draft-aware Direct host", () => {
     expect(resolveSpy).toHaveBeenCalledWith("new-conv-2", "opencode");
   });
 
-  it("presents the id as a normal chat when the active tab is not the draft", async () => {
-    useChatTabsStore.setState({ hasLocalDraft: false, localActiveKey: "chat:conv-A" });
-    const presentSpy = mock((_id: string) => {});
-    const resolveSpy = mock((_id: string, _engine?: string) => {});
-    useChatTabsStore.setState({ presentChat: presentSpy, resolveDraftId: resolveSpy });
+  it("resolves the materialized id without stealing focus when the user switched tabs", async () => {
+    // The user moved to another chat while initialize() was in flight.
+    useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: "chat:conv-A" });
+    fakeMaterializedEngine = "direct";
 
     mountElement(<DraftChatHost />);
     await settle();
     act(() => capturedOnThreadIdChange?.("new-conv-3"));
 
-    expect(presentSpy).toHaveBeenCalledTimes(1);
-    expect(presentSpy).toHaveBeenCalledWith("new-conv-3");
-    expect(resolveSpy).not.toHaveBeenCalled();
+    // The draft flag is consumed, but the user's current tab stays active:
+    // a late initialize() never yanks focus back to the materialized chat.
+    expect(useChatTabsStore.getState().hasLocalDraft).toBe(false);
+    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:conv-A");
   });
 });

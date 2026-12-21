@@ -29,6 +29,15 @@ const ACTIVE_PANEL = '[data-testid="dockview-direct-panel"][data-visible="true"]
 const scroller = (page: Page) =>
   page.locator(`${ACTIVE_PANEL} [data-testid="virtual-transcript-scroller"]`);
 const rows = (page: Page) => page.locator(`${ACTIVE_PANEL} [data-row-key]`);
+/**
+ * The composer of the VISIBLE Direct panel.
+ *
+ * Dockview keeps every chat host mounted, so a page-wide `textarea.first()`
+ * can resolve to another tab's hidden composer. `toBeVisible()` then fails on
+ * an element the user never sees, while the panel they are looking at is fine.
+ * Scope to the same active panel the transcript helpers use.
+ */
+const composer = (page: Page) => page.locator(`${ACTIVE_PANEL} textarea`).first();
 
 /** How far the transcript is from its live end. */
 async function distanceFromEnd(page: Page): Promise<number> {
@@ -36,7 +45,7 @@ async function distanceFromEnd(page: Page): Promise<number> {
 }
 
 async function send(page: Page, text: string): Promise<void> {
-  const box = page.locator("textarea").first();
+  const box = composer(page);
   await box.click();
   await box.fill(text);
   await box.press("Enter");
@@ -518,7 +527,7 @@ test.describe("P2 live runtime behaviour (virtualized path)", () => {
       await page.goto(`/#/chat/${id}`);
       await page.waitForTimeout(2500);
       // Whatever the failure did, the runtime must not have crashed.
-      await expect(page.locator("textarea").first()).toBeVisible({ timeout: 10000 });
+      await expect(composer(page)).toBeVisible({ timeout: 10000 });
       await expect(page.getByRole("button", { name: /New chat/i }).first()).toBeVisible();
 
       // The load must have been CLASSIFIED as failed, not merely have failed to
@@ -558,7 +567,7 @@ test.describe("P2 live runtime behaviour (virtualized path)", () => {
       // through the production history path. This adds no automatic retry: the
       // bounded-recovery contract is unchanged, and this is a user action.
       await page.reload();
-      await expect(page.locator("textarea").first()).toBeVisible({ timeout: 30_000 });
+      await expect(composer(page)).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText("recovery-body-11")).toBeVisible({ timeout: 30_000 });
 
       // Sample the row set only once it is populated. The transcript is

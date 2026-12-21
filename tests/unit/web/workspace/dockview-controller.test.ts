@@ -176,6 +176,8 @@ function harness(opts: {
   openTabKeys: readonly string[];
   restore?: () => SerializedLayout | null;
   initialPanels?: string[];
+  /** Overrides the recording persist (e.g. to exercise a failing write). */
+  persist?: (layout: SerializedLayout) => void;
 }): Harness {
   const api = new FakeApi();
   api.panels = (opts.initialPanels ?? []).map((id) => ({ id }));
@@ -188,7 +190,10 @@ function harness(opts: {
     api,
     openTabKeys: opts.openTabKeys,
     onPanelClose: (tabKey) => closed.push(tabKey),
-    persist: (layout) => persisted.push(layout),
+    persist: (layout) => {
+      if (opts.persist) opts.persist(layout);
+      else persisted.push(layout);
+    },
     restore: opts.restore ?? (() => null),
     scheduleMicrotask: (fn) => microtasks.push(fn),
     setTimeoutFn: (fn) => {
@@ -338,6 +343,35 @@ describe("DockviewController — restore guard", () => {
     h.api.fireLayoutChange(new Set(["structure"]));
     h.flushTimers();
     expect(h.persisted).toHaveLength(1);
+  });
+
+  it("flushes a pending debounced persist on dispose instead of dropping it", () => {
+    const h = harness({ openTabKeys: ["chat:a"], initialPanels: ["chat:a"] });
+    h.flushMicrotasks();
+
+    h.api.fireLayoutChange(new Set(["structure"]));
+    expect(h.persisted).toHaveLength(0);
+
+    h.controller.dispose();
+
+    // The last layout change is written exactly once...
+    expect(h.persisted).toHaveLength(1);
+    // ...and the cancelled timer never fires a second write.
+    h.flushTimers();
+    expect(h.persisted).toHaveLength(1);
+  });
+
+  it("does not throw from dispose when the final persist fails", () => {
+    const h = harness({
+      openTabKeys: [],
+      persist: () => {
+        throw new Error("disk full");
+      },
+    });
+    h.flushMicrotasks();
+    h.api.fireLayoutChange(new Set(["geometry"]));
+
+    expect(() => h.controller.dispose()).not.toThrow();
   });
 
   it("clears the guard via the fallback even if onDidLayoutFromJSON never fires", () => {

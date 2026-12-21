@@ -96,8 +96,8 @@ export const schedulerToolHandlers = {
     } else {
       const openCodeErr = checkOpenCodeFields({
         engine: "opencode",
-        opencodeSessionStrategy: (v as any).opencodeSessionStrategy ?? "fresh",
-        workspaceFolderId: (v as any).workspaceFolderId ?? null,
+        opencodeSessionStrategy: v.opencodeSessionStrategy ?? "fresh",
+        workspaceFolderId: v.workspaceFolderId ?? null,
         workspacePath: v.workspacePath ?? null,
         conversationId: v.conversationId ?? null,
       });
@@ -105,7 +105,7 @@ export const schedulerToolHandlers = {
       const threadErr = await checkExistingThread({
         conversationId: v.conversationId ?? null,
         engine: "opencode",
-        opencodeSessionStrategy: (v as any).opencodeSessionStrategy ?? "fresh",
+        opencodeSessionStrategy: v.opencodeSessionStrategy ?? "fresh",
       });
       if (threadErr) throw new Error(threadErr);
     }
@@ -121,8 +121,7 @@ export const schedulerToolHandlers = {
         timezone: v.timezone!,
         engine,
         providerId: engine === "opencode" ? (v.providerId ?? "opencode") : v.providerId!,
-        modelId:
-          engine === "opencode" ? (v.modelId ?? (v as any).opencodeModel ?? "default") : v.modelId!,
+        modelId: engine === "opencode" ? (v.modelId ?? v.opencodeModel ?? "default") : v.modelId!,
         thinkingLevel: v.thinkingLevel ?? null,
         workspacePath: v.workspacePath!,
         prompt: v.prompt!,
@@ -134,13 +133,13 @@ export const schedulerToolHandlers = {
         timeoutSeconds: v.timeoutSeconds ?? 600,
         missedGraceSeconds: v.missedGraceSeconds ?? 600,
         opencodeSessionStrategy:
-          engine === "opencode" ? ((v as any).opencodeSessionStrategy ?? "fresh") : null,
-        opencodeAgent: engine === "opencode" ? ((v as any).opencodeAgent ?? null) : null,
-        opencodeModel: engine === "opencode" ? ((v as any).opencodeModel ?? null) : null,
-        opencodeVariant: engine === "opencode" ? ((v as any).opencodeVariant ?? null) : null,
+          engine === "opencode" ? (v.opencodeSessionStrategy ?? "fresh") : null,
+        opencodeAgent: engine === "opencode" ? (v.opencodeAgent ?? null) : null,
+        opencodeModel: engine === "opencode" ? (v.opencodeModel ?? null) : null,
+        opencodeVariant: engine === "opencode" ? (v.opencodeVariant ?? null) : null,
         opencodePermissions:
-          engine === "opencode" ? ((v as any).opencodePermissions ?? "autonomous_coding") : null,
-        workspaceFolderId: engine === "opencode" ? ((v as any).workspaceFolderId ?? null) : null,
+          engine === "opencode" ? (v.opencodePermissions ?? "autonomous_coding") : null,
+        workspaceFolderId: engine === "opencode" ? (v.workspaceFolderId ?? null) : null,
       } satisfies JobCreate,
       db,
     );

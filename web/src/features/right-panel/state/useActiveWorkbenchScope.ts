@@ -5,7 +5,7 @@ import { probeConversation } from "../../chat/state/conversationExistence";
 import { useFoldersStore } from "../../folders/state/foldersStore";
 import { rightPanelConfig } from "../config";
 import { useRightPanelStore } from "./rightPanelStore";
-import { workspaceRefFromConversation, workspaceRefKey } from "./scopeRef";
+import { parseWorkspaceRefKey, workspaceRefFromConversation, workspaceRefKey } from "./scopeRef";
 
 /**
  * The scope the ACTIVE chat resolves to - four states, because "not known yet"
@@ -197,16 +197,86 @@ export function useDisplayedWorkbenchScope(): { scope: ActiveWorkbenchScope; pin
 }
 
 /**
- * CONFIRMED-ONLY project pruning: once the registered-folder registry has
- * loaded an authoritative list, project scopes it no longer contains are
- * removed (and a stale project pin is cleared). A failed or unloaded folder
- * list never reaches this effect, so unknown/network state prunes nothing.
+ * Conversation ids the workbench still holds state for - a stored bucket or
+ * the pin - excluding the active conversation, whose own probe in
+ * `useActiveWorkbenchScope` already prunes it. Sorted so the effect key is
+ * stable regardless of object insertion order.
+ */
+function conversationSweepIds(
+  scopes: Readonly<Record<string, unknown>>,
+  pinned: WorkspaceRef | null,
+  activeConversationRef: string | null,
+): string[] {
+  const ids = new Set<string>();
+  for (const key of Object.keys(scopes)) {
+    const ref = parseWorkspaceRefKey(key);
+    if (ref?.kind === "conversation") ids.add(ref.conversationId);
+  }
+  if (pinned?.kind === "conversation") ids.add(pinned.conversationId);
+  if (activeConversationRef) ids.delete(activeConversationRef);
+  return [...ids].sort();
+}
+
+/**
+ * CONFIRMED-ONLY pruning, independent of the active tab.
+ *
+ * - Project scopes: once the registered-folder registry has loaded an
+ *   authoritative list, project scopes it no longer contains are removed (and
+ *   a stale project pin cleared). A failed or unloaded folder list never
+ *   reaches this effect, so unknown/network state prunes nothing.
+ * - Conversation scopes: every conversation that is merely pinned or still
+ *   has a stored bucket is probed with the same bounded retry/backoff. Only a
+ *   confirmed 404 (`gone`) prunes; `unknown` (5xx, transport failure, abort,
+ *   unreadable body) retries and then leaves the scope in place. Without this,
+ *   a deleted conversation that was not the active tab survived every restart.
  */
 export function useWorkbenchScopePruning(): void {
   const foldersLoaded = useFoldersStore((s) => s.foldersLoaded);
   const folders = useFoldersStore((s) => s.folders);
+  const scopes = useRightPanelStore((s) => s.scopes);
+  const pinnedScopeRef = useRightPanelStore((s) => s.pinnedScopeRef);
+  const activeConversationRef = useChatTabsStore((s) => {
+    const parsed = s.localActiveKey ? parseTabKey(s.localActiveKey) : null;
+    return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+  });
+  const sweepKey = conversationSweepIds(scopes, pinnedScopeRef, activeConversationRef).join("\n");
+
   useEffect(() => {
     if (!foldersLoaded) return;
     useRightPanelStore.getState().pruneProjectScopes(folders.map((folder) => folder.id));
   }, [foldersLoaded, folders]);
+
+  useEffect(() => {
+    if (!sweepKey) return;
+    let cancelled = false;
+    const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const attempt = (id: string, retryIndex: number): void => {
+      void probeConversation(id).then((probe) => {
+        if (cancelled) return;
+        if (probe.status === "unknown") {
+          const delay = PROBE_RETRY_DELAYS_MS[retryIndex];
+          if (delay !== undefined) {
+            const timer = setTimeout(() => {
+              retryTimers.delete(timer);
+              attempt(id, retryIndex + 1);
+            }, delay);
+            retryTimers.add(timer);
+          }
+          return;
+        }
+        // Confirmed 404 only: an existing row keeps its bucket and pin.
+        if (probe.status === "gone") {
+          useRightPanelStore.getState().pruneConversationScope(id);
+        }
+      });
+    };
+
+    for (const id of sweepKey.split("\n")) attempt(id, 0);
+    return () => {
+      cancelled = true;
+      for (const timer of retryTimers) clearTimeout(timer);
+      retryTimers.clear();
+    };
+  }, [sweepKey]);
 }

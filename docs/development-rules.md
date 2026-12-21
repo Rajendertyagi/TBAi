@@ -119,15 +119,19 @@ Run them all with `bun run verify`.
   duplicating numbers that drift. An earlier note here claimed a baseline of
   "259 unique failing tests" from cross-file SQLite contention; that is no
   longer true and was removed rather than left to mislead.
-- **A failure in-suite is still not automatically a regression.** One test is
-  timing-sensitive under full-suite load and fails intermittently on its own:
-  `MCP lifecycle (Phase 4) > disconnectAll on a mid-connect connection` in
-  `tests/integration/mcp/mcp-v2.test.ts`. Its cause is real — `connect()` in
-  `src/services/mcp/manager.ts` promotes a connection to `"connected"` without
-  checking it is still the current, still-connecting entry, so an interrupted
-  connect resurrects a connection that `disconnectAll` just closed. **Verify a
+- **A failure in-suite is still not automatically a regression.** **Verify a
   suspected regression by running the single file in isolation** before believing
-  or dismissing it.
+  or dismissing it. The former mid-connect MCP failure is now guarded rather
+  than timing-dependent: `connect()` in `src/services/mcp/manager.ts` checks
+  `ownsAttempt` after **both** await boundaries - the SSE probe
+  (`manager.ts:495`) and `client.connect()` (`manager.ts:547`) - and the
+  transport `onclose` handler checks `ownsConnection` (`manager.ts:522`), so an
+  interrupted connect can no longer resurrect a connection that
+  `disconnectAll` just closed. Its test is
+  `disconnectAll on a mid-connect (connecting state) connection is safe and
+  ends disconnected` (`tests/integration/mcp/mcp-v2.test.ts:1014`), which
+  asserts the stable outcome ("not connected and not reconnecting") instead of
+  a timing window.
 - **A second MCP timing failure, measured on 2026-10-22, and NOT a
   regression.** The cases in `tests/integration/mcp/connection-lifecycle-race.test.ts`
   that interrupt a connect mid-handshake — *a connect interrupted by disconnect

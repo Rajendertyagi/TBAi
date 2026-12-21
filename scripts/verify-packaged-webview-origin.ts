@@ -27,13 +27,20 @@
  *                        document has left `about:blank` (see below);
  *   4. `fetch`         — `fetch()` of `/api/server/instance` executed INSIDE that
  *                        origin, recording status and body;
- *   5. `zoom-hotkeys`  — `window.devicePixelRatio` is read, then each chord
+ *   5. `zoom-hotkeys`  — an interactive element is focused, then
+ *                        `window.devicePixelRatio` is read and each chord
  *                        (`Ctrl+=`, `Ctrl+Shift+=`, `Ctrl+-`, `Ctrl+0`) is sent
  *                        on its own via the WebDriver Actions API with a read
  *                        taken immediately before AND immediately after it.
  *                        With `zoomHotkeysEnabled: false` (pinned in
  *                        `src-tauri/tauri.conf.json`) the WebView ignores the
- *                        chords, so each pair must be identical.
+ *                        chords, so each pair must be identical. The focus is
+ *                        what makes that the WebView's answer: TBAi has its own
+ *                        window-zoom shortcuts (`web/src/components/ZoomController.tsx`)
+ *                        that apply to the same chords, and they deliberately
+ *                        stand down while an interactive element is focused.
+ *                        Without it this stage measures the app's zoom feature,
+ *                        which is not what it claims to observe.
  *
  * ## Why the zoom probe reads devicePixelRatio, and per chord
  *
@@ -1703,10 +1710,57 @@ async function main(): Promise<number> {
               // must be identical either side of EACH one. Each chord gets its
               // own pair of reads — one read after all of them would let
               // Ctrl+0 undo what Ctrl+= did and report a pass.
+              // Isolate the WebView's native zoom handling from the app's own
+              // zoom FEATURE before sending the chords.
+              //
+              // TBAi implements Ctrl+= / Ctrl+- / Ctrl+0 itself
+              // (`web/src/components/ZoomController.tsx`): it steps native
+              // window-zoom presets and persists them. Sent with the document
+              // focused, the chords measure that feature - the packaged
+              // observation saw devicePixelRatio 1 -> 1.25 -> 1.5, its exact
+              // presets - and say nothing about `zoomHotkeysEnabled`. The
+              // controller deliberately ignores the chords while an
+              // interactive element is focused, so focusing one leaves only
+              // the WebView's native accelerator path, which is what this
+              // stage exists to observe.
+              //
+              // Fail closed: with nothing interactive focused the chords are
+              // the app's, so the stage records an error instead of a pass.
+              const focusCall = await httpJson(
+                `${driverBaseUrl}/session/${sessionId}/execute/sync`,
+                {
+                  method: "POST",
+                  body: {
+                    script:
+                      "const el = document.querySelector(\"textarea, input, select, [contenteditable='true']\");" +
+                      "if (el) el.focus();" +
+                      "return el ? document.activeElement.tagName : null;",
+                    args: [],
+                  },
+                  timeoutMs: CDP_STEP_TIMEOUT_MS,
+                },
+              );
+              const focused =
+                focusCall.status === null
+                  ? {
+                      value: null,
+                      error: `could not focus an interactive element: ${focusCall.error ?? "no response"}`,
+                    }
+                  : parseExecuteResponse(focusCall.text);
+              const focusedTag = typeof focused.value === "string" ? focused.value : null;
+              // Recorded, and the chords are NOT sent: without an interactive
+              // focus they would measure the app's zoom feature, which is not
+              // this stage's subject.
+              const focusError =
+                focused.error !== null || focusedTag === null
+                  ? (focused.error ??
+                    "no interactive element was focused, so the zoom chords would exercise the app's own zoom feature instead of the WebView")
+                  : null;
+
               const baseline = await readZoomFromDriver(driverBaseUrl, sessionId);
               zoomHotkeys.baseline = baseline.read;
-              zoomHotkeys.error = baseline.error;
-              if (baseline.read !== null) {
+              zoomHotkeys.error = focusError ?? baseline.error;
+              if (focusError === null && baseline.read !== null) {
                 for (const shortcut of ZOOM_SHORTCUTS) {
                   const before = await readZoomFromDriver(driverBaseUrl, sessionId);
                   const step: {

@@ -18,7 +18,7 @@ import { threadListAdapter } from "../../../app/adapter";
 import { useAppChatRuntime } from "../../../runtime";
 import { ChatWindow } from "../../../components/ChatWindow";
 import { ChatHeader } from "../../chat/components/ChatHeader";
-import { NEW_DRAFT_TAB_ID, activeTab, useChatTabsStore } from "../../chat/state/chatTabs";
+import { NEW_DRAFT_TAB_ID, useChatTabsStore } from "../../chat/state/chatTabs";
 import { getWelcomeEngineSnapshot } from "../../chat/state/welcomeEngine";
 import { peekMaterializedEngine } from "../../chat/state/materializeDraft";
 import { logger } from "../../../lib/logger";
@@ -34,19 +34,17 @@ export function DraftChatHost() {
 }
 
 function DraftChatInner() {
-  // Mirrors AppShell's handleThreadIdChange exactly. The callback fires once
-  // when the new-thread runtime reports the id returned by `initialize()`.
+  // The callback fires once when the new-thread runtime reports the id
+  // returned by `initialize()`. `resolveDraftId` is deliberately the only
+  // action here: it clears the draft flag and moves `localActiveKey` ONLY when
+  // it still points at the draft, so a user who switched tabs while
+  // `initialize()` was in flight keeps their current tab.
   const onThreadIdChange = useCallback((id: string | undefined) => {
     if (!id) return;
-    const state = useChatTabsStore.getState();
-    const current = activeTab(state);
     logger.info("app", "runtime.bind", { threadId: id });
-    if (current?.kind === "chat" && current.ref === NEW_DRAFT_TAB_ID) {
-      state.resolveDraftId(id, peekMaterializedEngine(id) ?? getWelcomeEngineSnapshot().engine);
-    } else {
-      // Presentation-only runtime binding; never mutates shared membership.
-      state.presentChat(id);
-    }
+    useChatTabsStore
+      .getState()
+      .resolveDraftId(id, peekMaterializedEngine(id) ?? getWelcomeEngineSnapshot().engine);
   }, []);
 
   // `undefined` makes this a new-thread runtime: the first send runs

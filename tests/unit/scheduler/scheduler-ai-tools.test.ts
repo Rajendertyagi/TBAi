@@ -9,6 +9,8 @@
  * execution is avoided — run_now is only exercised on the missing-job branch.
  */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { readFileSync } from "node:fs";
+import { repoPath } from "../../helpers/repo-root";
 import { db } from "@/db";
 import { registry } from "@/config/providers.ts";
 import { schedulerStore } from "@/services/scheduler/schedulerStore.ts";
@@ -100,6 +102,20 @@ describe("scheduler AI tool (consolidated)", () => {
     expect(result).toEqual(expect.objectContaining({ ok: false, error: expect.any(String) }));
   }
 
+  describe("create handler narrows args through JobCreate, never `as any`", () => {
+    it("has no `as any` in the create handler", () => {
+      // A type-level defect compiles silently, so a source guard is the only
+      // check that can fail when one is re-introduced. Scoped to the create
+      // handler: update() casts its untyped REST args deliberately.
+      const source = readFileSync(repoPath("src/services/scheduler/schedulerTools.ts"), "utf8");
+      const createStart = source.indexOf("async create(");
+      const createEnd = source.indexOf("async list(");
+      expect(createStart).toBeGreaterThan(-1);
+      expect(createEnd).toBeGreaterThan(createStart);
+      expect(source.slice(createStart, createEnd)).not.toMatch(/\bas any\b/);
+    });
+  });
+
   describe("runScheduler actions", () => {
     it("create returns ok + job summary and persists it", async () => {
       const res = await runScheduler(baseCreateArgs());
@@ -110,6 +126,30 @@ describe("scheduler AI tool (consolidated)", () => {
       expect(res.job?.name).toBe("ai job");
       expect(res.id).toBe(res.job?.id);
       expect(schedulerStore.get(res.job!.id)).not.toBeNull();
+    });
+
+    it("create persists the OpenCode engine fields read from typed args", async () => {
+      const res = await runScheduler(
+        baseCreateArgs({
+          engine: "opencode",
+          opencodeSessionStrategy: "fresh",
+          opencodeAgent: "build",
+          opencodeModel: "opencode-model",
+          opencodeVariant: "high",
+          opencodePermissions: "autonomous_coding",
+          workspaceFolderId: "folder-1",
+        }),
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      const stored = schedulerStore.get(res.job!.id);
+      expect(stored?.engine).toBe("opencode");
+      expect(stored?.opencodeSessionStrategy).toBe("fresh");
+      expect(stored?.opencodeAgent).toBe("build");
+      expect(stored?.opencodeModel).toBe("opencode-model");
+      expect(stored?.opencodeVariant).toBe("high");
+      expect(stored?.opencodePermissions).toBe("autonomous_coding");
+      expect(stored?.workspaceFolderId).toBe("folder-1");
     });
 
     it("create validates the provider exists", async () => {

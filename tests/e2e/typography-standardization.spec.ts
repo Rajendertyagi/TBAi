@@ -635,9 +635,14 @@ test.describe("Mermaid renderer font and scaling integration", () => {
       const svg = diagram.locator("svg").first();
       await expect(svg).toBeVisible({ timeout: 30_000 });
 
-      // 2. Initial font family inside SVG text elements matches Roboto
+      // 2. Initial font family of the rendered node label matches Roboto.
+      //
+      // Mermaid 11 renders flowchart node labels as HTML inside
+      // `<foreignObject>` (htmlLabels defaults true), so there is no `<text>`
+      // element to read. The label's own text is the element the user reads,
+      // and its computed family is the renderer's font.
       const initialTextFamily = await svg
-        .locator("text")
+        .getByText("Start")
         .first()
         .evaluate((el) => getComputedStyle(el).fontFamily);
       expect(initialTextFamily.toLowerCase()).toContain("roboto");
@@ -671,7 +676,7 @@ test.describe("Mermaid renderer font and scaling integration", () => {
         .poll(
           async () => {
             return updatedSvg
-              .locator("text")
+              .getByText("Start")
               .first()
               .evaluate((el) => getComputedStyle(el).fontFamily.toLowerCase());
           },

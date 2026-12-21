@@ -28,6 +28,7 @@ import {
   MERMAID_GANTT_USE_WIDTH_PX,
   mermaidErrorHint,
   MermaidRendererInner,
+  sizeMermaidSvgForRem,
   StreamdownMermaidRenderer,
   useMermaidFixAction,
 } from "@web/components/assistant-ui/elements/streamdownMermaid.tsx";
@@ -389,6 +390,26 @@ describe("buildMermaidConfig color normalization", () => {
     // useMaxWidth:false. Real horizontal scrolling is checked live.
     expect(scale?.className).not.toContain("max-w-full");
   }, 30000);
+
+  it("expresses the inline SVG width in rem so Interface Size scales it", () => {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 160 80" style="max-width: 160px;"><g><text>Start</text></g></svg>';
+    const sized = sizeMermaidSvgForRem(svg);
+    const parsed = new DOMParser().parseFromString(sized, "image/svg+xml").documentElement;
+    const style = parsed.getAttribute("style") ?? "";
+    // viewBox width 160 at mermaid's 16px layout size.
+    expect(style).toContain("width:10.0000rem");
+    // The engine's px max-width would clamp the rem width back to 160px.
+    expect(style).toContain("max-width:none");
+    // The engine's content is untouched.
+    expect(parsed.querySelector("text")?.textContent).toBe("Start");
+  });
+
+  it("leaves an SVG without a usable viewBox unchanged", () => {
+    const noViewBox = '<svg xmlns="http://www.w3.org/2000/svg" width="10"></svg>';
+    expect(sizeMermaidSvgForRem(noViewBox)).toBe(noViewBox);
+    expect(sizeMermaidSvgForRem("not an svg")).toBe("not an svg");
+  });
 
   it("pins the readable gantt layout config", () => {
     const config = buildMermaidConfig(false, () => "");
