@@ -43,8 +43,14 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DATA_DIR } from "../src/config/data-dir";
+import { OPENCODE_CONFIG } from "../src/config/opencode";
 import { startStubProvider } from "../tests/harness/opencodeStubProvider";
-import { buildStubOpenCodeConfig, STUB_MODEL_ID } from "../tests/harness/opencodeStubConfig";
+import {
+  buildStubOpenCodeConfig,
+  STUB_MODEL_ID,
+  STUB_PROVIDER_ID,
+} from "../tests/harness/opencodeStubConfig";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_SPEC = "tests/e2e/opencode/opencode-managed-restart-recovery.spec.ts";
@@ -186,6 +192,27 @@ export async function runManagedRestartE2E(options: ManagedRestartRunOptions): P
     if (!inside(root, v)) throw new Error(`${k} escapes root: ${v}`);
   }
 
+  /**
+   * The managed child's registration file, rooted in THIS run's isolated data
+   * dir.
+   *
+   * The child is spawned with `XDG_STATE_HOME=<DATA_DIR>/opencode-home/state`
+   * (`managedProfileStateHomeDir` in src/services/opencode/registration.ts), so
+   * the `--service` server registers there. The `XDG_STATE_HOME` this runner
+   * hands to TBAi is where an EXTERNAL service registers; the managed child
+   * never writes it, and reading it is the defect this path replaces. Every
+   * segment comes from a production constant except the `state` directory
+   * name, which mirrors `managedProfileStateHomeDir`; the harness therefore
+   * cannot drift from the layout without failing loudly at the read.
+   */
+  const registrationPath = path.join(
+    iso.tbaiDataDir,
+    path.relative(DATA_DIR, OPENCODE_CONFIG.serverHomeDir),
+    "state",
+    OPENCODE_CONFIG.registrationStateDirName,
+    OPENCODE_CONFIG.registrationDefaultFilename,
+  );
+
   const ts = path.basename(root);
   const fixedMarker = `UI-RESTART-MARKER-${ts}-${process.pid}`;
   const stub = await startStubProvider({
@@ -299,6 +326,39 @@ export async function runManagedRestartE2E(options: ManagedRestartRunOptions): P
     );
     log("tbai ready");
 
+    /**
+     * Wait until the isolated OpenCode catalogue actually carries the stub
+     * model.
+     *
+     * OpenCode populates providers ASYNCHRONOUSLY after the server starts
+     * listening, and the first catalogue read can return only the built-in
+     * providers. Measured locally on the same code: `models=10` (no stub) on
+     * two of five runs, `models=11` on the other three. The chat UI reads the
+     * list once per mount, so a run that starts during that window silently
+     * binds a real free model - the transcript assertions pass while the
+     * stub-request guard fails the step. Waiting here makes the scenario
+     * deterministic; it does not retune a timeout.
+     */
+    await waitFor(
+      async () => {
+        try {
+          const response = await fetch(`${base}/api/opencode/capabilities`);
+          if (!response.ok) return false;
+          const body = (await response.json()) as {
+            models?: Array<{ providerID?: string; id?: string }>;
+          };
+          return (body.models ?? []).some(
+            (model) => model.providerID === STUB_PROVIDER_ID && model.id === STUB_MODEL_ID,
+          );
+        } catch {
+          return false;
+        }
+      },
+      60_000,
+      "the stub model in the OpenCode catalogue",
+    );
+    log("stub model in catalogue");
+
     // Control protocol for the orderly-shutdown scenario. Non-blocking polling
     // keeps the event loop free for the in-process stub (the B1 fix).
     if (options.controlDir) {
@@ -373,6 +433,8 @@ export async function runManagedRestartE2E(options: ManagedRestartRunOptions): P
           TBAI_RESTART_EVIDENCE_DIR: evidenceDir,
           TBAI_RESTART_TEMP_ROOT: root,
           TBAI_RESTART_FIXED_MARKER: fixedMarker,
+          TBAI_RESTART_REGISTRATION_PATH: registrationPath,
+          TBAI_RESTART_OPENCODE_MODEL: `${STUB_PROVIDER_ID}/${STUB_MODEL_ID}`,
           ...(options.controlDir ? { TBAI_RESTART_CONTROL_DIR: options.controlDir } : {}),
         },
         stdio: "inherit",

@@ -14,7 +14,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { db } from "@/db";
 import { conversationInput } from "../../helpers/conversation-fixtures";
-import { conversationService, messageService } from "@/services/storage";
+import { conversationService, messageService, upsertStoredSync } from "@/services/storage";
 import { chainFromTo } from "../../helpers/dom/audit-harness.ts";
 
 const AUTHORITATIVE = chainFromTo(1, 500);
@@ -41,14 +41,24 @@ beforeAll(async () => {
   CONVERSATION = db
     .query<{ id: string }, [string]>("SELECT id FROM conversations ORDER BY rowid DESC LIMIT 1")
     .get("x")!.id;
-  for (let i = 0; i < AUTHORITATIVE.length; i += 1) {
-    await messageService.upsertStored(CONVERSATION, {
-      id: AUTHORITATIVE[i],
-      parent_id: i === 0 ? null : AUTHORITATIVE[i - 1],
-      format: "raw",
-      content: { parts: [{ type: "text", text: `body ${AUTHORITATIVE[i]}` }] },
-    });
-  }
+  // ONE transaction for the whole seed.
+  //
+  // `messageService.upsertStored` commits per message, so this seeded 500
+  // separate WAL appends. On the windows-latest runner that hook measured
+  // 46.7s and hit Bun's 30s hook timeout (Verify run #330; the rest of the
+  // suite was green). `upsertStoredSync` is exactly what `upsertStored`
+  // delegates to, so the stored chain and every guard are identical - only
+  // the commit count changes, from 500 to 1.
+  db.transaction(() => {
+    for (let i = 0; i < AUTHORITATIVE.length; i += 1) {
+      upsertStoredSync(CONVERSATION, {
+        id: AUTHORITATIVE[i],
+        parent_id: i === 0 ? null : AUTHORITATIVE[i - 1],
+        format: "raw",
+        content: { parts: [{ type: "text", text: `body ${AUTHORITATIVE[i]}` }] },
+      });
+    }
+  })();
 });
 
 afterAll(() => {

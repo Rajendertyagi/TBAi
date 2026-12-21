@@ -8,6 +8,7 @@ import {
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { STUB_MODEL_NAME } from "../../harness/opencodeStubConfig";
 
 const ROUTE_TIMEOUT_MS = 30_000;
 const SERVER_TIMEOUT_MS = 120_000;
@@ -20,8 +21,12 @@ function requireEnv(name: string): string {
 }
 
 const EVIDENCE_DIR = requireEnv("TBAI_RESTART_EVIDENCE_DIR");
-const TEMP_ROOT = requireEnv("TBAI_RESTART_TEMP_ROOT");
-const REGISTRATION_PATH = path.join(TEMP_ROOT, "xdg-state", "opencode", "service.json");
+// Where the managed child's `--service` server actually publishes its
+// registration. The runner owns this path because it owns the isolation
+// layout; deriving it here from `TEMP_ROOT` previously guessed
+// `<root>/xdg-state` and broke when the managed profile moved under
+// `DATA_DIR/opencode-home/state` (P4). See scripts/run-managed-restart-e2e.ts.
+const REGISTRATION_PATH = requireEnv("TBAI_RESTART_REGISTRATION_PATH");
 
 function writeEvidence(name: string, data: unknown): void {
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
@@ -339,6 +344,18 @@ async function openCodeDraft(page: Page): Promise<void> {
   await expect(page.getByRole("textbox", { name: /Send a message/ })).toBeVisible({
     timeout: ROUTE_TIMEOUT_MS,
   });
+  // Pin the stub model in the composer chip.
+  //
+  // OpenCode advertises its OWN built-in default (`opencode/big-pickle`), not
+  // the isolated opencode.json's `model`, so a draft left on the server default
+  // never reaches the stub provider. The runner fails closed on a passing
+  // Playwright run with zero stub requests, so relying on the default makes the
+  // acceptance unverifiable. This is the same selection a user makes in the
+  // chip; the model name comes from the stub config, not a copied string.
+  await page.getByRole("button", { name: "Model", exact: true }).click();
+  const stubOption = page.getByRole("option", { name: new RegExp(STUB_MODEL_NAME) });
+  await expect(stubOption).toBeVisible({ timeout: ROUTE_TIMEOUT_MS });
+  await stubOption.click();
 }
 
 test("Code UI recovers same OpenCode transcript after managed child restart and reload", async ({

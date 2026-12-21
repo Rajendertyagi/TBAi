@@ -40,6 +40,9 @@ export const STUB_PROVIDER_ID = "stub";
 /** The model id as OpenCode knows it (the `models` map key). */
 export const STUB_MODEL_ID = "tiny";
 
+/** Display name of the stub model in OpenCode's catalogue (the chip's label). */
+export const STUB_MODEL_NAME = "Stub Tiny";
+
 /** The model id sent to the provider (`modelID`). */
 export const STUB_UPSTREAM_MODEL_ID = "tiny";
 
@@ -87,7 +90,7 @@ export function buildStubOpenCodeConfig(
         models: {
           [STUB_MODEL_ID]: {
             modelID: STUB_UPSTREAM_MODEL_ID,
-            name: "Stub Tiny",
+            name: STUB_MODEL_NAME,
             // Declared, not assumed: OpenCode's fallback would claim tools on an
             // 8192 window is never what a test wants to rely on.
             capabilities: { tools: true, input: ["text"], output: ["text"] },

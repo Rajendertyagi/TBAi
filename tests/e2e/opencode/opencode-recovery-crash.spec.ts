@@ -31,8 +31,7 @@ import {
 } from "../../harness/opencodeRecoveryE2E";
 
 const EVIDENCE_DIR = requireEnv("TBAI_RESTART_EVIDENCE_DIR");
-const TEMP_ROOT = requireEnv("TBAI_RESTART_TEMP_ROOT");
-const REGISTRATION_PATH = path.join(TEMP_ROOT, "xdg-state", "opencode", "service.json");
+const REGISTRATION_PATH = requireEnv("TBAI_RESTART_REGISTRATION_PATH");
 
 function writeEvidence(name: string, data: unknown): void {
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });

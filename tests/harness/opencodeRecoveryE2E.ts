@@ -114,7 +114,17 @@ export async function createConversationAndSubmit(
 
   const created = await fetchJson(request, "/api/conversations", {
     method: "POST",
-    data: { engine: "opencode", title: `recovery-${marker}` },
+    data: {
+      engine: "opencode",
+      title: `recovery-${marker}`,
+      // The managed server advertises OpenCode's OWN built-in default, not the
+      // isolated stub config's `model`, so an unbound session never reaches the
+      // stub. The runner passes the stub reference; a stored model wins over
+      // the server default (`sessionModel.ts#pickSessionModel`).
+      ...(process.env.TBAI_RESTART_OPENCODE_MODEL
+        ? { opencodeModel: process.env.TBAI_RESTART_OPENCODE_MODEL }
+        : {}),
+    },
   });
   if (!created.ok) throw new Error(`conversation create failed: ${created.status} ${created.text}`);
   const conversationId = created.body.id as string;
