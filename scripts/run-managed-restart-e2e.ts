@@ -50,6 +50,7 @@ import {
   buildStubOpenCodeConfig,
   STUB_MODEL_ID,
   STUB_PROVIDER_ID,
+  STUB_ROOMY_CONTEXT_LIMIT,
 } from "../tests/harness/opencodeStubConfig";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -295,7 +296,17 @@ export async function runManagedRestartE2E(options: ManagedRestartRunOptions): P
   };
 
   try {
-    const config = { ...buildStubOpenCodeConfig(stub.baseURL), plugin: [] };
+    // Roomy model window on purpose: these tests are about restart recovery,
+    // never compaction. With the stub's default 8K window OpenCode compacts
+    // before the first turn and AGAIN after the recovery continuation; the
+    // second is a checkpoint update, which the stub does not answer as a
+    // summary, so the turn fails with `compaction.failed` and no assistant
+    // response is ever persisted - a harness artifact that looked like a
+    // recovery defect.
+    const config = {
+      ...buildStubOpenCodeConfig(stub.baseURL, { contextLimit: STUB_ROOMY_CONTEXT_LIMIT }),
+      plugin: [],
+    };
     fs.writeFileSync(iso.configFile, JSON.stringify(config, null, 2), "utf8");
     fs.writeFileSync(path.join(evidenceDir, "fixed-marker.txt"), fixedMarker, "utf8");
     fs.writeFileSync(

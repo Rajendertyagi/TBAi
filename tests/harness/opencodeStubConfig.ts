@@ -49,6 +49,20 @@ export const STUB_UPSTREAM_MODEL_ID = "tiny";
 /** Declared context window. Small enough that automatic compaction is reachable. */
 export const STUB_CONTEXT_LIMIT = 8_192;
 
+/**
+ * A realistic context window, for tests that are NOT about compaction.
+ *
+ * The 8,192-token default exists so automatic compaction is reachable in
+ * conformance tests. In every other acceptance run it is a liability: a normal
+ * turn with the agent system prompt already crosses the compaction threshold,
+ * so OpenCode compacts before answering and again after every continuation.
+ * A second compaction in one session is a checkpoint UPDATE, whose prompt the
+ * stub does not answer as a summary, so the turn fails for a reason unrelated
+ * to what the test proves. 200,000 is the window OpenCode assumes for a
+ * catalogue-absent model, i.e. the value the stub would get by falling back.
+ */
+export const STUB_ROOMY_CONTEXT_LIMIT = 200_000;
+
 /** Declared output ceiling. */
 export const STUB_OUTPUT_LIMIT = 1_024;
 
@@ -65,7 +79,7 @@ export const OPENCODE_V2_COMPATIBLE_PACKAGE = "@opencode/ai/providers/openai-com
  * Builds the isolated `opencode.json` for a stub-backed session.
  *
  * @param baseURL The stub's `/v1` base URL.
- * @param apiKey Placeholder, because the openai-compatible provider requires the
+ * @param options.apiKey Placeholder, because the openai-compatible provider requires the
  *   field to be present and the stub never checks it. Deliberately NOT shaped
  *   like a credential, and the previous value is deliberately not quoted here
  *   either: it was fake, but it matched every `sk-` secret-scanner rule and would
@@ -73,12 +87,17 @@ export const OPENCODE_V2_COMPATIBLE_PACKAGE = "@opencode/ai/providers/openai-com
  *   with HTTP Basic (`OPENCODE_PASSWORD`, set by the harness); this field never
  *   leaves the loopback stub, so an obviously non-secret value carries the same
  *   behaviour with none of the scanner noise.
+ * @param options.contextLimit Declared model window. Defaults to the
+ *   compaction-sized {@link STUB_CONTEXT_LIMIT}; pass
+ *   {@link STUB_ROOMY_CONTEXT_LIMIT} when the test is not about compaction.
  * @returns A config document OpenCode v2 accepts.
  */
 export function buildStubOpenCodeConfig(
   baseURL: string,
-  apiKey = "tbai-stub-no-auth-required",
+  options: { readonly apiKey?: string; readonly contextLimit?: number } = {},
 ): Record<string, unknown> {
+  const apiKey = options.apiKey ?? "tbai-stub-no-auth-required";
+  const contextLimit = options.contextLimit ?? STUB_CONTEXT_LIMIT;
   return {
     $schema: "https://opencode.ai/config.json",
     model: `${STUB_PROVIDER_ID}/${STUB_MODEL_ID}`,
@@ -94,7 +113,7 @@ export function buildStubOpenCodeConfig(
             // Declared, not assumed: OpenCode's fallback would claim tools on an
             // 8192 window is never what a test wants to rely on.
             capabilities: { tools: true, input: ["text"], output: ["text"] },
-            limit: { context: STUB_CONTEXT_LIMIT, output: STUB_OUTPUT_LIMIT },
+            limit: { context: contextLimit, output: STUB_OUTPUT_LIMIT },
           },
         },
       },

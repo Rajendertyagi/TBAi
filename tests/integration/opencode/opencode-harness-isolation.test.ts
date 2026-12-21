@@ -30,6 +30,7 @@ import {
   STUB_CONTEXT_LIMIT,
   STUB_MODEL_ID,
   STUB_PROVIDER_ID,
+  STUB_ROOMY_CONTEXT_LIMIT,
 } from "../../harness/opencodeStubConfig.ts";
 import { startStubProvider, summariseStubRequest } from "../../harness/opencodeStubProvider.ts";
 
@@ -138,6 +139,24 @@ describe("stub config: v2 names, declared capabilities, sized compaction", () =>
     expect(keep).toBeLessThan(STUB_CONTEXT_LIMIT);
     expect(config.compaction.auto).toBe(true);
     expect(config.compaction.buffer).toBe(STUB_COMPACTION_BUFFER);
+  });
+
+  it("honours a context override without changing the compaction policy", () => {
+    // Non-compaction acceptance runs (managed-restart recovery) need a window
+    // that cannot trigger auto-compaction. The override moves only the model
+    // window: compaction stays enabled, so a test that DOES want it still gets
+    // the same policy.
+    const roomy = buildStubOpenCodeConfig("http://127.0.0.1:1/v1", {
+      contextLimit: STUB_ROOMY_CONTEXT_LIMIT,
+    }) as {
+      providers: Record<string, { models: Record<string, { limit: { context: number } }> }>;
+      compaction: Record<string, unknown>;
+    };
+    expect(roomy.providers[STUB_PROVIDER_ID].models[STUB_MODEL_ID].limit.context).toBe(
+      STUB_ROOMY_CONTEXT_LIMIT,
+    );
+    expect(roomy.compaction.auto).toBe(true);
+    expect(roomy.compaction.keep).toEqual({ tokens: STUB_COMPACTION_KEEP_TOKENS });
   });
 
   it("selects the stub as the default so a bare session already uses it", () => {
