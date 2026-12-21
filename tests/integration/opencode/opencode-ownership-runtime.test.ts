@@ -30,6 +30,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { OPENCODE_CONFIG } from "@/config/opencode.ts";
+import { DATA_DIR } from "@/config/data-dir.ts";
+import { managedRegistrationFilePath } from "@/services/opencode/registration.ts";
 import { resolveManagedBinary } from "@/services/opencode/runtime.ts";
 import {
   allocateTestLoopbackPort,
@@ -134,6 +136,23 @@ function createIsolation(label: string): RuntimeIsolation {
   writeIsolatedOpenCodeConfig(isolation, {});
   assertRuntimeIsolationPaths(isolation);
   return isolation;
+}
+
+/**
+ * The managed child's registration file.
+ *
+ * The child runs with `DATA_DIR=<isolation>/tbai-data`, so its managed profile
+ * state home is `<DATA_DIR>/opencode-home/state` and the `--service` server
+ * registers there. The shared `XDG_STATE_HOME` path is where an EXTERNAL
+ * service registers; the managed child never writes it. Both halves are
+ * derived from production code so the test cannot drift from the layout.
+ */
+function managedRegistrationPath(isolation: RuntimeIsolation): string {
+  const serverHomeDir = path.join(
+    isolation.tbaiDataDir,
+    path.relative(DATA_DIR, OPENCODE_CONFIG.serverHomeDir),
+  );
+  return managedRegistrationFilePath({ ...OPENCODE_CONFIG, serverHomeDir });
 }
 
 function isolatedEnv(
@@ -294,11 +313,11 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
 
       // Write a service.json registration pointing to the running external service.
       // Managed-only runtime must not adopt or attach to it.
-      const regDir = path.join(isolation.xdgStateHome, "opencode");
-      fs.mkdirSync(regDir, { recursive: true });
-      const regPath = path.join(regDir, "service.json");
+      const externalRegDir = path.join(isolation.xdgStateHome, "opencode");
+      fs.mkdirSync(externalRegDir, { recursive: true });
+      const externalRegPath = path.join(externalRegDir, "service.json");
       fs.writeFileSync(
-        regPath,
+        externalRegPath,
         JSON.stringify({
           url: serviceUrl,
           pid: service.pid,
@@ -326,10 +345,16 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       expect(pidAlive(service.pid)).toBe(true);
       expect(await descendantAlive(serviceUrl)).toBe(true);
 
-      // Registration is published for the managed child, not the external service.
-      expect(fs.existsSync(regPath)).toBe(true);
-      const reg = JSON.parse(fs.readFileSync(regPath, "utf8"));
-      expect(reg.pid).toBe(run.ready.managedPid);
+      // Registration is published in the MANAGED profile for the managed child,
+      // not in the shared external registration file.
+      const managedRegPath = managedRegistrationPath(isolation);
+      expect(fs.existsSync(managedRegPath)).toBe(true);
+      const managedReg = readJson<{ pid: number }>(managedRegPath);
+      expect(managedReg.pid).toBe(run.ready.managedPid);
+
+      // The external registration is untouched: neither adopted nor overwritten.
+      const externalReg = readJson<{ pid: number }>(externalRegPath);
+      expect(externalReg.pid).toBe(service.pid);
 
       // Cleaning up the managed sidecar does NOT terminate the external service.
       await cleanupRun(run);
@@ -367,10 +392,11 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       expect(pidAlive(firstOpenCode)).toBe(true);
       expect(await descendantAlive(first.ready.baseUrl)).toBe(true);
 
-      // Verify service registration was published for firstOpenCode
-      const regPath = path.join(isolation.xdgStateHome, "opencode", "service.json");
+      // Verify service registration was published for firstOpenCode in the
+      // managed profile (not the shared XDG_STATE_HOME path).
+      const regPath = managedRegistrationPath(isolation);
       expect(fs.existsSync(regPath)).toBe(true);
-      const reg1 = JSON.parse(fs.readFileSync(regPath, "utf8"));
+      const reg1 = readJson<{ pid: number }>(regPath);
       expect(reg1.pid).toBe(firstOpenCode);
 
       // Crash path: only the shell's job can save this; no graceful stop runs.
@@ -399,7 +425,7 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       expect(pidAlive(secondOpenCode)).toBe(true);
 
       // Verify registration was updated for secondOpenCode
-      const reg2 = JSON.parse(fs.readFileSync(regPath, "utf8"));
+      const reg2 = readJson<{ pid: number }>(regPath);
       expect(reg2.pid).toBe(secondOpenCode);
     } finally {
       if (second) await cleanupRun(second);

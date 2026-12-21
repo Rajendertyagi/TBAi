@@ -182,6 +182,35 @@ export function isAssistantMessageEvent(event: V2Event): boolean {
   );
 }
 
+/**
+ * Whether an event must be held while the history is loading.
+ *
+ * Content events are held so a projection that replaces the transcript cannot
+ * erase them. The live-state events are held for the opposite reason: applied
+ * before the snapshot, they can establish a running or retrying state that the
+ * snapshot - the server's own answer - may contradict. A durable event
+ * delivered during hydration may also be a replay of history rather than new
+ * work, and the client cannot tell the two apart from the envelope alone.
+ *
+ * Held events are replayed after the commit with `replayed: true`: their
+ * transcript contribution is kept and their live-state claim is refused. The
+ * activity probe that follows hydration is the authoritative source for
+ * activity, so a genuinely live event is not lost - it is confirmed there.
+ *
+ * @param event - The event.
+ * @returns True for content events and durable live-state events.
+ */
+export function isHydrationHeldEvent(event: V2Event): boolean {
+  if (isAssistantMessageEvent(event)) return true;
+  const establishesLiveState =
+    event.type === "session.execution.started" || event.type === "session.status";
+  if (!establishesLiveState) return false;
+  // Held only when the envelope carries a durable identity: a non-durable
+  // event can only be live. `session.status` does not declare `durable` in the
+  // client's type even though the server may stamp it, hence the `in` check.
+  return "durable" in event && event.durable !== undefined;
+}
+
 /** One buffered event, with the ordinal that dates it. */
 export interface BufferedEvent {
   readonly ordinal: number;

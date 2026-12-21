@@ -567,6 +567,53 @@ function withRetryScheduled(
 }
 
 function applyKnownEvent(state: V2ThreadState, event: V2Event, replayed = false): V2ThreadState {
+  const next = applyEventEffect(state, event);
+  return replayed ? withoutLiveState(next, state) : next;
+}
+
+/**
+ * Takes the live runtime state back out of an event's effect.
+ *
+ * A replay is HISTORICAL evidence: it proves that something happened, not that
+ * it is happening now. The transcript it carries is still written - that is
+ * content - but everything that describes the CURRENT process is refused:
+ * activity and its ordering marker, the live retry, the execution branch, and
+ * a revert recovery it may have staged. A durable `session.retry.scheduled`
+ * is the case this rule was first written for, and the rule is the same for
+ * every event type: `session.execution.started` from a replay proves a run
+ * began once, not that one is running; `session.step.started` proves a step
+ * existed, not that it is streaming.
+ *
+ * The fields are restored as a group so the result can never hold a live retry
+ * with a replayed execution, or the reverse. The state is returned unchanged
+ * when the event moved none of them, which keeps the reducer's identity
+ * contract for a replay that only wrote content.
+ *
+ * @param next - The state after the event's effect.
+ * @param previous - The state before it.
+ * @returns `next` with the live fields taken from `previous`.
+ */
+function withoutLiveState(next: V2ThreadState, previous: V2ThreadState): V2ThreadState {
+  if (
+    next.activity === previous.activity &&
+    next.activityRevision === previous.activityRevision &&
+    next.retry === previous.retry &&
+    next.execution === previous.execution &&
+    next.revertRecovery === previous.revertRecovery
+  ) {
+    return next;
+  }
+  return {
+    ...next,
+    activity: previous.activity,
+    activityRevision: previous.activityRevision,
+    retry: previous.retry,
+    execution: previous.execution,
+    revertRecovery: previous.revertRecovery,
+  };
+}
+
+function applyEventEffect(state: V2ThreadState, event: V2Event): V2ThreadState {
   switch (event.type) {
     case "session.moved": {
       const newDir = event.data.location?.directory;
@@ -682,14 +729,14 @@ function applyKnownEvent(state: V2ThreadState, event: V2Event, replayed = false)
       // The historical part is written either way: it is transcript content,
       // not live state. Only a LIVE observation may establish the wait; a
       // replayed durable record proves an attempt happened, not that a wait is
-      // still counting down.
+      // still counting down, so `withoutLiveState` refuses the wait for a
+      // replay while keeping this part.
       const transcript = applyAssistantEvent(state, event.data.assistantMessageID, {
         kind: "retry",
         id: `retry:${event.data.assistantMessageID}`,
         order: state.messages[event.data.assistantMessageID]?.parts.length ?? 0,
         value: event.data.attempt > 0 ? `retry ${event.data.attempt}` : "retry",
       });
-      if (replayed) return transcript;
       return withRetryScheduled(
         transcript,
         event.data.attempt,

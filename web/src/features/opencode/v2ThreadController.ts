@@ -76,7 +76,7 @@ import { AttemptSupersededError, createAttempt, type Attempt } from "./sync/atte
 import { StartupTimeoutError, withDeadline } from "./sync/startupGate";
 import {
   createEventPipeline,
-  isAssistantMessageEvent,
+  isHydrationHeldEvent,
   type EventPipelineHost,
 } from "./sync/eventPipeline";
 import {
@@ -1255,7 +1255,7 @@ export function createV2ThreadController(
       // still OBSERVED and, during hydration, BUFFERED: buffering is about the
       // stream's ordering, not about accepting the event's facts.
       dispatch({ type: "v2_event", event, mode: "observe-only" });
-      if (isAssistantMessageEvent(event) && (currentAttempt?.hydrating ?? false)) {
+      if (isHydrationHeldEvent(event) && (currentAttempt?.hydrating ?? false)) {
         pipeline.buffer(event, eventOrdinal);
       }
       logger.debug("opencode", "runtime.lifecycle_evidence_rejected", {
@@ -1270,7 +1270,7 @@ export function createV2ThreadController(
     }
     runLifecycleTransition(`event:${event.type}`, () => {
       dispatch({ type: "v2_event", event, mode: "observe-only" });
-      if (isAssistantMessageEvent(event)) {
+      if (isHydrationHeldEvent(event)) {
         // Buffering is a property of the LIVE attempt's hydration. A failed or
         // superseded attempt no longer reports `hydrating`, so a dead hydration
         // cannot strand the transcript by buffering every later delta (M4).

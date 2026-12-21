@@ -905,7 +905,7 @@ async function main(): Promise<number> {
   const options = parseArgs(argv);
   if (!options) return 1;
 
-  if (!ensureFreshWebBuild("g3").ok) return 1;
+  if (!(await ensureFreshWebBuild("g3")).ok) return 1;
 
   const openCode: G3OpenCodeInfo = {
     binary: process.env.OPENCODE_BINARY ?? "opencode",

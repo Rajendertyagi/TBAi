@@ -785,7 +785,7 @@ async function main(): Promise<number> {
   const configuration = readDevConfiguration(TAURI_CONF);
   const configuredOrigin = originOf(configuration.devUrl);
 
-  const build = ensureFreshWebBuild("g2");
+  const build = await ensureFreshWebBuild("g2");
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tbai-origin-dev-"));
   const dataDir = path.join(tempRoot, "data");
   fs.mkdirSync(dataDir, { recursive: true });

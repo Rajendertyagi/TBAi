@@ -351,10 +351,13 @@ export type V2ThreadAction =
       readonly event: V2Event;
       readonly mode: "observe-only" | "observe-and-apply";
       /**
-       * True when the event is being replayed from the hydration buffer.
-       * A replayed durable `session.retry.scheduled` updates only the
-       * transcript part: it never establishes a live retry, activity, or a
-       * revision bump. Only live observation may do that.
+       * True when the event is a replay of historical evidence rather than a
+       * live observation - held in the hydration buffer, or otherwise known to
+       * be re-delivered history.
+       *
+       * A replay still writes transcript content, but it never establishes or
+       * clears live runtime state: no retry wait, no activity, no revision
+       * bump, no execution branch. Only live observation may do that.
        */
       readonly replayed?: boolean;
     }

@@ -25,15 +25,47 @@ export interface WebBuildCheck {
   readonly error: string | null;
 }
 
+/** Optional target paths and the build seam for isolated tests. */
+export interface EnsureFreshWebBuildOptions {
+  readonly webRoot?: string;
+  readonly webDist?: string;
+  /**
+   * The build-and-stamp step; defaults to the real web build. Test seam so a
+   * unit test can prove the freshness check runs AFTER the build resolves.
+   */
+  readonly buildAndStamp?: () => Promise<boolean>;
+}
+
+/** The operator-facing reason a failed build is refused. */
+const BUILD_FAILED_ERROR = "the web build failed and left dist/web unstamped";
+
+/** Log a build failure and turn it into a refusal, never a served bundle. */
+function refuseFailedBuild(logPrefix: string, detail?: string): WebBuildCheck {
+  console.error(
+    `[${logPrefix}] build FAILED${detail ? ` (${detail})` : ""} — refusing to run against ` +
+      "a stale or unstamped bundle. Fix the build and re-run.",
+  );
+  return { ok: false, error: BUILD_FAILED_ERROR };
+}
+
 /**
  * Builds (unless `TBAI_E2E_SKIP_BUILD=1`) and confirms `dist/web` is current.
  *
+ * Awaits the build before assessing freshness: `buildWebAndStamp` is async, so
+ * checking first would always observe the pre-build artifact (and on a clean
+ * run, no artifact or stamp at all) and refuse a bundle that is about to be
+ * correct.
+ *
  * @param logPrefix - Driver name for progress lines, e.g. `"g3"`.
+ * @param options - Optional test-only target paths and build seam.
  * @returns Whether the bundle may be served, and why not when it may not.
  */
-export function ensureFreshWebBuild(logPrefix: string): WebBuildCheck {
-  const root = `${WEB_ROOT}`;
-  const dist = `${WEB_DIST}`;
+export async function ensureFreshWebBuild(
+  logPrefix: string,
+  options: EnsureFreshWebBuildOptions = {},
+): Promise<WebBuildCheck> {
+  const root = options.webRoot ?? WEB_ROOT;
+  const dist = options.webDist ?? WEB_DIST;
   if (process.env.TBAI_E2E_SKIP_BUILD === "1") {
     const freshness = assessWebBuild(root, dist);
     console.log(`[${logPrefix}] TBAI_E2E_SKIP_BUILD=1 — ${describeBuildFreshness(freshness)}`);
@@ -46,13 +78,16 @@ export function ensureFreshWebBuild(logPrefix: string): WebBuildCheck {
   }
 
   console.log(`[${logPrefix}] building the web bundle that will be served…`);
-  if (!buildWebAndStamp(runWebBuild, (message) => console.log(`[${logPrefix}] ${message}`))) {
-    console.error(
-      `[${logPrefix}] build FAILED — refusing to run against a stale or unstamped bundle. ` +
-        "Fix the build and re-run.",
-    );
-    return { ok: false, error: "the web build failed and left dist/web unstamped" };
+  const buildAndStamp =
+    options.buildAndStamp ??
+    (() => buildWebAndStamp(runWebBuild, (message) => console.log(`[${logPrefix}] ${message}`)));
+  let built: boolean;
+  try {
+    built = await buildAndStamp();
+  } catch (error) {
+    return refuseFailedBuild(logPrefix, error instanceof Error ? error.message : String(error));
   }
+  if (!built) return refuseFailedBuild(logPrefix);
   const freshness = assessWebBuild(root, dist);
   console.log(`[${logPrefix}] ${describeBuildFreshness(freshness)}`);
   return freshness.status === "current"

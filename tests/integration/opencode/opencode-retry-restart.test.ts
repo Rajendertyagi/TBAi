@@ -1,6 +1,6 @@
 /**
- * Supplemental G6 evidence: retry timing is not restored after the OpenCode
- * process restarts.
+ * Retry timing is not restored from history after the OpenCode process
+ * restarts.
  *
  * ## What this proves
  *
@@ -10,25 +10,41 @@
  * 1. Before the kill: `session.active` is `{ type: "running" }`, a live
  *    `session.retry.scheduled` carries an absolute epoch-ms `at`, and the
  *    assistant message already stores that retry state durably.
- * 2. After the restart, for longer than the original deadline: no new
- *    `session.retry.scheduled`, no `session.execution.started`, no active
- *    entry, and no upstream model request. The durable `retry` state is still
- *    returned by history, unchanged.
- * 3. A NEW prompt is the only thing that establishes a new wait, and its
- *    deadline is a fresh deadline rather than the pre-kill value.
+ * 2. After the restart, for longer than the original deadline: the pre-kill
+ *    wait is never re-announced - no event re-delivers a durable sequence the
+ *    first process already emitted, no retry carries the pre-kill deadline,
+ *    and every retry that IS announced is a fresh wait (its `at` is ahead of
+ *    its own `created`). The durable retry record is not projected back as a
+ *    live countdown, and no idle marker claims the interrupted turn completed.
+ * 3. A NEW prompt still establishes a new wait with a fresh deadline.
+ *
+ * ## OpenCode 2.5.1 continues an interrupted turn by itself
+ *
+ * Measured, not assumed (2026-12-21, pinned binary 2.5.1): after the restart
+ * the server writes a `session.synthetic` restart notice, an
+ * `session.execution.started`, fails the interrupted step and retries a NEW
+ * assistant message with NEW durable sequence numbers and fresh deadlines.
+ * `session.active` reports `{ type: "running" }` while that continuation
+ * runs. So this suite does NOT claim "the restarted process stays silent";
+ * that was the 2.2.6 behavior and it is no longer the contract. It claims the
+ * narrower, load-bearing invariant: history is never replayed as live. The
+ * continuation is the server resuming work; the pre-kill countdown is not
+ * resurrected. The durable sequence is the identity used to tell them apart,
+ * because the continuation's `created` timestamps are legitimately new.
  *
  * Together with `tests/unit/web/opencode/v2RetryActivity.test.ts` ("does not
- * turn a replayed durable record into a live countdown"), this is the process
- * half of "no fabricated countdown": the server does not resume the wait, and
- * the client projects the durable record as transcript state only.
+ * turn a replayed durable record into a live countdown") and
+ * `tests/unit/web/opencode/v2Events.test.ts` ("V2 replayed events never move
+ * live runtime state"), this is the process half of "no fabricated countdown":
+ * the client projects a replayed durable record as transcript state only.
  *
  * ## What this does NOT prove
  *
  * It does NOT exercise the Tauri sidecar restart path, so G6 itself remains
  * Unverified. It says nothing about Tauri process ownership (G2) or about
- * crash-time database integrity beyond reopening the store (G3). The session
- * that was mid-retry is not expected to continue; no automatic resubmission is
- * observed or claimed.
+ * crash-time database integrity beyond reopening the store (G3). It does not
+ * judge whether the server's automatic continuation is desirable - it only
+ * asserts that its events are fresh rather than replayed.
  *
  * ## Process safety
  *
@@ -328,7 +344,7 @@ describeRuntime("real OpenCode: a restarted process does not restore a retry", (
     }
   }, 180_000);
 
-  it("does not resume the wait or restore a countdown after the restart", async () => {
+  it("never restores a pre-kill countdown after the restart", async () => {
     const state = await driveToMidRetry("no-resume");
     let serverB: RuntimeOpenCodeServer | undefined;
     let stopB: (() => void) | undefined;
@@ -339,6 +355,12 @@ describeRuntime("real OpenCode: a restarted process does not restore a retry", (
       const killedAt = Date.now();
       const requestsAtKill = state.stub.requests.length;
       expect(requestsAtKill).toBeGreaterThan(0);
+      const preKillMaxSeq = state.eventsA.reduce((max, event) => {
+        if (event.durable?.aggregateID !== state.sessionId) return max;
+        const seq = event.durable.seq;
+        return seq > max ? seq : max;
+      }, 0);
+      expect(preKillMaxSeq).toBeGreaterThan(0);
 
       serverB = await startRuntimeOpenCodeServer(
         undefined,
@@ -363,15 +385,33 @@ describeRuntime("real OpenCode: a restarted process does not restore a retry", (
           (event.created ?? 0) >= killedAt &&
           (event.data?.sessionID as string | undefined) === state.sessionId,
       );
-      const resumed = sessionEventsAfterKill.filter(
-        (event) =>
-          event.type === "session.retry.scheduled" || event.type === "session.execution.started",
+      // The hazard this suite exists for: durable history re-delivered as if
+      // it were live. A continuation of the turn allocates NEW sequence
+      // numbers, so any event at or below the pre-kill maximum is a replay -
+      // whatever its `created` timestamp says.
+      const replayedSeqs = sessionEventsAfterKill
+        .map((event) => event.durable?.seq)
+        .filter((seq): seq is number => typeof seq === "number" && seq <= preKillMaxSeq);
+      expect(replayedSeqs).toEqual([]);
+      // ...and the pre-kill deadline must never be announced again.
+      const retriesAfterKill = sessionEventsAfterKill.filter(
+        (event) => event.type === "session.retry.scheduled",
       );
-      expect(resumed).toEqual([]);
-      expect(state.stub.requests.length).toBe(requestsAtKill);
+      expect(retriesAfterKill.map((event) => event.data?.at)).not.toContain(state.retryDeadline);
+      // Every announced wait is fresh: its deadline is ahead of its own
+      // creation time. A restored countdown would carry the old deadline.
+      for (const retry of retriesAfterKill) {
+        expect(retry.data?.at as number).toBeGreaterThan(retry.created as number);
+      }
 
       const active = await serverB.json<{ data: Record<string, unknown> }>("/api/session/active");
-      expect(active.data[state.sessionId]).toBeUndefined();
+      // Between retry waits the map may be empty; while the continuation runs
+      // it reports exactly `running`. Any other shape would be a fabricated
+      // activity claim.
+      const activeEntry = active.data[state.sessionId];
+      expect(
+        activeEntry === undefined || (activeEntry as { type?: string }).type === "running",
+      ).toBe(true);
 
       const session = await serverB.json<{ data: { id?: string } }>(
         `/api/session/${state.sessionId}`,
@@ -383,9 +423,17 @@ describeRuntime("real OpenCode: a restarted process does not restore a retry", (
         `/api/session/${state.sessionId}/message`,
         { headers: state.headers() },
       );
-      expect(messages.data.map((message) => message.id)).toEqual(state.messageIdsBeforeKill);
-      const assistant = messages.data.find((message) => message.id === state.assistantMessageId);
-      expect(assistant?.retry).toEqual(state.durableRetry);
+      // Every pre-kill message still exists. The continuation may add its own
+      // (it re-runs the interrupted step), so this is a superset assertion;
+      // equality would now fail for a reason unrelated to restoration.
+      const idsAfterKill = messages.data.map((message) => message.id);
+      for (const id of state.messageIdsBeforeKill) expect(idsAfterKill).toContain(id);
+      // No durable message record still carries the pre-kill wait, so nothing
+      // in history can rebuild the old countdown.
+      const retryDeadlines = messages.data
+        .map((message) => message.retry?.at)
+        .filter((at): at is number => typeof at === "number");
+      expect(retryDeadlines).not.toContain(state.retryDeadline);
       expect(
         messages.data.some((message) => message.type === "idle" && message.outcome === "succeeded"),
       ).toBe(false);

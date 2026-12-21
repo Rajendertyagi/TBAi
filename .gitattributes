@@ -1,0 +1,4 @@
+# Text is compared byte-exactly by tests (e.g. the GenUI skill's bundled
+# reference is generated with LF), so keep Markdown LF in every working tree
+# regardless of core.autocrlf on Windows.
+*.md text eol=lf

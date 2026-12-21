@@ -105,6 +105,15 @@ describeRuntime("real OpenCode: a store round-trips through a copy", () => {
   let sourceDb: string;
   let copyDb: string;
   let before: StoreSnapshot;
+  /**
+   * The source server's HTTP history view, captured before it stops.
+   *
+   * Compared before/after the reopen because it is one representation. The HTTP
+   * view is the stored row PLUS server-merged part rows (`content`), while
+   * `session_message.data` stores `content: []` - comparing those two shapes
+   * fails even when nothing was lost.
+   */
+  let beforeHttpMessages: Array<Record<string, unknown>> = [];
 
   const dataHome = (): string => path.join(isolation.root, "xdg-data");
   const directoryHeader = (): Record<string, string> => ({
@@ -169,6 +178,13 @@ describeRuntime("real OpenCode: a store round-trips through a copy", () => {
       await Bun.sleep(100);
     }
 
+    // The client-visible history, while this server still owns the store.
+    const history = await sourceServer.json<{ data: Array<Record<string, unknown>> }>(
+      `/api/session/${sessionId}/message`,
+      { headers: directoryHeader() },
+    );
+    beforeHttpMessages = history.data;
+
     await sourceServer.stop();
     sourceServer = undefined;
 
@@ -212,8 +228,12 @@ describeRuntime("real OpenCode: a store round-trips through a copy", () => {
     expect(session.data.id).toBe(sessionId);
     expect(session.data.title).toBe(before.session.title);
 
-    // History path: every original message id is still present with identical
-    // content. A migration that rewrote message data would fail here.
+    // History path: the reopened server serves the same message ids with the
+    // same content. Compared HTTP-to-HTTP on purpose: the HTTP view is the
+    // stored row PLUS server-merged part rows (`content`), while
+    // `session_message.data` stores `content: []`. Comparing those two shapes
+    // can never be equal even when nothing was lost. The raw stored rows are
+    // compared DB-to-DB below.
     const messages = await copyServer.json<{ data: Array<Record<string, unknown>> }>(
       `/api/session/${sessionId}/message`,
       { headers: directoryHeader() },
@@ -224,15 +244,12 @@ describeRuntime("real OpenCode: a store round-trips through a copy", () => {
         `[db-compat] first reopened message: ${JSON.stringify(messages.data[0]).slice(0, 400)}`,
       );
     }
-    for (const original of before.messages) {
-      const reopened = byId.get(original.id);
+    expect(messages.data.length).toBe(beforeHttpMessages.length);
+    for (const original of beforeHttpMessages) {
+      const reopened = byId.get(String(original.id));
       expect(reopened).toBeDefined();
       expect(reopened?.type).toBe(original.type);
-      // The HTTP representation is the stored `data` object with `id` and
-      // `type` lifted out of it; `seq` is not returned. Comparing the remainder
-      // to the stored JSON proves content, not merely presence.
-      const { id: _id, type: _type, ...reopenedData } = reopened ?? {};
-      expect(reopenedData).toEqual(JSON.parse(original.data));
+      expect(reopened?.content).toEqual(original.content);
     }
 
     // Activity path: a new process owns no drain for the saved session.

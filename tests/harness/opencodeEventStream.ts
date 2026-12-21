@@ -30,6 +30,12 @@ export interface RuntimeWireEvent {
   readonly type: string;
   /** Server-side epoch-ms of the event, when the event carries one. */
   readonly created?: number;
+  /** The durable identity of the event, when the server assigned one. */
+  readonly durable?: {
+    readonly aggregateID: string;
+    readonly seq: number;
+    readonly version?: number;
+  };
   /** Event payload; shape depends on `type`. */
   readonly data?: Record<string, unknown>;
   /** Local epoch-ms when this process received the frame. */

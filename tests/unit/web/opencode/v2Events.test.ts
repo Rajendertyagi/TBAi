@@ -1196,3 +1196,156 @@ describe("activity_probed / execution_reconciled (stale-running recovery)", () =
     expect(next.execution).toEqual({ type: "reverting", userMessageId: "user-1" });
   });
 });
+
+/**
+ * A replayed event is historical evidence: it can still write transcript
+ * content, but it must never say anything about the CURRENT process.
+ *
+ * The retry case was the first one, and it is the template for the rest: a
+ * durable record proves an attempt happened, not that a wait is still counting
+ * down. The same sentence is true of "running": `session.execution.started`
+ * from a replay proves a run began once, not that one is running now; a
+ * `session.step.started` proves a step existed, not that it is streaming. A
+ * dead turn must not be resurrected by history arriving after it.
+ */
+describe("V2 replayed events never move live runtime state", () => {
+  function replayed(state: V2ThreadState, event: V2Event): V2ThreadState {
+    return reduceV2Event(state, event, "observe-and-apply", true);
+  }
+
+  /** A state holding a live retry at attempt 2, revision 1. */
+  function retrying(): V2ThreadState {
+    return reduceV2Event(
+      initialReadyState(),
+      durableEvent({
+        id: "evt_replay_seed_retry",
+        type: "session.retry.scheduled",
+        aggregateID: SESSION_ID,
+        seq: 40,
+        data: {
+          sessionID: SESSION_ID,
+          assistantMessageID: ASSISTANT_MESSAGE_ID,
+          attempt: 2,
+          at: 1_700_000_000_000,
+          error: { type: "provider", message: "overloaded", status: 503 },
+        },
+      }),
+      "observe-and-apply",
+    );
+  }
+
+  it("does not let a replayed execution.started establish a run", () => {
+    const state = initialReadyState();
+    const next = replayed(
+      state,
+      durableEvent({
+        id: "evt_replay_exec_started",
+        type: "session.execution.started",
+        aggregateID: SESSION_ID,
+        seq: 41,
+        data: { sessionID: SESSION_ID },
+      }),
+    );
+
+    expect(next.activity).toBe("unknown");
+    expect(next.activityRevision).toBe(state.activityRevision);
+    expect(next.execution).toEqual({ type: "idle" });
+  });
+
+  it("applies the same execution.started event live (control)", () => {
+    const next = reduceV2Event(
+      initialReadyState(),
+      durableEvent({
+        id: "evt_live_exec_started",
+        type: "session.execution.started",
+        aggregateID: SESSION_ID,
+        seq: 42,
+        data: { sessionID: SESSION_ID },
+      }),
+      "observe-and-apply",
+    );
+
+    expect(next.activity).toBe("running");
+    expect(next.execution.type).toBe("executing");
+  });
+
+  it("does not let a replayed status event establish activity or a wait", () => {
+    const state = initialReadyState();
+    const busy = replayed(
+      state,
+      durableEvent({
+        id: "evt_replay_status_busy",
+        type: "session.status",
+        aggregateID: SESSION_ID,
+        seq: 43,
+        data: { sessionID: SESSION_ID, status: { type: "busy" } },
+      }),
+    );
+    const retry = replayed(
+      state,
+      durableEvent({
+        id: "evt_replay_status_retry",
+        type: "session.status",
+        aggregateID: SESSION_ID,
+        seq: 44,
+        data: {
+          sessionID: SESSION_ID,
+          status: { type: "retry", attempt: 3, message: "limited", next: 1_700_000_000_000 },
+        },
+      }),
+    );
+
+    expect(busy.activity).toBe("unknown");
+    expect(busy.activityRevision).toBe(state.activityRevision);
+    expect(retry.retry).toBeNull();
+    expect(retry.activityRevision).toBe(state.activityRevision);
+  });
+
+  it("writes a replayed step part without marking activity running or clearing a live retry", () => {
+    const state = retrying();
+    const next = replayed(
+      state,
+      durableEvent({
+        id: "evt_replay_step_started",
+        type: "session.step.started",
+        aggregateID: SESSION_ID,
+        seq: 45,
+        data: {
+          sessionID: SESSION_ID,
+          assistantMessageID: ASSISTANT_MESSAGE_ID,
+          agent: "build",
+          model: { id: "test-model", providerID: "test-provider" },
+          started: 1,
+        },
+      }),
+    );
+
+    // The transcript part is content, so it is written...
+    expect(next.messages[ASSISTANT_MESSAGE_ID]?.parts.some((part) => part.kind === "step")).toBe(
+      true,
+    );
+    // ...but the wait and the activity are the live process's, and are untouched.
+    expect(next.retry).toEqual(state.retry);
+    expect(next.activity).toBe(state.activity);
+    expect(next.activityRevision).toBe(state.activityRevision);
+    expect(next.execution).toEqual(state.execution);
+  });
+
+  it("does not let a replayed idle clear a live retry", () => {
+    const state = retrying();
+    const next = replayed(
+      state,
+      durableEvent({
+        id: "evt_replay_idle",
+        type: "session.idle",
+        aggregateID: SESSION_ID,
+        seq: 46,
+        data: { sessionID: SESSION_ID },
+      }),
+    );
+
+    expect(next.retry).toEqual(state.retry);
+    expect(next.activity).toBe(state.activity);
+    expect(next.activityRevision).toBe(state.activityRevision);
+  });
+});

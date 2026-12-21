@@ -21,13 +21,15 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type { V2Event } from "@opencode/client";
+import type { SessionInfo, SessionMessagesResponse, V2Event } from "@opencode/client";
 import {
   createV2ThreadController,
   type V2ThreadController,
 } from "@web/features/opencode/v2ThreadController.ts";
 import type { V2ActivityState } from "@web/features/opencode/v2Types.ts";
 import {
+  EMPTY_HISTORY,
+  SESSION,
   SESSION_ID,
   createClient,
   createGeneration,
@@ -231,5 +233,82 @@ describe("a late activity answer cannot overwrite newer event evidence", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(controller.getState().activity).toBe("unknown");
+  });
+});
+
+/**
+ * A durable live-state event delivered during hydration is held and replayed
+ * as history, never applied as live evidence.
+ *
+ * This is the client half of the restart hazard: a durable event carries no
+ * marker saying whether it is new or re-delivered history, so the hydration
+ * window - where the snapshot is about to speak - is exactly where its
+ * live-state claim must be refused. The activity read decides afterwards.
+ */
+describe("a durable live-state event during hydration never establishes running", () => {
+  /** A durable `session.execution.started`, the event that claims a run began. */
+  function executionStarted(): V2Event {
+    return {
+      id: "evt_exec_started_during_hydration",
+      created: 30,
+      type: "session.execution.started",
+      durable: { aggregateID: SESSION_ID, seq: 30, version: 1 },
+      data: { sessionID: SESSION_ID },
+    } as V2Event;
+  }
+
+  it("holds it until the snapshot commits and replays it without live state", async () => {
+    const session = deferred<SessionInfo>();
+    const readStarted = deferred<void>();
+    const read = deferred<SessionMessagesResponse>();
+    const pendingActivity = deferred<V2ActivityState>();
+    const generation = createGeneration(1, {
+      sessionGet: () => session.promise,
+      historyList: () => {
+        readStarted.resolve(undefined);
+        return read.promise;
+      },
+    });
+    const controller = createV2ThreadController(createClient([generation]), undefined, {
+      conversationId: CONVERSATION_ID,
+      fetchActivity: () => pendingActivity.promise,
+    });
+
+    try {
+      const ready = controller.awaitReady();
+      await generation.events.waitForCalls(1);
+      generation.events.emit(executionStarted());
+      await generation.events.waitForCalls(2);
+      session.resolve(SESSION);
+      await readStarted.promise;
+      read.resolve(EMPTY_HISTORY);
+      await ready;
+
+      // Held, replayed as history, and refused as a live claim: no run is
+      // projected, and the pending activity read is the only authority left.
+      expect(controller.getState().activity).toBe("unknown");
+      expect(controller.getState().execution).toEqual({ type: "idle" });
+    } finally {
+      pendingActivity.resolve("not-running");
+      controller.dispose();
+    }
+  });
+
+  it("applies the same event live once hydration is over (control)", async () => {
+    const generation = createGeneration(1);
+    const controller = createV2ThreadController(createClient([generation]), undefined, {
+      conversationId: CONVERSATION_ID,
+      fetchActivity: async () => "not-running",
+    });
+
+    try {
+      await controller.awaitReady();
+      generation.events.emit(executionStarted());
+      await waitForState(controller, (state) => state.activity === "running");
+
+      expect(controller.getState().execution.type).toBe("executing");
+    } finally {
+      controller.dispose();
+    }
   });
 });
