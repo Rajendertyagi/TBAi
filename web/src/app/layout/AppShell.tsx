@@ -171,13 +171,17 @@ export function AppShell() {
     <div className="relative flex h-screen flex-col bg-background text-foreground">
       {/* One full-width window bar above the columns. Every chrome cluster
           lives HERE, in flow, so none of them can overlap <main> or the
-          RightPanel header. Widths come from the token layer. */}
+          RightPanel header. Widths come from the token layer, as FLOORS: the
+          cluster content is rem-based, so it grows with the interface size and
+          must never be boxed into a fixed px column (at 24px root the right
+          cluster is 96px, not 64px - a fixed column made the page scroll
+          sideways). */}
       <div className="flex h-[var(--title-bar-height)] shrink-0 items-stretch border-b border-border glass-surface">
-        <div className="h-full w-[var(--left-chrome-width)] shrink-0">
+        <div className="h-full min-w-[var(--left-chrome-width)] shrink-0">
           <LeftEdgeChrome />
         </div>
         <TabStrip />
-        <div className="flex h-full w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
+        <div className="flex h-full min-w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
           <RightEdgeChrome />
           <WindowControls />
         </div>

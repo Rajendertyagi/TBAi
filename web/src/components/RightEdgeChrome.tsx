@@ -11,9 +11,11 @@ import { cn } from "../lib/utils";
  * `data-tauri-drag-region` is meaningful inside Tauri. (Settings lives behind
  * the rail's single gear now - no second gear here.)
  *
- * Sits in the bar's right group, whose width is `--right-chrome-reserve`
- * (`RIGHT_CHROME_CLUSTER` + the caption strip in Tauri) - see
- * `lib/window-chrome.ts`.
+ * Sits in the bar's right group, whose MINIMUM width is
+ * `--right-chrome-reserve` (`RIGHT_CHROME_CLUSTER` + the caption strip in
+ * Tauri) - see `lib/window-chrome.ts`. The group is a floor, not a fixed
+ * width: this cluster's buttons are rem-based and widen with the interface
+ * font size.
  *
  * The workbench toggle is the always-mounted way back to a collapsed panel:
  * the panel's own collapse button disappears with it.

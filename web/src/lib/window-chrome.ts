@@ -5,6 +5,11 @@
  * reservations that clear them always agree - and so no layout magic numbers
  * live inline in components.
  *
+ * The cluster sizes below are measured at the 16px base root size. Their
+ * contents are styled with rem-based utilities, so they GROW with the
+ * interface font size; the reserves are therefore minimums, never fixed
+ * widths (at a 24px root the right cluster is 96px, not 64px).
+ *
  * Windows-only: the app ships as a frameless (`decorations: false`) Windows
  * x64 window, so there are no macOS traffic lights or Linux resize grips to
  * account for. Reserves are computed from these tokens and published as CSS
