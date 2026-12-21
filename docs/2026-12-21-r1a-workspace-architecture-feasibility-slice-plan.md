@@ -78,7 +78,7 @@ Recommended thresholds (owner must approve; R1a fails if any is exceeded):
 | Page JS heap, 6 open chat panels | **<= 120 MB** | measured 36.3 MB for one active; allows ~14 MB incremental per extra parked context |
 | Browser process tree working set, 6 open chat panels | **<= 1,400 MB** | measured 854 MB single-context; allows ~110 MB per extra parked context |
 | Server process working set | **<= 250 MB** | measured 105 MB idle |
-| Idle CPU, 6 parked contexts (30 s settled) | **<= 5% of one core total**, and each parked context **<= 1%** | no idle baseline captured yet - measure single-context idle first and confirm before approving; do not treat this row as approved |
+| Idle CPU, 6 parked contexts (60 s settle, 30 s sample) | **<= 5% of one core total**, and each parked context **<= 1%** | APPROVED 2026-12-21: single-context idle measured 0.42% browser + 0.16% server; 6 real chat panels measured ≈0% after a 60 s settle (a 15 s settle showed 4.79% browser because post-open work was still running, so 60 s is the approved method) |
 
 Measurement machine/method: Windows 11, Bun 1.5.0, Chromium headless via Playwright, isolated E2E server/data dir; JS heap `performance.memory`, DOM `document.querySelectorAll('*').length`, process working set via PowerShell on the owning PIDs, latency by timestamps around the user action and the target-visible assertion, token loss by comparing streamed text to the stub's expected text, remounts by host mount counters.
 
