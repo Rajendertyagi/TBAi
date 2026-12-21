@@ -41,15 +41,36 @@ Commands/results recorded:
 - `cd web && bun run build` → success (`✓ built in 4.16s`). Notable bundle outputs (gzip): `index-Bc_HEm-u.js` 3,144.25 kB (874.83 kB gzip), `emacs-lisp` 790.01 kB (200.31 kB gzip), `cpp` 785.54 kB (58.27 kB gzip), `chunk-FOHPRMQF` 662.08 kB (143.15 kB gzip), `en_US` 551.79 kB (197.90 kB gzip), `cytoscape.esm` 442.61 kB (140.05 kB gzip), `ChartKit` 409.68 kB (110.88 kB gzip). Build warning: some chunks > 500 kB after minification.
 - `bun run typecheck` / lint / format: not re-run locally in this R0 record after the green CI run (CI verify job green on the same HEAD). Local verification was run per-fix during stabilization (recorded in commits above).
 
-Screenshots / runtime performance measurements (startup, switching, native tab navigation, scrolling, Direct/OpenCode live turns): **not captured in this pass**. Reason: no seeded running app fixture was started for interactive measurement in this stabilization session; capturing representative screenshots/timings requires a controlled running fixture on the same machine with comparable data. This is an explicit R0 gap to close with a recorded fixture/machine method before performance claims are used as a gate.
+Screenshots (captured 2026-12-21, headless Chromium via the E2E server, saved outside the repo at `D:\Coding\OpenCode\user\tmp\opencode\r0-baseline\`; generated artifacts are not committed):
+- `welcome-1440x900.png`, `welcome-1280x720.png`, `welcome-900x700.png`
+- `chat-1440x900.png`, `chat-1280x720.png`, `chat-900x700.png`
+
+Runtime baseline (same fixture: isolated E2E server + stub provider, one active chat with a ~2.8k-char streamed reply; 1280x720 unless noted):
+
+| Metric | Measured |
+|---|---|
+| Welcome surface ready | 810 ms (DCL 418 ms, load 419 ms, FCP 660 ms, DOM 397 nodes, JS heap 17.6 MB) |
+| Chat context loaded | DOM 452 nodes, JS heap 21.0 MB |
+| After streamed reply | DOM 827 nodes, JS heap 36.3 MB |
+| Stub stream first chunk | 156 ms |
+| Stub stream full reply | 1021 ms |
+| Chat tab switch (A -> B / B -> A) | 96 ms / 97 ms |
+| Route switch chat -> settings / back | 85 ms / 30 ms (workspace chat host identity kept: verified) |
+| Server process working set | 105 MB |
+| Browser process tree working set | 854 MB (all Playwright-owned processes; unrelated browsers excluded) |
+| Web build | 3.23-4.16 s (warm) |
+| Largest bundle | `index-Bc_HEm-u.js` 3,144.25 kB (874.83 kB gzip) |
+
+Not captured: idle CPU of the browser tree and Direct/OpenCode *live-model* turn timings (the stub covers transport and streaming; a live provider turn needs credentials). Idle CPU is explicitly left unmeasured rather than guessed - the R1a plan marks its threshold unapproved until a single-context idle baseline is recorded. These numbers are the evidence base for the recommended R1a thresholds in `docs/2026-12-21-r1a-workspace-architecture-feasibility-slice-plan.md` §6.
 
 ## 4) Readiness-test coverage concern (focused correction)
 
-Concern (recorded for focused correction, not fixed here): readiness/liveness coverage is thin and partly timing-sensitive by construction.
+Concern (recorded for focused correction, not fixed here): readiness/liveness coverage is narrow at the unit level and was partly timing-sensitive by construction.
 
-- Evidence from this pass: `tests/integration/opencode/opencode-ownership-runtime.test.ts` used a one-shot 1 s positive liveness probe (`descendantAlive`) that raced real OpenCode response latency under load (`83403b3` fixed by bounded retry for positive checks; post-kill negative remains single-shot by design). `tests/integration/opencode/serverManager.test.ts` had a wall-clock bound too tight for runner jitter (`c53b7c7` fixed with a discriminating/load-tolerant shape).
-- Remaining gap: `tests/integration/opencode/opencode-readiness-failure.test.ts` covers only 2 hermetic readiness-failure surfaces (capabilities/session GET/POST returning 500). Real-binary/runtime readiness paths are exercised by runtime suites, but positive/negative liveness probes elsewhere should be audited for the same one-shot-under-load pattern before the next runtime flake. The recovery stub also does not recognize OpenCode's checkpoint-update summary prompt (harness gap; see pending-work doc).
-- Focused correction (proposed): audit real-runtime liveness/readiness probes for one-shot timeout races; add/adjust coverage for readiness-failure surfaces and for negative post-kill checks with an explicit timing contract; keep probes discriminating but load-tolerant.
+- Existing coverage (verified on disk): `tests/integration/opencode/opencode-readiness-failure.test.ts` has **2 hermetic cases** (GET capabilities and POST session return 500 with an error payload); `tests/integration/opencode/serverManager.test.ts` covers the readiness poll loop (immediate probe, poll pacing, slow probe, stop/exit/timeout paths - 40 tests in the file); `tests/integration/opencode/opencode-ownership-runtime.test.ts` exercises real-binary liveness through `waitForPort` (3 runtime cases; positive probes bounded/retried, post-kill negative single-shot).
+- Evidence from this pass: the ownership suite's one-shot 1 s positive probe raced real OpenCode latency under load (`83403b3`), and the slow-probe test bound was too tight for runner jitter (`c53b7c7`).
+- Actual remaining gaps: (a) no unit-level pin that the managed-restart runner uses the roomy stub context (`efb38cf` is guarded only by the e2e itself); (b) the recovery stub cannot answer OpenCode's checkpoint-update summary prompt; (c) `waitFor`'s fetches have no abort signal, so a hung request is not cut off by the deadline; (d) the left-cluster overlap half of the title-bar fix has no assertion (the appearance spec asserts document overflow only); (e) the real-binary readiness-failure path has no dedicated case beyond the hermetic 500 surfaces.
+- Focused correction (proposed): add the missing unit pin for the recovery runner wiring, an explicit timing contract for negative liveness probes, abort signals in `waitFor`, a bounding-box assertion for the left chrome cluster, and one real-binary readiness-failure case. Do not add one-shot wall-clock bounds that a loaded runner can fail.
 
 ## 5) R0 exit / gate status
 
@@ -62,4 +83,4 @@ Concern (recorded for focused correction, not fixed here): readiness/liveness co
 ## 6) Evidence not reproduced locally
 
 - I did not re-run the full local `bun run verify` / full e2e matrix on this HEAD after the green CI run (CI ran it). Per-fix local verification was run as recorded above.
-- Screenshots and interactive runtime performance measurements were not captured (gap noted in §3).
+- The R0 screenshots and runtime numbers come from one isolated E2E fixture run (headless Chromium, stub provider); they are a baseline, not a statistical benchmark. Idle CPU and live-model timings remain unmeasured (see §3).
