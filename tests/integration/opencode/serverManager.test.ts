@@ -503,6 +503,13 @@ describe("waitForHttpReady", () => {
     // on top of a slow probe — otherwise readiness would lag behind the server
     // by one interval per attempt. Here the first probe is deliberately slower
     // than `pollMs`; readiness must still resolve as soon as it answers.
+    const SLOW_PROBE_MS = 300;
+    // A deliberately LARGE poll interval makes the invariant discriminating
+    // without being load-sensitive: the correct loop resolves right after the
+    // slow probe (~300 ms), while a loop that wrongly waits one interval FIRST
+    // would take >= 300 + 800 ms. The 800 ms bound therefore tolerates several
+    // hundred ms of runner jitter and still fails on the defect.
+    const SLOW_POLL_MS = 800;
     const port = allocateTestLoopbackPort();
     let first = true;
     const server = Bun.serve({
@@ -514,7 +521,7 @@ describe("waitForHttpReady", () => {
         }
         if (first) {
           first = false;
-          await new Promise((r) => setTimeout(r, OPENCODE_CONFIG.readyPollMs + 50));
+          await new Promise((r) => setTimeout(r, SLOW_PROBE_MS));
         }
         return Response.json({ version: SUPPORTED_VERSION });
       },
@@ -528,13 +535,13 @@ describe("waitForHttpReady", () => {
           probePath: OPENCODE_CONFIG.readinessProbePath,
           ...AUTHENTICATED_READINESS,
           timeoutMs: 2000,
-          pollMs: OPENCODE_CONFIG.readyPollMs,
+          pollMs: SLOW_POLL_MS,
           getStopping: () => false,
           exited: neverExits,
         }),
       ).resolves.toBeUndefined();
-      // Bounded by the slow probe itself, not by probe + a second interval.
-      expect(Date.now() - startedMs).toBeLessThan(OPENCODE_CONFIG.readyPollMs * 2);
+      // Bounded by the slow probe itself, not by probe + a full interval.
+      expect(Date.now() - startedMs).toBeLessThan(SLOW_POLL_MS);
     } finally {
       server.stop(true);
     }
