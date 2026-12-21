@@ -96,6 +96,18 @@ function readJson<T>(file: string): T {
   return JSON.parse(fs.readFileSync(file, "utf8")) as T;
 }
 
+/**
+ * One bounded HTTP probe: does the server answer right now?
+ *
+ * A single 1 s probe is NOT a liveness test. Under load the managed server can
+ * take close to a second to answer `/` while its process is healthy, so a
+ * one-shot probe fails intermittently without any server being down (measured
+ * on a 4x-loaded machine: successful answers 300-950 ms, failures at the
+ * 1000 ms abort). Positive assertions therefore go through {@link waitForPort},
+ * which retries until a deadline. This helper stays single-shot only for the
+ * negative direction: there the expected answer is false, so a retry loop has
+ * nothing to gain and would only wait out its deadline.
+ */
 async function descendantAlive(baseUrl: string): Promise<boolean> {
   try {
     const response = await fetch(baseUrl, { signal: AbortSignal.timeout(1000) });
@@ -169,6 +181,12 @@ function isolatedEnv(
   });
 }
 
+/**
+ * Polls until the server answers an HTTP probe or the deadline passes.
+ *
+ * The positive liveness form: it still returns false when the server never
+ * answers, but it does not require an answer within one probe's timeout.
+ */
 async function waitForPort(baseUrl: string, timeoutMs = 30000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -268,14 +286,14 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
         expect(pidAlive(managedPid)).toBe(true);
         expect(managedPid).not.toBe(foreign.pid);
       }
-      expect(await descendantAlive(foreignUrl)).toBe(true);
-      expect(await descendantAlive(run.ready.baseUrl)).toBe(true);
+      expect(await waitForPort(foreignUrl)).toBe(true);
+      expect(await waitForPort(run.ready.baseUrl)).toBe(true);
 
       // Verify WAL co-tenancy: shutting down managed sidecar leaves foreign OpenCode alive and untouched
       await cleanupRun(run);
       run = null;
       expect(pidAlive(foreign.pid)).toBe(true);
-      expect(await descendantAlive(foreignUrl)).toBe(true);
+      expect(await waitForPort(foreignUrl)).toBe(true);
     } finally {
       if (run) await cleanupRun(run);
       hardKill(foreign.pid);
@@ -339,11 +357,11 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       expect(run.ready.managedPid).not.toBe(service.pid);
       expect(run.ready.baseUrl).not.toBe(serviceUrl);
       expect(pidAlive(run.ready.managedPid)).toBe(true);
-      expect(await descendantAlive(run.ready.baseUrl)).toBe(true);
+      expect(await waitForPort(run.ready.baseUrl)).toBe(true);
 
       // External service remains running and untouched by managed startup.
       expect(pidAlive(service.pid)).toBe(true);
-      expect(await descendantAlive(serviceUrl)).toBe(true);
+      expect(await waitForPort(serviceUrl)).toBe(true);
 
       // Registration is published in the MANAGED profile for the managed child,
       // not in the shared external registration file.
@@ -360,7 +378,7 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       await cleanupRun(run);
       run = null;
       expect(pidAlive(service.pid)).toBe(true);
-      expect(await descendantAlive(serviceUrl)).toBe(true);
+      expect(await waitForPort(serviceUrl)).toBe(true);
     } finally {
       if (run) await cleanupRun(run);
       hardKill(service.pid);
@@ -390,7 +408,7 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
         throw new Error("no managed OpenCode PID found");
       }
       expect(pidAlive(firstOpenCode)).toBe(true);
-      expect(await descendantAlive(first.ready.baseUrl)).toBe(true);
+      expect(await waitForPort(first.ready.baseUrl)).toBe(true);
 
       // Verify service registration was published for firstOpenCode in the
       // managed profile (not the shared XDG_STATE_HOME path).
@@ -404,6 +422,8 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       await first.child.exited.catch(() => undefined);
       expect(await waitForDead(firstSidecarPid)).toBe(true);
       expect(await waitForDead(firstOpenCode)).toBe(true);
+      // Negative direction: single probe on purpose. Retrying would turn "it is
+      // gone" into "it is gone or slow", which is not the same claim.
       expect(await descendantAlive(first.ready.baseUrl)).toBe(false);
 
       second = await startRealShell(isolation, binary, secondDir);
@@ -413,7 +433,7 @@ describeG2("G2 real-server client-daemon runtime acceptance", () => {
       expect(second.ready.backendJob.status).toBe("installed");
       expect(path.resolve(second.ready.dbPath)).toBe(path.resolve(isolation.opencodeDbPath));
       expect(second.ready.baseUrl).not.toBe(first.ready.baseUrl);
-      expect(await descendantAlive(second.ready.baseUrl)).toBe(true);
+      expect(await waitForPort(second.ready.baseUrl)).toBe(true);
       const secondSidecarPid = second.shell.sidecarPid;
       expect(secondSidecarPid).not.toBe(firstSidecarPid);
       const secondOpenCode = second.ready.managedPid;
