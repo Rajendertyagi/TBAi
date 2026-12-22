@@ -7,7 +7,7 @@ No product behavior was changed, no dependency was added, and the RightPanel/too
 
 ## Verdict
 
-**PASS for the R1a feasibility claims that can be proven today**, with two explicit limits recorded below: the single-layout `Chats` family and the single lower navigation surface are proven in the harness, not yet in the app (that is R2d implementation), and the dirty-document placeholder has no coverage yet (R6). All approved numeric thresholds pass with real application content.
+**PASS for the R1a feasibility claims that can be proven today**, with three explicit limits recorded below: the single-layout `Chats` family and the single lower navigation surface are proven in the harness, not yet in the app (R2d implementation); the dirty-document placeholder has no coverage yet (R6); and a mid-stream OpenCode switch between project contexts cannot be exercised until R2b exists (recorded as a blocking gap with evidence). The post-audit validation slice mounts the **actual application chat hosts and runtimes** in the multi-context layout - see "Validation slice" below.
 
 ## Acceptance criteria and evidence
 
@@ -56,23 +56,64 @@ Approved thresholds: switch p95 <= 250 ms / max <= 500 ms; DOM <= 1,000 nodes pe
 
 Finding: a 15 s settle is not enough - post-open work (history hydration, virtualization, runtime warm-up) was still running and produced 4.79%. With the approved 60 s settle the six real contexts idle at ≈0%. This is a methodology correction, not a threshold change; the slice plan records 60 s as the method.
 
+## Validation slice (post-audit, 2026-12-21)
+
+The independent audit of `e9c273a` was **NOT APPROVED**. This slice closes what can be closed and records the rest instead of declaring it done.
+
+### Real application chat hosts inside the multi-context layout
+
+`tests/e2e/r1a-app-contexts.spec.ts` with `tests/e2e/r1a-app-contexts/{entry,build}.ts` mounts the **actual `DockviewWorkspace`** - the real `DirectPanel` chat hosts, each with its own real runtime and the real transport - once per top-level context: Project A (2 chats), Project B (1 chat), Chats (3 standalone conversations), six real conversations total, parked with `inset-0` + `visibility:hidden` exactly as the architecture parks them. Conversations are created through the app's own API; the page uses the compiled application CSS. The top context strip is a harness control: the real project top strip does not exist in the app yet (R2a's deliverable).
+
+Results (3 consecutive runs, 3 passed each):
+
+| Metric | Measured | Threshold |
+|---|---|---|
+| Context-switch latency (30 samples after 3 warm-ups) | p50 33.5-33.8 ms, p95 34.4-34.6 ms, max 34.5-35.0 ms | 250 / 500 ms |
+| DOM nodes | 638 total, 206/120/292 per context | 1,000 per context |
+| JS heap | 20.9 MB | 120 MB |
+| Idle CPU (60 s settle, 30 s sample, CDP TaskDuration) | 0.12% of one core = 0.04% per parked context | 5% / 1% |
+| Server working set | 100 MB | 250 MB |
+| Real Direct stream across context switches | completed in full; same host DOM node (marker unchanged); no remount; no lost tokens | 0 loss / 0 remount |
+
+Recorded, not hidden: an earlier run (before warm-ups were added) showed one 507 ms switch outlier against the 500 ms max. It was a first-switch lazy-work spike; the fix is the documented warm-up, not a threshold change. The 507 ms run is not counted as a pass.
+
+### Browser page-tab isolation
+
+`tests/dom/right-panel/{browser-tab-lifecycle,right-panel-chrome-tabs,browser-blank-tab}.test.tsx`: **18 pass / 0 fail / 66 expects**. Browser page tabs are a separate surface inside the Browser tool and are never chat/workspace tabs.
+
+### OpenCode switching during streaming - recorded blocking gap
+
+The OpenCode conversation in `tests/e2e/opencode/opencode-managed-restart-recovery.spec.ts` survives a **full managed child process restart** with the same session id, an identical transcript before/after, and a recovery continuation that reaches the stub at request 3 (orderly-shutdown and abrupt-crash each 1 passed). The OpenCode runtime is backend-owned per session, and the Dockview panel/host lifetime across context switches is proven with real Direct hosts above. A *mid-stream tab switch* between **project contexts** cannot be exercised before R2b implements per-context layouts; it is recorded as an R2b acceptance item ("switch while an OpenCode turn streams; zero lost tokens, no remount"), not claimed as R1a proof.
+
+### Audit findings disposition
+
+| Finding | Disposition |
+|---|---|
+| Simulated chat hosts, injected tokens | **Closed** - real `DockviewWorkspace`/`DirectPanel` hosts and runtimes in the multi-context harness; real streamed turn across switches. |
+| Real OpenCode switching between project contexts during streaming untested | **Partially closed / gap recorded** - restart recovery + transcript equality pass; mid-stream project-context switch requires R2b and is an R2b acceptance item. |
+| Performance measured on the single-layout app, not multi-context | **Closed** - measurements now come from 3 parked contexts with 6 real hosts; the earlier single-layout numbers remain as a baseline only. |
+| No actual top project tab strip | **Pushed back** - the app has no project top strip; it is R2a's deliverable. Implementing it here would be R2. The harness strip is labeled as a control. |
+| Server memory and per-context idle CPU not verified | **Closed** - server working set 100 MB; page idle 0.12%, 0.04% per context. |
+| Browser page-tab isolation untested | **Closed** - 18 right-panel DOM tests. |
+| Dirty-document retention untested | **Gap, R6-owned** - the dirty document state lands with file editing (R6); R2b must prove retention across context switches once it exists. |
+
 ## Findings and limits
 
 1. **Duplicate navigation exists in the app today** (legacy `TabStrip` + Dockview group tab bar). The R1a target model has exactly one surface; R2d removes the legacy strip only after parity (reorder, close, activity, keyboard/focus). This is a planned R2d deliverable, not an R1a failure of the model.
 2. **The single-layout `Chats` family is harness-proven only.** The app still maps standalone chats to per-chat contexts; R2d/R2b implement the reconciled model after this feasibility pass.
 3. **Dirty document placeholder is uncovered** (R6).
 4. Direct streaming evidence uses the stub provider through the real runtime/transport, not an external model; OpenCode evidence uses the local 2.6.6 binary (CI pins 2.6.4).
-5. Idle CPU sampling via `Get-Process ... CPU` has 0.01 s resolution and can read slightly negative over short windows; 60 s settle + 30 s sample keeps it within noise.
+5. Idle CPU sampling: the real-host spec uses CDP `TaskDuration` (page CPU) plus `netstat`/`tasklist` for server memory; the earlier figures used `Get-Process ... CPU`, which has 0.01 s resolution and can read slightly negative over short windows - a 60 s settle + 30 s sample keeps it within noise.
 
 ## Evidence artifacts
 
-- Harness source (committed): `tests/dom/workspace/r1a-dual-level-tabs.spike.test.tsx`, `tests/e2e/r1a-workspace-spike/entry.tsx`, `tests/e2e/r1a-workspace-spike.spec.ts`, `tests/e2e/r1a-real-content-measurement.spec.ts`.
-- Screenshots and earlier scripts: `D:\Coding\OpenCode\user\tmp\opencode\r0-baseline\`; real-content screenshot `D:\Coding\OpenCode\user\tmp\opencode\r1a-real-content\real-content-1280x720.png`.
+- Harness source (committed): `tests/dom/workspace/r1a-dual-level-tabs.spike.test.tsx`, `tests/e2e/r1a-workspace-spike/entry.tsx`, `tests/e2e/r1a-workspace-spike.spec.ts`, `tests/e2e/r1a-real-content-measurement.spec.ts`, `tests/e2e/r1a-app-contexts/entry.tsx`, `tests/e2e/r1a-app-contexts/build.ts`, `tests/e2e/r1a-app-contexts.spec.ts`.
+- Screenshots and earlier scripts: `D:\Coding\OpenCode\user\tmp\opencode\r0-baseline\`; real-content screenshot `D:\Coding\OpenCode\user\tmp\opencode\r1a-real-content\real-content-1280x720.png`; real-host context screenshot `D:\Coding\OpenCode\user\tmp\opencode\r1a-app-contexts\app-contexts-1280x720.png`.
 - Managed-restart evidence: `tests/.artifacts/managed-restart/orderly-shutdown-20261221184548-15452`, `tests/.artifacts/managed-restart/abrupt-crash-20261221184603-16716`.
 
 ## Gates
 
-`bun run typecheck` exit 0; `bun run lint` exit 0 (1,618 files); `bun run format:check` exit 0 (1,618 files); DOM spike 6 pass / 0 fail (46 expects); browser harness 8 passed; app e2e 6 spec files ok (25 tests); DOM focus/parity/activation 16 pass / 0 fail; managed-restart orderly + abrupt 1 passed each.
+`bun run typecheck` exit 0; `bun run lint` exit 0 (1,621 files); `bun run format:check` exit 0 (1,621 files); `bun run test:locations` exit 0; DOM spike 6 pass / 0 fail (46 expects); browser harness 8 passed; real-host app-contexts spec 3 passed in each of 3 consecutive runs; app e2e 6 spec files ok (25 tests); DOM focus/parity/activation 16 pass / 0 fail; DOM right-panel browser tabs 18 pass / 0 fail; managed-restart orderly + abrupt 1 passed each.
 
 ## Rollback
 
