@@ -1,34 +1,38 @@
-﻿# Pending work (TBAi) — 2026-12-21
+﻿# Pending work (TBAi) - status report, 2026-12-23
 
-Status snapshot for branch `ui-foundation-upgrade`. This file tracks pending/remaining work only; the workspace implementation plan remains separate in `docs/2026-12-20-project-workspace-phased-plan-v2.md` (and related plan docs).
+Branch: `ui-foundation-upgrade`. This file is a status snapshot only; the workspace plan stays authoritative in `docs/2026-12-20-project-workspace-phased-plan-v2.md`.
 
-## CI / stabilization (current)
+## CI / baseline
 
-- GitHub Actions run `50854765879` for HEAD `3d2231d` (`ui-foundation-upgrade`): **success** (full run green, watch exit 0).
-- Stabilization fixes landed in this pass: `efb38cf` (recovery e2e harness roomy stub context), `c53b7c7` (`waitForHttpReady` slow-probe test bound), `83403b3` (ownership runtime liveness probe retry), `3d2231d` (title-bar chrome min-width floor overflow).
+- R1a correction `d94f4c4`: GitHub run `51128632929` - **success**.
+- R2a `38a76450` (top project context strip): GitHub run `51139236132` - **queued/in progress at the time of writing**; confirm its conclusion before treating R2a as CI-green.
+- Typecheck, lint and format were green locally on the R2a tree (1,626 files); DOM workspace 62 pass / 0 fail; R2a e2e set (6 spec files) 31 tests passed.
 
-## Next planned step (gated)
+## R1a - accepted by the owner
 
-- **R0 baseline recording** (per `docs/2026-12-20-project-workspace-phased-plan-v2.md`): classify remaining red-gate evidence with regression/environment/fixture verdicts. No R2+ product implementation while mandatory gates are red. (As of run 50854765879 there were no blocking red jobs; record/refresh the baseline evidence as R0 requires.)
-- After R0/gates: proceed with workspace work in plan order.
+- Evidence: `docs/2026-12-21-r1a-feasibility-report.md`; slice plan `docs/2026-12-21-r1a-workspace-architecture-feasibility-slice-plan.md`.
+- Real app hosts in 3 parked contexts (6 real Direct conversations): switch p95 ~32-35 ms, DOM 638 total, heap ~21 MB, idle page CPU 0.12% aggregate, server working set 100 MB; a real streamed turn completed while its context stayed hidden, same host node.
+- Retained limitations (do not claim otherwise): per-context idle CPU is NOT measured - only the aggregate is reported; the 1% per-context row stays unverified.
+- Mandatory R2b exit gates, subject to owner approval: Direct and OpenCode streaming across project-context switching, zero lost tokens, no remount.
+- Mandatory for R6: dirty-document retention across context switches.
 
-## Planned workspace items (not started / deferred by plan)
+## R2a - delivered (pending CI confirmation)
 
-- **F4 / R1a / R6** — `RightPanel` unmounts on hide, destroying artifact/browser state. Intentional today; handle as part of R1a/R6 workspace work, not a quick bugfix.
-- **M6 / R2** — draft fallback on any project-create error. Planned R2 work.
-- **R2+** — per `docs/2026-12-20-project-workspace-phased-plan-v2.md` (project-first nav, workspace slices, Dockview migration gates, etc.). Requires mandatory gates green; no plan-level waiver.
+- Top context strip: project names + one `Chats` entry (existing `foldersStore.selectedFolderId`; no new store), in the title strip that now starts at the sidebar's right edge; sidebar full height.
+- Project click selects the context/scope and activates that project's most recent open chat, else the new-chat surface. `Chats` returns to the active standalone chat, falling back to the most recent open standalone.
+- `LeftEdgeChrome` stays in the strip, so the sidebar toggle survives a collapsed sidebar. Interactive strip controls carry no `data-tauri-drag-region`.
+- Deferred with owners:
+  - **R2e**: draft broad-catch fallback fix + tests, and the backend idempotency-before-folder-validation reorder.
+  - **R2h**: `useDisplayedWorkbenchScope` following the selected context as default displayed scope. It was implemented and reverted because it broke 10 pin/follow DOM tests owned by R2h (base 186 pass / 0 fail).
 
-## Evidence / verification gaps
+## Next
 
-- **M8 packaged zoom/G1 and I1 e2e attribution** — still need packaged driver or signed-in CI logs for full packaged-origin proof/attribution (partially mitigated now that `gh` is authenticated and G1 passed in prior run evidence).
+- R2b (scope-keyed Dockview per context + R2d consolidation of the lower chat strip into Dockview's tab bar) only after R2a CI is green and the owner approves.
+- No R2+ product work while a mandatory gate is red or unclassified; no waiver exists.
 
-## Named but not absorbed (pre-existing / follow-up, not fixed here)
+## Named follow-ups (not absorbed into a slice)
 
-- Recovery stub does not recognize OpenCode's checkpoint-update summary prompt (brittle to OpenCode internal prompt text). Recovery acceptance no longer depends on compaction after `efb38cf`; any future test that compacts twice in one session could hit the same artifact.
-- `EXPECTED_OPENCODE_VERSION = "2.2.6"` in `scripts/run-managed-restart-e2e.ts` is stale (CI pins 2.6.4, local binary 2.6.6). Only feeds a console line.
-- At 24px root the Typography page's own scroll container can still scroll horizontally (line-height segmented control / code preview). Clipped by the page's `overflow-y-auto` container, so it does not cause document overflow; separate pre-existing squeeze issue.
-- `appearance-scaling.spec.ts` overflow check can sample while `HydrateFallback` (`w-screen` = `100vw`) is still mounted; `100vw` includes scrollbar width and is inherently scrollbar-sensitive. Latent flake, not the cause of the fixed failure.
-
-## Repo hygiene note
-
-- Unrelated uncommitted/untracked files from other sessions may exist in the worktree (e.g. `docs/TBAi-project-aware-workspace-plan-2026-12-16.md` modified, mermaid probe docs/tests, workspace-redesign screenshots). Do not stage/revert them as part of stabilization.
+- Recovery stub does not recognize OpenCode's checkpoint-update summary prompt.
+- `EXPECTED_OPENCODE_VERSION = "2.2.6"` in `scripts/run-managed-restart-e2e.ts` is stale (CI 2.6.4, local 2.6.6); log-only.
+- Typography page's own scroll container can still scroll horizontally at 24px root (pre-existing squeeze, not document overflow).
+- Readiness coverage gaps: no unit pin for the recovery runner's roomy context, no abort signal in `waitFor` fetches, no left-chrome-cluster assertion, no real-binary readiness-failure case.
