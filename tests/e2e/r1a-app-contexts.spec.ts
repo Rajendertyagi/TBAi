@@ -97,6 +97,15 @@ async function openHarness(page: Page): Promise<void> {
     if (response.status() >= 400)
       console.log("R1A HTTP", response.status(), response.url().slice(-120));
   });
+  // Genuine project folders for the two project contexts (project chats bind
+  // a registered folder; standalone chats get their own per-chat workspaces).
+  const projectsDir = path.join(OUT_DIR, "projects");
+  const projectPaths = {
+    projectA: path.join(projectsDir, "alpha"),
+    projectB: path.join(projectsDir, "beta"),
+  };
+  fs.mkdirSync(projectPaths.projectA, { recursive: true });
+  fs.mkdirSync(projectPaths.projectB, { recursive: true });
   const appCss = fs
     .readdirSync(path.join(REPO_ROOT, "dist", "web", "assets"))
     .filter((file) => file.endsWith(".css"))
@@ -138,7 +147,9 @@ async function openHarness(page: Page): Promise<void> {
         : "application/octet-stream";
     await route.fulfill({ contentType, body: fs.readFileSync(filePath) });
   });
-  await page.goto("/r1a-app-contexts/");
+  await page.goto(
+    `/r1a-app-contexts/?projectA=${encodeURIComponent(projectPaths.projectA)}&projectB=${encodeURIComponent(projectPaths.projectB)}`,
+  );
   await page.waitForFunction(
     () => Boolean((window as unknown as { __r1a?: unknown }).__r1a),
     undefined,
@@ -175,8 +186,13 @@ test("real app hosts in three parked contexts: identity, scope, switch latency, 
   expect(markers.filter(Boolean).length).toBe(6);
   expect(new Set(markers).size).toBe(6);
 
-  // Switch across all contexts repeatedly; hosts must be the same DOM nodes.
-  // Three warm-up switches absorb first-switch lazy work before measuring.
+  // Cold switch is recorded SEPARATELY: it includes first-switch lazy work and
+  // is not compared against the warm thresholds.
+  const coldSwitchMs = await switchTo(page, CONTEXTS[1]!);
+  console.log(
+    `R1A appContexts coldSwitch=${coldSwitchMs.toFixed(1)} ms (recorded separately, not a threshold sample)`,
+  );
+  // Warm-up switches absorb lazy work before the measured samples.
   for (let i = 0; i < 3; i++) await switchTo(page, CONTEXTS[i % CONTEXTS.length]!);
   const samples: number[] = [];
   for (let i = 0; i < 30; i++) {
@@ -200,12 +216,86 @@ test("real app hosts in three parked contexts: identity, scope, switch latency, 
   expect(p95).toBeLessThanOrEqual(250);
   expect(max).toBeLessThanOrEqual(500);
   for (const context of CONTEXTS)
-    expect(after.contexts[context]!.domNodes).toBeLessThanOrEqual(4000);
+    expect(after.contexts[context]!.domNodes).toBeLessThanOrEqual(1000);
   expect(after.heapMb).toBeLessThanOrEqual(120);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, "app-contexts-1280x720.png") });
 });
 
-test("real Direct stream completes while its context is switched away and back", async ({
+test("genuine project conversations: every context's chats resolve to its own scope", async ({
+  page,
+  request,
+}) => {
+  test.skip(!RUN, "opt-in R1a measurement: set TBAI_E2E_R1A=1");
+  test.setTimeout(300_000);
+  await openHarness(page);
+  const harness = await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __r1a: {
+          conversationIds: Record<string, string[]>;
+          projectFolders: Record<string, { id: string; path: string } | undefined>;
+        };
+      }
+    ).__r1a;
+    return { conversationIds: api.conversationIds, projectFolders: api.projectFolders };
+  });
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const context of CONTEXTS) {
+    for (const id of harness.conversationIds[context]!) {
+      const res = await request.get(`/api/conversations/${id}`);
+      expect(res.ok()).toBe(true);
+      byId.set(id, (await res.json()) as Record<string, unknown>);
+    }
+  }
+  const mode = (row: Record<string, unknown>) =>
+    row.workspaceMode ??
+    row.workspace_mode ??
+    (row.conversation as Record<string, unknown>)?.workspaceMode;
+  const folder = (row: Record<string, unknown>) =>
+    row.workspaceFolderId ??
+    row.workspace_folder_id ??
+    (row.conversation as Record<string, unknown>)?.workspaceFolderId;
+
+  for (const key of ["project:A", "project:B"] as const) {
+    const projectFolderId = harness.projectFolders[key]!.id;
+    for (const id of harness.conversationIds[key]!) {
+      const row = byId.get(id)!;
+      expect(mode(row)).toBe("project");
+      expect(folder(row)).toBe(projectFolderId);
+    }
+  }
+  const standaloneFolders = new Set<string>();
+  for (const id of harness.conversationIds.chats!) {
+    const row = byId.get(id)!;
+    expect(mode(row)).toBe("simple");
+    const standaloneFolder = folder(row);
+    if (standaloneFolder) {
+      expect(standaloneFolders.has(String(standaloneFolder))).toBe(false);
+      standaloneFolders.add(String(standaloneFolder));
+    }
+  }
+  const projectFolderIds = new Set(
+    Object.values(harness.projectFolders)
+      .filter(Boolean)
+      .map((folderEntry) => folderEntry!.id),
+  );
+  for (const standaloneFolder of standaloneFolders) {
+    expect(projectFolderIds.has(standaloneFolder)).toBe(false);
+  }
+
+  // The mounted hosts are exactly the conversations of their own context.
+  const mounted = await readState(page);
+  for (const context of CONTEXTS) {
+    expect(new Set(mounted.contexts[context]!.hosts.map((host) => host.conversationId))).toEqual(
+      new Set(harness.conversationIds[context]!),
+    );
+  }
+  console.log(
+    `R1A appContexts scopes projectA=${harness.projectFolders["project:A"]!.id} projectB=${harness.projectFolders["project:B"]!.id} standaloneFolders=${standaloneFolders.size}`,
+  );
+});
+
+test("real Direct stream completes while its originating context stays hidden", async ({
   page,
   request,
 }) => {
@@ -215,28 +305,44 @@ test("real Direct stream completes while its context is switched away and back",
   const reply = `${"Real host streaming across contexts. ".repeat(40)}END-OF-R1A-STREAM`;
   await setStubStreamShape(request, { text: reply, chunkChars: 32, chunkDelayMs: 25 });
 
-  const panel = page.locator(
+  const visiblePanel = page.locator(
     '[data-testid="context-project:A"] [data-testid="dockview-direct-panel"][data-visible="true"]',
   );
-  const markerBefore = (await panel.evaluate((el) => el.getAttribute("data-r1a-marker")))!;
+  const panel = page
+    .locator('[data-testid="context-project:A"] [data-testid="dockview-direct-panel"]')
+    .first();
+  const markerBefore = (await visiblePanel.evaluate((el) => el.getAttribute("data-r1a-marker")))!;
   expect(markerBefore).toBeTruthy();
-  const composer = panel.locator("textarea").first();
+  const composer = visiblePanel.locator("textarea").first();
   await composer.click();
   await composer.fill("stream while I switch contexts");
   await composer.press("Enter");
 
-  // Switch away immediately, visit the other contexts, then come back.
+  // Switch AWAY and stay away: the originating context is hidden for the whole
+  // completion check below.
   await switchTo(page, "project:B");
-  await switchTo(page, "chats");
-  await switchTo(page, "project:A");
+  await expect(page.getByTestId("context-project:A")).toHaveAttribute("data-active", "false");
 
-  await expect(panel.getByText(/END-OF-R1A-STREAM/)).toBeVisible({ timeout: 120_000 });
+  // The hidden host must still receive the complete streamed reply and finish
+  // its run. Visibility assertions cannot be used here: the context is
+  // visibility:hidden on purpose, so this proves content and completion
+  // through text/attachment instead.
+  await expect(panel).toContainText("END-OF-R1A-STREAM", { timeout: 120_000 });
+  await expect(panel.getByRole("button", { name: /stop generating/i })).toHaveCount(0, {
+    timeout: 60_000,
+  });
+  const hiddenState = await readState(page);
+  const hiddenHost = hiddenState.contexts["project:A"]!.hosts[0]!;
+  expect(hiddenHost.marker).toBe(markerBefore);
+  expect(hiddenState.contexts["project:A"]!.visible).toBe(false);
+
+  // Returning does not remount anything.
+  await switchTo(page, "project:A");
   const state = await readState(page);
   const host = state.contexts["project:A"]!.hosts[0]!;
   console.log(
-    `R1A appContexts stream completed; host marker=${host.marker} conversation=${host.conversationId} heap=${state.heapMb} MB`,
+    `R1A appContexts stream completed while hidden; host marker=${host.marker} conversation=${host.conversationId} heap=${state.heapMb} MB`,
   );
-  // The streaming host is still the same DOM node (no remount).
   expect(host.marker).toBe(markerBefore);
 });
 
@@ -259,11 +365,12 @@ test("idle CPU per parked context plus server working set", async ({ page }) => 
   const cpuAfter = await taskSeconds();
   const serverMb = serverWorkingSetMb();
   const browserPct = ((cpuAfter - cpuBefore) / 30) * 100;
-  const perContext = browserPct / CONTEXTS.length;
+  // Aggregate only: an average (aggregate / 3) is NOT a per-context
+  // measurement, so the per-context <= 1% row stays unverified until each
+  // context is measured in isolation.
   console.log(
-    `R1A appContexts idleCpu page=${browserPct.toFixed(2)}% perContext=${perContext.toFixed(2)}% serverWorkingSet=${serverMb.toFixed(0)}MB`,
+    `R1A appContexts idleCpu aggregate=${browserPct.toFixed(2)}% serverWorkingSet=${serverMb.toFixed(0)}MB`,
   );
   expect(browserPct).toBeLessThanOrEqual(5);
-  expect(perContext).toBeLessThanOrEqual(1);
   expect(serverMb).toBeLessThanOrEqual(250);
 });

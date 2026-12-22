@@ -55,21 +55,39 @@ const conversationIds: Record<ContextKey, string[]> = {
   chats: [],
 };
 let markerCounter = 0;
+const projectFolders: Partial<Record<ContextKey, { id: string; path: string }>> = {};
 
-async function createConversations(): Promise<void> {
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${url} failed: ${res.status} ${await res.text()}`);
+  return (await res.json()) as T;
+}
+
+async function createConversations(
+  projectPaths: Partial<Record<ContextKey, string>>,
+): Promise<void> {
   for (const context of CONTEXTS) {
-    for (let i = 0; i < context.chatCount; i++) {
-      const res = await fetch("/api/conversations", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          title: `${context.label} chat ${i + 1}`,
-          workspaceMode: "simple",
-          engine: "direct",
-        }),
+    if (context.key !== "chats") {
+      const projectPath = projectPaths[context.key];
+      if (!projectPath) throw new Error(`missing project path for ${context.key}`);
+      projectFolders[context.key] = await postJson<{ id: string; path: string }>("/api/folders", {
+        path: projectPath,
+        name: `R1a ${context.label}`,
       });
-      if (!res.ok) throw new Error(`conversation create failed: ${res.status}`);
-      const created = (await res.json()) as { id: string };
+    }
+    for (let i = 0; i < context.chatCount; i++) {
+      const projectFolder = projectFolders[context.key];
+      const created = await postJson<{ id: string }>("/api/conversations", {
+        title: `${context.label} chat ${i + 1}`,
+        engine: "direct",
+        ...(projectFolder
+          ? { workspaceMode: "project", workspaceFolderId: projectFolder.id }
+          : { workspaceMode: "simple" }),
+      });
       conversationIds[context.key].push(created.id);
     }
   }
@@ -180,6 +198,7 @@ interface R1aAppApi {
   switchMeasured(key: ContextKey): Promise<number>;
   state(): ReturnType<typeof state>;
   conversationIds: Record<ContextKey, string[]>;
+  projectFolders: Partial<Record<ContextKey, { id: string; path: string }>>;
 }
 
 (window as unknown as { __r1a: R1aAppApi }).__r1a = {
@@ -192,9 +211,14 @@ interface R1aAppApi {
   },
   state,
   conversationIds,
+  projectFolders,
 };
 
-createConversations()
+const query = new URLSearchParams(location.search);
+createConversations({
+  "project:A": query.get("projectA") ?? "",
+  "project:B": query.get("projectB") ?? "",
+})
   .then(() => {
     root.render(<App />);
   })

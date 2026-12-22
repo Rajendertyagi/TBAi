@@ -64,26 +64,29 @@ The independent audit of `e9c273a` was **NOT APPROVED**. This slice closes what 
 
 `tests/e2e/r1a-app-contexts.spec.ts` with `tests/e2e/r1a-app-contexts/{entry,build}.ts` mounts the **actual `DockviewWorkspace`** - the real `DirectPanel` chat hosts, each with its own real runtime and the real transport - once per top-level context: Project A (2 chats), Project B (1 chat), Chats (3 standalone conversations), six real conversations total, parked with `inset-0` + `visibility:hidden` exactly as the architecture parks them. Conversations are created through the app's own API; the page uses the compiled application CSS. The top context strip is a harness control: the real project top strip does not exist in the app yet (R2a's deliverable).
 
-Results (3 consecutive runs, 3 passed each):
+Results (final 4-test spec: 4 passed; the switch/stream/idle core also passed in 3 earlier consecutive runs):
 
 | Metric | Measured | Threshold |
 |---|---|---|
-| Context-switch latency (30 samples after 3 warm-ups) | p50 33.5-33.8 ms, p95 34.4-34.6 ms, max 34.5-35.0 ms | 250 / 500 ms |
+| Cold switch (first switch after mount) | 5.7-15.0 ms - recorded separately, never mixed into the warm samples | none (reported) |
+| Context-switch latency (30 samples after 3 warm-ups) | p50 31.5 ms, p95 32.0 ms, max 32.1 ms | 250 / 500 ms |
 | DOM nodes | 638 total, 206/120/292 per context | 1,000 per context |
-| JS heap | 20.9 MB | 120 MB |
-| Idle CPU (60 s settle, 30 s sample, CDP TaskDuration) | 0.12% of one core = 0.04% per parked context | 5% / 1% |
+| JS heap | 21 MB | 120 MB |
+| Idle CPU (60 s settle, 30 s sample, CDP TaskDuration) | 0.25% of one core aggregate | 5% |
+| Per-context idle CPU | **not measured** - an aggregate/3 average is not a per-context measurement, so the 1% row stays unverified | 1% |
 | Server working set | 100 MB | 250 MB |
-| Real Direct stream across context switches | completed in full; same host DOM node (marker unchanged); no remount; no lost tokens | 0 loss / 0 remount |
+| Real Direct stream while the originating context stays hidden | complete reply received and run finished (no Stop generating) while context A was `visibility:hidden`; same host DOM node (marker unchanged); no remount; no lost tokens | 0 loss / 0 remount |
+| Genuine project conversations | Project A/B chats stored with `workspaceMode=project` bound to their own registered folder; 3 standalone chats `simple` with 3 distinct folders, never colliding with the project folders; mounted hosts match each context's conversation set | scope isolation |
 
-Recorded, not hidden: an earlier run (before warm-ups were added) showed one 507 ms switch outlier against the 500 ms max. It was a first-switch lazy-work spike; the fix is the documented warm-up, not a threshold change. The 507 ms run is not counted as a pass.
+Recorded, not hidden: an earlier run (before warm-ups were added) showed one 507 ms switch outlier against the 500 ms max. It is preserved as a separate historical observation - not a pass, and not part of the warm-sample table. Cold-switch values above are reported on their own because they include first-switch lazy work.
 
 ### Browser page-tab isolation
 
 `tests/dom/right-panel/{browser-tab-lifecycle,right-panel-chrome-tabs,browser-blank-tab}.test.tsx`: **18 pass / 0 fail / 66 expects**. Browser page tabs are a separate surface inside the Browser tool and are never chat/workspace tabs.
 
-### OpenCode switching during streaming - recorded blocking gap
+### OpenCode switching during streaming - mandatory R2b exit gate (subject to owner approval)
 
-The OpenCode conversation in `tests/e2e/opencode/opencode-managed-restart-recovery.spec.ts` survives a **full managed child process restart** with the same session id, an identical transcript before/after, and a recovery continuation that reaches the stub at request 3 (orderly-shutdown and abrupt-crash each 1 passed). The OpenCode runtime is backend-owned per session, and the Dockview panel/host lifetime across context switches is proven with real Direct hosts above. A *mid-stream tab switch* between **project contexts** cannot be exercised before R2b implements per-context layouts; it is recorded as an R2b acceptance item ("switch while an OpenCode turn streams; zero lost tokens, no remount"), not claimed as R1a proof.
+The OpenCode conversation in `tests/e2e/opencode/opencode-managed-restart-recovery.spec.ts` survives a **full managed child process restart** with the same session id, an identical transcript before/after, and a recovery continuation that reaches the stub at request 3 (orderly-shutdown and abrupt-crash each 1 passed). The OpenCode runtime is backend-owned per session, and the Dockview panel/host lifetime across context switches is proven with real Direct hosts above. A *mid-stream tab switch* between **project contexts** cannot be exercised before R2b implements per-context layouts. By owner instruction it is now a **mandatory R2b exit gate, subject to owner approval**: switch project contexts while an OpenCode turn streams; zero lost tokens, no remount. It is not claimed as R1a proof.
 
 ### Audit findings disposition
 
@@ -93,7 +96,7 @@ The OpenCode conversation in `tests/e2e/opencode/opencode-managed-restart-recove
 | Real OpenCode switching between project contexts during streaming untested | **Partially closed / gap recorded** - restart recovery + transcript equality pass; mid-stream project-context switch requires R2b and is an R2b acceptance item. |
 | Performance measured on the single-layout app, not multi-context | **Closed** - measurements now come from 3 parked contexts with 6 real hosts; the earlier single-layout numbers remain as a baseline only. |
 | No actual top project tab strip | **Pushed back** - the app has no project top strip; it is R2a's deliverable. Implementing it here would be R2. The harness strip is labeled as a control. |
-| Server memory and per-context idle CPU not verified | **Closed** - server working set 100 MB; page idle 0.12%, 0.04% per context. |
+| Server memory and per-context idle CPU not verified | **Partially closed** - server working set 100 MB verified; idle CPU is reported as the aggregate 0.25% only. The per-context 1% row is explicitly unverified because an average is not a per-context measurement. |
 | Browser page-tab isolation untested | **Closed** - 18 right-panel DOM tests. |
 | Dirty-document retention untested | **Gap, R6-owned** - the dirty document state lands with file editing (R6); R2b must prove retention across context switches once it exists. |
 
@@ -113,7 +116,7 @@ The OpenCode conversation in `tests/e2e/opencode/opencode-managed-restart-recove
 
 ## Gates
 
-`bun run typecheck` exit 0; `bun run lint` exit 0 (1,621 files); `bun run format:check` exit 0 (1,621 files); `bun run test:locations` exit 0; DOM spike 6 pass / 0 fail (46 expects); browser harness 8 passed; real-host app-contexts spec 3 passed in each of 3 consecutive runs; app e2e 6 spec files ok (25 tests); DOM focus/parity/activation 16 pass / 0 fail; DOM right-panel browser tabs 18 pass / 0 fail; managed-restart orderly + abrupt 1 passed each.
+`bun run typecheck` exit 0; `bun run lint` exit 0 (1,621 files); `bun run format:check` exit 0 (1,621 files); `bun run test:locations` exit 0; DOM spike 6 pass / 0 fail (46 expects); browser harness 8 passed; real-host app-contexts spec 4 passed (switch/stream/idle core also passed in 3 earlier consecutive runs); app e2e 6 spec files ok (25 tests); DOM focus/parity/activation 16 pass / 0 fail; DOM right-panel browser tabs 18 pass / 0 fail; managed-restart orderly + abrupt 1 passed each.
 
 ## Rollback
 
