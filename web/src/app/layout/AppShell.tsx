@@ -6,6 +6,7 @@ import { Sidebar } from "../../components/Sidebar";
 import { StatusBar } from "../../components/StatusBar";
 import { ActivityBar } from "../../components/ActivityBar";
 import { TabStrip } from "../../components/TabStrip";
+import { ContextTabs } from "../../features/workspace/components/ContextTabs";
 import { LeftEdgeChrome } from "../../components/LeftEdgeChrome";
 import { CommandPalette } from "../../components/CommandPalette";
 import { RightEdgeChrome } from "../../components/RightEdgeChrome";
@@ -176,56 +177,64 @@ export function AppShell() {
           must never be boxed into a fixed px column (at 24px root the right
           cluster is 96px, not 64px - a fixed column made the page scroll
           sideways). */}
-      <div className="flex h-[var(--title-bar-height)] shrink-0 items-stretch border-b border-border glass-surface">
-        <div className="h-full min-w-[var(--left-chrome-width)] shrink-0">
-          <LeftEdgeChrome />
+      <div className="flex min-h-0 flex-1 flex-row overflow-hidden">
+        <div className="flex h-full min-h-0 shrink-0 items-stretch">
+          <ActivityBar />
+          {sidebarVisible && !collapseSidebar && <Sidebar />}
         </div>
-        <TabStrip />
-        <div className="flex h-full min-w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
-          <RightEdgeChrome />
-          <WindowControls />
-        </div>
-      </div>
 
-      <div className="relative flex min-w-0 flex-1 flex-row overflow-hidden">
-        <ActivityBar />
-        {sidebarVisible && !collapseSidebar && <Sidebar />}
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Page-level context menu is its own chrome component; the shell only
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex h-[var(--title-bar-height)] shrink-0 items-stretch border-b border-border glass-surface">
+            <div className="h-full min-w-[var(--left-chrome-width)] shrink-0">
+              <LeftEdgeChrome />
+            </div>
+            <ContextTabs />
+            <TabStrip />
+            <div className="flex h-full min-w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
+              <RightEdgeChrome />
+              <WindowControls />
+            </div>
+          </div>
+
+          <div className="relative flex min-w-0 flex-1 flex-row overflow-hidden">
+            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+              {/* Page-level context menu is its own chrome component; the shell only
               composes it around the routed content. */}
-          <PageContextMenu>
-            <div className="relative flex h-full min-h-0 flex-row">
-              {/* Persistent Dockview layer — mounted once, never unmounted on
+              <PageContextMenu>
+                <div className="relative flex h-full min-h-0 flex-row">
+                  {/* Persistent Dockview layer — mounted once, never unmounted on
                   navigation. It is absolutely positioned at inset-0 so it keeps
                   the parent's full size even while visually hidden; `hidden`
                   (display:none) would collapse Dockview to zero and it could
                   not recover on re-show (audit M2). */}
-              <div
-                className={workspaceSurfaceClass(isChatSurface)}
-                data-testid="workspace-surface"
-                aria-hidden={!isChatSurface}
-              >
-                <DockviewWorkspace
-                  handleRef={dockviewHandleRef}
-                  activeTabKey={localActiveKey}
-                  onPanelClose={onPanelClose}
-                  onActivePanelChange={onDockviewActivePanelChange}
-                  onHandleReady={refocus}
-                />
-              </div>
-              {/* Route pages: thin focus triggers for chat/code, real pages for
+                  <div
+                    className={workspaceSurfaceClass(isChatSurface)}
+                    data-testid="workspace-surface"
+                    aria-hidden={!isChatSurface}
+                  >
+                    <DockviewWorkspace
+                      handleRef={dockviewHandleRef}
+                      activeTabKey={localActiveKey}
+                      onPanelClose={onPanelClose}
+                      onActivePanelChange={onDockviewActivePanelChange}
+                      onHandleReady={refocus}
+                    />
+                  </div>
+                  {/* Route pages: thin focus triggers for chat/code, real pages for
                   settings/scheduler/etc. Layered above the workspace; on chat
                   surfaces it is empty and pointer-transparent so the workspace
                   stays interactive. */}
-              <div className={routeSurfaceClass(isChatSurface)} data-testid="route-surface">
-                <Outlet />
-              </div>
-            </div>
-          </PageContextMenu>
-        </main>
-        {/* Hoisted workbench: a sibling of <main>, outside Dockview and the
+                  <div className={routeSurfaceClass(isChatSurface)} data-testid="route-surface">
+                    <Outlet />
+                  </div>
+                </div>
+              </PageContextMenu>
+            </main>
+            {/* Hoisted workbench: a sibling of <main>, outside Dockview and the
             virtualized transcript, so chat scrolling never remounts it. */}
-        <RightPanel />
+            <RightPanel />
+          </div>
+        </div>
       </div>
 
       {statusBarVisible && <StatusBar />}

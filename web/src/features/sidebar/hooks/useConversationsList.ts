@@ -10,6 +10,9 @@ export interface ConversationItem {
   status?: string;
   lastMessageAt?: Date;
   engine?: string | null;
+  /** Workspace binding of the conversation row (project folder or simple chat). */
+  workspaceMode?: "simple" | "project" | null;
+  workspaceFolderId?: string | null;
 }
 
 export interface UseConversationsListOptions {
@@ -140,6 +143,8 @@ export function useConversationsList(
             status?: string;
             lastMessageAt?: string;
             engine?: string | null;
+            workspaceMode?: "simple" | "project" | null;
+            workspaceFolderId?: string | null;
           }>;
           total?: number;
         }>;
@@ -153,6 +158,8 @@ export function useConversationsList(
           status: t.status,
           lastMessageAt: t.lastMessageAt ? new Date(t.lastMessageAt) : undefined,
           engine: t.engine ?? null,
+          workspaceMode: t.workspaceMode ?? null,
+          workspaceFolderId: t.workspaceFolderId ?? null,
         }));
         setItems(fetchedItems);
         setTotal(typeof data.total === "number" ? data.total : fetchedItems.length);
