@@ -69,14 +69,14 @@ Results (final 4-test spec: 4 passed; the switch/stream/idle core also passed in
 | Metric | Measured | Threshold |
 |---|---|---|
 | Cold switch (first switch after mount) | 5.7-15.0 ms - recorded separately, never mixed into the warm samples | none (reported) |
-| Context-switch latency (30 samples after 3 warm-ups) | p50 31.5 ms, p95 32.0 ms, max 32.1 ms | 250 / 500 ms |
+| Context-switch latency (30 samples after 3 warm-ups) | p50 31.1 ms, p95 31.7 ms, max 31.9 ms (latest run; earlier runs 29-34 ms) | 250 / 500 ms |
 | DOM nodes | 638 total, 206/120/292 per context | 1,000 per context |
-| JS heap | 21 MB | 120 MB |
-| Idle CPU (60 s settle, 30 s sample, CDP TaskDuration) | 0.25% of one core aggregate | 5% |
+| JS heap | 20.9 MB | 120 MB |
+| Idle CPU (60 s settle, 30 s sample, CDP TaskDuration) | 0.33% of one core aggregate (latest; earlier 0.12-0.25%) | 5% |
 | Per-context idle CPU | **not measured** - an aggregate/3 average is not a per-context measurement, so the 1% row stays unverified | 1% |
-| Server working set | 100 MB | 250 MB |
-| Real Direct stream while the originating context stays hidden | complete reply received and run finished (no Stop generating) while context A was `visibility:hidden`; same host DOM node (marker unchanged); no remount; no lost tokens | 0 loss / 0 remount |
-| Genuine project conversations | Project A/B chats stored with `workspaceMode=project` bound to their own registered folder; 3 standalone chats `simple` with 3 distinct folders, never colliding with the project folders; mounted hosts match each context's conversation set | scope isolation |
+| Server working set | 96 MB | 250 MB |
+| Real Direct stream while the originating context stays hidden | the COMPLETE expected reply verified with `toContainText(reply, { useInnerText: false })` (textContent, because the context is `visibility:hidden`) and the run finished (no Stop generating) while context A was hidden; same host DOM node (marker unchanged); no remount; no lost tokens | 0 loss / 0 remount |
+| Genuine project conversations | `GET /api/workbench/scope`: Project A/B chats resolve `available=true`, `workspaceKind=project`, ref `project:<folderId>` matching their own registered folder; the 3 standalone chats resolve `available=true`, `workspaceKind=conversation`, 3 distinct `conversation:<id>` refs; zero collisions; mounted hosts match each context's conversation set | scope isolation |
 
 Recorded, not hidden: an earlier run (before warm-ups were added) showed one 507 ms switch outlier against the 500 ms max. It is preserved as a separate historical observation - not a pass, and not part of the warm-sample table. Cold-switch values above are reported on their own because they include first-switch lazy work.
 

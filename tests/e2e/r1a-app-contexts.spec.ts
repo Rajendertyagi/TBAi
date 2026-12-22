@@ -221,7 +221,7 @@ test("real app hosts in three parked contexts: identity, scope, switch latency, 
   await page.screenshot({ path: path.join(EVIDENCE_DIR, "app-contexts-1280x720.png") });
 });
 
-test("genuine project conversations: every context's chats resolve to its own scope", async ({
+test("genuine project conversations: resolved workspace scopes are distinct and isolated", async ({
   page,
   request,
 }) => {
@@ -239,48 +239,47 @@ test("genuine project conversations: every context's chats resolve to its own sc
     ).__r1a;
     return { conversationIds: api.conversationIds, projectFolders: api.projectFolders };
   });
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const context of CONTEXTS) {
-    for (const id of harness.conversationIds[context]!) {
-      const res = await request.get(`/api/conversations/${id}`);
-      expect(res.ok()).toBe(true);
-      byId.set(id, (await res.json()) as Record<string, unknown>);
-    }
-  }
-  const mode = (row: Record<string, unknown>) =>
-    row.workspaceMode ??
-    row.workspace_mode ??
-    (row.conversation as Record<string, unknown>)?.workspaceMode;
-  const folder = (row: Record<string, unknown>) =>
-    row.workspaceFolderId ??
-    row.workspace_folder_id ??
-    (row.conversation as Record<string, unknown>)?.workspaceFolderId;
+  const scopeOf = async (id: string) => {
+    const res = await request.get(`/api/workbench/scope?conversationId=${encodeURIComponent(id)}`);
+    expect(res.ok()).toBe(true);
+    return (await res.json()) as {
+      ref: { kind: string; conversationId?: string; folderId?: string };
+      workspaceKind: string;
+      available: boolean;
+    };
+  };
+  // The API returns the structured WorkspaceRef; canonicalize it for set math.
+  const refKey = (ref: { kind: string; conversationId?: string; folderId?: string }) =>
+    ref.kind === "project" ? `project:${ref.folderId}` : `conversation:${ref.conversationId}`;
 
+  const standaloneRefs: string[] = [];
+  for (const id of harness.conversationIds.chats!) {
+    const scope = await scopeOf(id);
+    expect(scope.available).toBe(true);
+    expect(scope.workspaceKind).toBe("conversation");
+    expect(scope.ref.kind).toBe("conversation");
+    expect(scope.ref.conversationId).toBe(id);
+    standaloneRefs.push(refKey(scope.ref));
+  }
+  const standaloneFolders = new Set(standaloneRefs);
+  // No silent null-skip: all three standalone conversations must resolve.
+  expect(standaloneFolders.size).toBe(3);
+
+  const projectRefs = new Set<string>();
   for (const key of ["project:A", "project:B"] as const) {
     const projectFolderId = harness.projectFolders[key]!.id;
     for (const id of harness.conversationIds[key]!) {
-      const row = byId.get(id)!;
-      expect(mode(row)).toBe("project");
-      expect(folder(row)).toBe(projectFolderId);
+      const scope = await scopeOf(id);
+      expect(scope.available).toBe(true);
+      expect(scope.workspaceKind).toBe("project");
+      expect(scope.ref.kind).toBe("project");
+      expect(scope.ref.folderId).toBe(projectFolderId);
+      projectRefs.add(refKey(scope.ref));
     }
   }
-  const standaloneFolders = new Set<string>();
-  for (const id of harness.conversationIds.chats!) {
-    const row = byId.get(id)!;
-    expect(mode(row)).toBe("simple");
-    const standaloneFolder = folder(row);
-    if (standaloneFolder) {
-      expect(standaloneFolders.has(String(standaloneFolder))).toBe(false);
-      standaloneFolders.add(String(standaloneFolder));
-    }
-  }
-  const projectFolderIds = new Set(
-    Object.values(harness.projectFolders)
-      .filter(Boolean)
-      .map((folderEntry) => folderEntry!.id),
-  );
+  // Zero collisions between standalone and project scopes.
   for (const standaloneFolder of standaloneFolders) {
-    expect(projectFolderIds.has(standaloneFolder)).toBe(false);
+    expect(projectRefs.has(standaloneFolder)).toBe(false);
   }
 
   // The mounted hosts are exactly the conversations of their own context.
@@ -291,7 +290,7 @@ test("genuine project conversations: every context's chats resolve to its own sc
     );
   }
   console.log(
-    `R1A appContexts scopes projectA=${harness.projectFolders["project:A"]!.id} projectB=${harness.projectFolders["project:B"]!.id} standaloneFolders=${standaloneFolders.size}`,
+    `R1A appContexts scopes projectA=${harness.projectFolders["project:A"]!.id} projectB=${harness.projectFolders["project:B"]!.id} standaloneFolders=${[...standaloneFolders].join(",")}`,
   );
 });
 
@@ -323,11 +322,10 @@ test("real Direct stream completes while its originating context stays hidden", 
   await switchTo(page, "project:B");
   await expect(page.getByTestId("context-project:A")).toHaveAttribute("data-active", "false");
 
-  // The hidden host must still receive the complete streamed reply and finish
-  // its run. Visibility assertions cannot be used here: the context is
-  // visibility:hidden on purpose, so this proves content and completion
-  // through text/attachment instead.
-  await expect(panel).toContainText("END-OF-R1A-STREAM", { timeout: 120_000 });
+  // The hidden host must still receive the COMPLETE expected response and
+  // finish its run. textContent (useInnerText: false) is required because the
+  // originating context is deliberately visibility:hidden.
+  await expect(panel).toContainText(reply, { useInnerText: false, timeout: 120_000 });
   await expect(panel.getByRole("button", { name: /stop generating/i })).toHaveCount(0, {
     timeout: 60_000,
   });
