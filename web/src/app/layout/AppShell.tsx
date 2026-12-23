@@ -17,6 +17,8 @@ import { PageContextMenu } from "../../components/PageContextMenu";
 import { RouteObserver } from "../RouteObserver";
 import { isTauri } from "../../lib/platform";
 import { syncChromeVars } from "../../lib/chrome-vars";
+import { startWindowLease } from "../../lib/window-id";
+import { pruneStaleWindowLayoutRecords } from "../../features/workspace/state/layoutPersistence";
 import { chatColumnWidth } from "../../config/chat";
 import { useDesktopLayout } from "../../features/desktop/state/desktopLayout";
 import { RightPanel } from "../../features/right-panel/RightPanel";
@@ -122,6 +124,14 @@ export function AppShell() {
       captionStrip,
     });
   }, [sidebarWidth, rightPanelWidth, chatWidth, searchOpen, captionStrip]);
+
+  // Keep this window's durable identity lease fresh (and release it on close),
+  // then drop layout records that no live window can ever read again. The
+  // legacy global layout record is deliberately left untouched (rollback).
+  useEffect(() => {
+    pruneStaleWindowLayoutRecords();
+    return startWindowLease();
+  }, []);
 
   // Global backend availability (Phase 3): exactly one readiness poller for
   // the whole app lifetime, plus the single coordinated recovery listener.

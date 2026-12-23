@@ -82,8 +82,14 @@ export interface ContextTabsState {
   setDraftEngine: (contextId: string, engine: "direct" | "opencode") => void;
   /** Record the full picker state (engine/model/agent/variant/autoApprove). */
   setDraftPick: (contextId: string, pick: ContextDraftPick) => void;
-  /** Bind a materialized conversation to the ORIGINATING draft. */
-  bindDraft: (contextId: string, conversationId: string, engine: "direct" | "opencode") => void;
+  /** Bind a materialized conversation to the context's draft only when that record is still the originating draft. */
+  bindDraftIfCurrent: (input: {
+    contextId: string;
+    draftId: string;
+    clientRequestId: string;
+    conversationId: string;
+    engine: "direct" | "opencode";
+  }) => boolean;
   /** Replace the context's draft with a fresh identity (new draft after a send). */
   resetDraft: (contextId: string) => ContextDraft;
   /** Drop the context's draft entirely (explicit close of an unsent draft). */
@@ -245,7 +251,13 @@ export function parseContextTabsRecord(
         lastChatByContext: normalizeLastChatRecord(parsed.lastChatByContext),
         chatContextById: normalizePlacementRecord(parsed.chatContextById),
         dismissedContextIds: normalizeContextIds(stringArray(parsed.dismissedContextIds)),
-        draftsByContext: normalizeDrafts(drafts),
+        // A materialized draft is FINISHED: its conversation restores through
+        // shared membership as a canonical panel, and its `chat:new` runtime
+        // (a new-thread runtime by construction) must not come back pretending
+        // to host it. Unsent drafts are kept with their identity.
+        draftsByContext: Object.fromEntries(
+          Object.entries(normalizeDrafts(drafts)).filter(([, draft]) => !draft.materializedKey),
+        ),
       };
     }
     // v1 -> v2: the selection and dismissals carry over; open contexts and
@@ -411,15 +423,21 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     persist(get());
   },
 
-  bindDraft: (contextId, conversationId, engine) => {
-    const draft = get().draftsByContext[contextId] ?? freshDraft();
+  bindDraftIfCurrent: ({ contextId, draftId, clientRequestId, conversationId, engine }) => {
+    const current = get().draftsByContext[contextId];
+    // The async create may resolve after the user replaced the draft: a
+    // delayed response must never modify the replacement.
+    if (!current || current.draftId !== draftId || current.clientRequestId !== clientRequestId) {
+      return false;
+    }
     set((state) => ({
       draftsByContext: {
         ...state.draftsByContext,
-        [contextId]: { ...draft, engine, materializedKey: conversationId },
+        [contextId]: { ...current, engine, materializedKey: conversationId },
       },
     }));
     persist(get());
+    return true;
   },
 
   resetDraft: (contextId) => {

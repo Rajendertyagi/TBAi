@@ -10,6 +10,7 @@ import { NEW_DRAFT_TAB_ID } from "../../chat/state/chatTabs";
 import { parsePanelParams, type PanelParams } from "../dockviewParams";
 import { useDisposeWorkspacePanelOnUnmount } from "../state/workspaceActivation";
 import { useWorkspaceContextKey } from "../state/workspaceContextProvider";
+import { useContextTabsStore } from "../state/contextTabsStore";
 import { DirectChatHost } from "./DirectChatHost";
 import { DraftChatHost } from "./DraftChatHost";
 import { usePanelVisibility } from "./usePanelVisibility";
@@ -50,12 +51,20 @@ function BoundDirectPanel({
   visible: boolean;
 }) {
   const contextKey = useWorkspaceContextKey();
-  const owned = usePanelMountClaim(
-    // Each context owns its own draft instance: the draft is not a shared
-    // conversation, so the claim is scoped by context instead of the common
-    // `chat:new` key (which would let one context's draft starve the others).
-    isDraft ? `draft:${contextKey ?? "chats"}` : tabKey,
+  // One runtime identity per host, never a parallel "draft" identity:
+  //  - unmaterialized draft -> the draft INSTANCE (unique across contexts);
+  //  - materialized Direct draft -> the canonical conversation key, so the
+  //    registry refuses a second host for that conversation in either order;
+  //  - ordinary chat -> its canonical tab key.
+  const draft = useContextTabsStore((s) =>
+    isDraft && contextKey ? s.draftsByContext[contextKey] : undefined,
   );
+  const materializedChat =
+    draft?.engine !== "opencode" && draft?.materializedKey ? `chat:${draft.materializedKey}` : null;
+  const claimIdentity = !isDraft
+    ? tabKey
+    : (materializedChat ?? `draft:${draft?.draftId ?? contextKey ?? "chats"}`);
+  const owned = usePanelMountClaim(claimIdentity);
   // Genuine removal (including canonical reconciliation, which skips
   // onPanelClose) unmounts this component; hide/move do not. Pass the immutable
   // panel id so a materialized draft disposes its canonical `chat:<id>` state.

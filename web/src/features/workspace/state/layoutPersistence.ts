@@ -13,6 +13,7 @@
 import type { SerializedDockview } from "dockview-react";
 import { parsePanelParams } from "../dockviewParams";
 import { desiredPanelKeys } from "../panelRegistry";
+import { liveWindowIds, originWindowId, readWindowSlots } from "../../../lib/window-id";
 
 export const DOCKVIEW_LAYOUT_STORAGE_KEY = "tbai:dockview-layout";
 export const DOCKVIEW_LAYOUT_VERSION = 1;
@@ -20,6 +21,13 @@ export const DOCKVIEW_LAYOUT_VERSION = 1;
 export const DOCKVIEW_LAYOUT_SCOPED_PREFIX = "tbai:dockview-layout:v2";
 /** Coalesce the burst of layout-change reasons into one write. */
 export const DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS = 250;
+/**
+ * A scoped record younger than this is never pruned even if its window is not
+ * live: a window may be starting and has not registered its lease yet.
+ */
+export const DOCKVIEW_LAYOUT_LEASE_GRACE_MS = 30_000;
+/** Per-window cap of context layout records; oldest are dropped first. */
+export const DOCKVIEW_MAX_SCOPED_RECORDS_PER_WINDOW = 32;
 
 /**
  * Storage key of one window's layout for one workspace context.
@@ -68,6 +76,8 @@ export interface LayoutStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  /** Enumerate stored keys - required only by the pruning pass. */
+  keys?(): string[];
 }
 
 type SerializedGrid = SerializedDockview["grid"]["root"];
@@ -83,7 +93,13 @@ function keyFor(storageKey: string | undefined): string {
 
 function defaultStorage(): LayoutStorage | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage;
+    if (typeof localStorage === "undefined") return null;
+    return {
+      getItem: (key) => localStorage.getItem(key),
+      setItem: (key, value) => localStorage.setItem(key, value),
+      removeItem: (key) => localStorage.removeItem(key),
+      keys: () => Object.keys(localStorage),
+    };
   } catch {
     return null;
   }
@@ -313,4 +329,92 @@ export function clearLayout(storageKey?: string, storage?: LayoutStorage): void 
   } catch {
     /* ignore */
   }
+}
+
+/** `savedAt` of a stored record, or 0 when missing/unreadable (oldest). */
+function savedAtOf(storage: LayoutStorage, key: string): number {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { savedAt?: unknown };
+    return typeof parsed.savedAt === "number" ? parsed.savedAt : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Housekeeping for the scoped layout records.
+ *
+ * Two bounded leaks are removed:
+ *  - records of windows that are gone (a dead window id can never be read
+ *    again), with a grace period for a window that is still starting;
+ *  - the oldest context records of a live window beyond a fixed cap, so a
+ *    long-lived window cannot grow forever.
+ *
+ * Safe by construction: the legacy global record is never touched, a live
+ * window's records are kept, and a corrupt record is only removed when its
+ * window is gone (it can never be used anyway).
+ */
+export function pruneScopedLayoutRecords(
+  storage: LayoutStorage,
+  liveWindowIds: readonly string[],
+  now: number,
+  options: { keepRecentMs?: number; perWindowCap?: number } = {},
+): string[] {
+  const enumerate = storage.keys;
+  if (!enumerate) return [];
+  const live = new Set(liveWindowIds);
+  const keepRecentMs = options.keepRecentMs ?? DOCKVIEW_LAYOUT_LEASE_GRACE_MS;
+  const perWindowCap = options.perWindowCap ?? DOCKVIEW_MAX_SCOPED_RECORDS_PER_WINDOW;
+  const prefix = `${DOCKVIEW_LAYOUT_SCOPED_PREFIX}:`;
+  const removed: string[] = [];
+  const byWindow = new Map<string, Array<{ key: string; savedAt: number }>>();
+
+  for (const key of enumerate.call(storage)) {
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const separator = rest.indexOf(":");
+    if (separator <= 0) continue;
+    const windowId = rest.slice(0, separator);
+    const savedAt = savedAtOf(storage, key);
+    if (!live.has(windowId)) {
+      if (now - savedAt > keepRecentMs) {
+        storage.removeItem(key);
+        removed.push(key);
+      }
+      continue;
+    }
+    const list = byWindow.get(windowId) ?? [];
+    list.push({ key, savedAt });
+    byWindow.set(windowId, list);
+  }
+
+  for (const list of byWindow.values()) {
+    list.sort((a, b) => b.savedAt - a.savedAt);
+    for (const entry of list.slice(perWindowCap)) {
+      storage.removeItem(entry.key);
+      removed.push(entry.key);
+    }
+  }
+  return removed;
+}
+
+/**
+ * Housekeeping pass for this origin: prune layout records of windows that are
+ * gone (with a lease grace for a window that is starting) and cap each live
+ * window's context records. The legacy global record is never touched, so a
+ * rollback still finds it.
+ */
+export function pruneStaleWindowLayoutRecords(
+  now: number = Date.now(),
+  storage?: LayoutStorage,
+): string[] {
+  const target = storage ?? defaultStorage();
+  if (!target) return [];
+  return pruneScopedLayoutRecords(
+    target,
+    liveWindowIds(readWindowSlots(), now, originWindowId),
+    now,
+  );
 }

@@ -10,6 +10,7 @@ import {
   CONVERSATION_META_MAX_CONCURRENT,
   getConversationMeta,
   invalidateConversationMeta,
+  peekConversationMeta,
 } from "@web/features/chat/state/conversationMeta";
 
 const realFetch = globalThis.fetch;
@@ -92,5 +93,34 @@ describe("conversation metadata probe budget", () => {
 
     await drain();
     await Promise.all(promises);
+  });
+});
+
+describe("conversation metadata invalidation", () => {
+  it("never reuses an in-flight request started before an invalidation, nor caches its result", async () => {
+    const first = getConversationMeta("conv-race");
+    await Promise.resolve();
+    expect(pending.length).toBe(1);
+    const staleRequest = pending[0]!;
+
+    // Invalidate while the request is on the wire.
+    invalidateConversationMeta();
+
+    const second = getConversationMeta("conv-race");
+    await Promise.resolve();
+    // A fresh request was started instead of joining the stale one.
+    expect(pending.length).toBe(2);
+    const freshRequest = pending[1]!;
+    expect(freshRequest).not.toBe(staleRequest);
+
+    // The pre-invalidation answer arrives late: it must not be cached as
+    // current (the caller that asked for it still gets its verdict).
+    staleRequest.resolve(okResponse("conv-race"));
+    await first;
+    expect(peekConversationMeta("conv-race")).toBeUndefined();
+
+    freshRequest.resolve(okResponse("conv-race"));
+    await second;
+    expect(peekConversationMeta("conv-race")?.id).toBe("conv-race");
   });
 });

@@ -27,6 +27,41 @@ describe("createPanelRegistry", () => {
     expect(registry.has("agent:x")).toBe(false);
     expect(registry.claim("agent:x")).toBe(true);
   });
+
+  it("notifies subscribers on claim and release, and stops after unsubscribe", () => {
+    const registry = createPanelRegistry();
+    let events = 0;
+    const unsubscribe = registry.subscribe(() => {
+      events += 1;
+    });
+    registry.claim("chat:a");
+    expect(events).toBe(1);
+    // A refused claim changes nothing, so it notifies nothing.
+    registry.claim("chat:a");
+    expect(events).toBe(1);
+    registry.release("chat:a");
+    expect(events).toBe(2);
+    // A release of an unowned key is a no-op.
+    registry.release("chat:a");
+    expect(events).toBe(2);
+
+    unsubscribe();
+    registry.claim("chat:b");
+    expect(events).toBe(2);
+  });
+
+  it("supports several independent subscribers", () => {
+    const registry = createPanelRegistry();
+    const seen: string[] = [];
+    const a = registry.subscribe(() => seen.push("a"));
+    const b = registry.subscribe(() => seen.push("b"));
+    registry.claim("chat:x");
+    a();
+    registry.release("chat:x");
+    b();
+    registry.claim("chat:y");
+    expect(seen).toEqual(["a", "b", "b"]);
+  });
 });
 
 describe("desiredPanelKeys", () => {

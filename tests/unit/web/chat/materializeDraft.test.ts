@@ -6,13 +6,17 @@ import {
   materializeDraft,
   takeMaterializedEngine,
   peekMaterializedEngine,
+  peekDraftOrigin,
   currentDraftClientRequestId,
   type DraftSnapshot,
 } from "@web/features/chat/state/materializeDraft";
 import { useWelcomeScopeStore } from "@web/features/chat/state/welcomeScope.ts";
 import { useWelcomeEngineStore } from "@web/features/chat/state/welcomeEngine.ts";
 import { useSettingsStore } from "@web/features/providers/state/providersStore";
-import { resetContextTabsForTests } from "@web/features/workspace/state/contextTabsStore";
+import {
+  resetContextTabsForTests,
+  useContextTabsStore,
+} from "@web/features/workspace/state/contextTabsStore";
 import { projectContext } from "@web/features/workspace/state/workspaceContext";
 
 /**
@@ -303,5 +307,43 @@ describe("materializeDraft — no timing sleeps (case 16)", () => {
     expect(source).not.toContain("setTimeout");
     expect(source).not.toContain("setInterval");
     expect(source).not.toContain("Bun.sleep");
+  });
+});
+
+describe("materializeDraft - delayed response never binds a replacement draft", () => {
+  it("leaves a replacement draft in the same context untouched", async () => {
+    const contextId = projectContext("p1");
+    const originating = captureDraftSnapshot(contextId);
+    // The user closed the draft and started a new one while the create ran.
+    useContextTabsStore.getState().discardDraft(contextId);
+    const replacement = useContextTabsStore.getState().ensureDraft(contextId);
+    stubPost(() => okConversation("delayed-row"));
+
+    const created = await materializeDraft(originating);
+
+    expect(created).toEqual({ id: "delayed-row" });
+    const record = useContextTabsStore.getState().draftsByContext[contextId];
+    expect(record?.draftId).toBe(replacement.draftId);
+    expect(record?.clientRequestId).toBe(replacement.clientRequestId);
+    expect(record?.materializedKey).toBeNull();
+    // The delayed response is still attributable to its exact origin.
+    expect(peekDraftOrigin("delayed-row")).toEqual({
+      contextId,
+      draftId: originating.draftId,
+      clientRequestId: originating.clientRequestId,
+      engine: "direct",
+    });
+  });
+
+  it("binds the originating draft when it is still current", async () => {
+    const contextId = projectContext("p2");
+    const originating = captureDraftSnapshot(contextId);
+    stubPost(() => okConversation("bound-row"));
+
+    await materializeDraft(originating);
+
+    const record = useContextTabsStore.getState().draftsByContext[contextId];
+    expect(record?.draftId).toBe(originating.draftId);
+    expect(record?.materializedKey).toBe("bound-row");
   });
 });

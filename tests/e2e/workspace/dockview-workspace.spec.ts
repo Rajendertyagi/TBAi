@@ -407,6 +407,34 @@ test.describe("Dockview workspace (hermetic)", () => {
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-conversation-id")));
     expect(ids).toContain(a.id);
     expect(ids).toContain(b.id);
+
+    // ── restart, not merely reload ────────────────────────────────────────
+    // A reload keeps `sessionStorage`; an app restart does not. The window
+    // identity is durable on purpose: with the session gone and the previous
+    // lease released (a graceful close), the restarted window re-claims the
+    // same slot and therefore the same layout records.
+    await page.evaluate(() => {
+      sessionStorage.clear();
+      const raw = localStorage.getItem("tbai:window-slots:v1");
+      if (!raw) return;
+      const registry = JSON.parse(raw) as Record<string, { heartbeat: number; token: string }>;
+      for (const slot of Object.values(registry)) {
+        // Token mismatch also stops the old page's heartbeat from refreshing
+        // the lease before the reload - a deterministic "the app is gone".
+        slot.heartbeat = 0;
+        slot.token = "restarting";
+      }
+      localStorage.setItem("tbai:window-slots:v1", JSON.stringify(registry));
+    });
+    await page.reload();
+    await expect(page.getByTestId("dockview-workspace")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
+    await expect(page.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
+    const restartIds = await page
+      .getByTestId("dockview-direct-panel")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("data-conversation-id")));
+    expect(restartIds).toContain(a.id);
+    expect(restartIds).toContain(b.id);
   });
 
   test("an active response continues while its panel is hidden", async ({ page, request }) => {

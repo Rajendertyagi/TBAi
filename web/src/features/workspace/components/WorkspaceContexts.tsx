@@ -64,6 +64,7 @@ function ContextHost({
   onActivePanelChange,
   onHandleChange,
   onHandleReady,
+  keysSettled,
 }: {
   contextKey: string;
   active: boolean;
@@ -74,6 +75,7 @@ function ContextHost({
   onActivePanelChange: (tabKey: string | undefined, origin: DockviewOrigin) => void;
   onHandleChange: (handle: DockviewWorkspaceHandle | null) => void;
   onHandleReady: () => void;
+  keysSettled: boolean;
 }) {
   return (
     <div
@@ -91,6 +93,7 @@ function ContextHost({
           activeTabKey={activeTabKey}
           storageKey={storageKey}
           waitForHydration
+          waitForKeys={keysSettled}
           onPanelClose={onPanelClose}
           onActivePanelChange={onActivePanelChange}
           onHandleChange={onHandleChange}
@@ -136,7 +139,16 @@ export function WorkspaceContexts({
     () => openTabs.filter((tab) => tab.ref !== NEW_DRAFT_TAB_ID).map((tab) => tab.ref),
     [openTabs],
   );
-  const probes = useOpenChatProbes(openRefs);
+  const probes = useOpenChatProbes(openRefs).probes;
+
+  // Every open chat is either placed or has a terminal probe verdict: the
+  // allowlist is then complete enough to restore a saved layout against.
+  // Without this, a restart (no session-scoped placement) restores against an
+  // empty list, prunes every panel and loses the saved geometry.
+  const keysSettled = useMemo(
+    () => openRefs.every((ref) => chatContextById[ref] !== undefined || probes[ref] !== undefined),
+    [openRefs, chatContextById, probes],
+  );
 
   const activeRef = useMemo(() => {
     const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
@@ -304,6 +316,7 @@ export function WorkspaceContexts({
           openTabKeys={config.keys}
           activeTabKey={config.active}
           storageKey={config.storageKey}
+          keysSettled={keysSettled}
           onPanelClose={onPanelClose}
           onActivePanelChange={panelChangeFor(config.context)}
           onHandleChange={handleChangeFor(config.context)}

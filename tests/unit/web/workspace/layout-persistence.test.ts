@@ -10,6 +10,7 @@ import {
   loadLayout,
   loadScopedLayout,
   migrateLayout,
+  pruneScopedLayoutRecords,
   reconcileLayout,
   saveLayout,
   saveScopedLayout,
@@ -33,6 +34,7 @@ function fakeStorage(): LayoutStorage & { data: Map<string, string> } {
     removeItem: (key) => {
       data.delete(key);
     },
+    keys: () => [...data.keys()],
   };
 }
 
@@ -340,5 +342,60 @@ describe("scoped (per-window, per-context) layout persistence", () => {
     expect(Object.keys(beta?.panels ?? {})).toEqual(["chat:b"]);
     const chats = loadScopedLayout(scopedLayoutKey("w", "chats"), [], storage);
     expect(chats).toBeNull();
+  });
+});
+
+describe("scoped layout record housekeeping", () => {
+  const now = 1_000_000_000;
+  function record(savedAt: number) {
+    return JSON.stringify({ version: DOCKVIEW_LAYOUT_VERSION, savedAt, layout: makeLayout() });
+  }
+
+  it("removes records of dead windows after the grace, never a live or recent one", () => {
+    const storage = fakeStorage();
+    storage.data.set("tbai:dockview-layout:v2:window-live:chats", record(now - 10_000));
+    storage.data.set("tbai:dockview-layout:v2:window-dead:chats", record(now - 60_000));
+    // A window may be starting: its record is recent even if not registered.
+    storage.data.set("tbai:dockview-layout:v2:window-starting:chats", record(now - 1_000));
+    storage.data.set(DOCKVIEW_LAYOUT_STORAGE_KEY, record(now - 600_000));
+
+    const removed = pruneScopedLayoutRecords(storage, ["window-live"], now);
+    expect(removed).toEqual(["tbai:dockview-layout:v2:window-dead:chats"]);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-live:chats")).toBe(true);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-starting:chats")).toBe(true);
+    // One-way migration source is never deleted (rollback stays possible).
+    expect(storage.data.has(DOCKVIEW_LAYOUT_STORAGE_KEY)).toBe(true);
+  });
+
+  it("caps a live window's context records, keeping the newest", () => {
+    const storage = fakeStorage();
+    for (let index = 0; index < 5; index++) {
+      storage.data.set(
+        `tbai:dockview-layout:v2:window-live:project:${index}`,
+        record(now - index * 1000),
+      );
+    }
+    const removed = pruneScopedLayoutRecords(storage, ["window-live"], now, { perWindowCap: 2 });
+    expect(removed.length).toBe(3);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-live:project:0")).toBe(true);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-live:project:1")).toBe(true);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-live:project:4")).toBe(false);
+  });
+
+  it("does nothing without key enumeration (storage without keys())", () => {
+    const data = new Map<string, string>([
+      ["tbai:dockview-layout:v2:window-dead:chats", record(now - 60_000)],
+    ]);
+    expect(
+      pruneScopedLayoutRecords(
+        {
+          getItem: (k) => data.get(k) ?? null,
+          setItem: () => {},
+          removeItem: (k) => data.delete(k),
+        },
+        [],
+        now,
+      ),
+    ).toEqual([]);
   });
 });

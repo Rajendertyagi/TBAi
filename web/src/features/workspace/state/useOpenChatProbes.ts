@@ -5,19 +5,31 @@
  * hook is only the React view of it: it probes exactly the given refs, shares
  * in-flight requests, and re-probes only on a structural metadata invalidation
  * (never on streamed/persisted messages). Failure is an explicit `unknown`
- * verdict, never an empty success - callers must not navigate on it.
+ * verdict, never an empty success - callers must not navigate on it - and it is
+ * reported together with an explicit retry that goes through the same
+ * invalidation mechanism (no second cache).
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   getConversationMeta,
   getConversationMetaVersion,
+  invalidateConversationMeta,
   subscribeConversationMetaVersion,
 } from "../../chat/state/conversationMeta";
 import type { ConversationProbe } from "../../chat/state/conversationExistence";
 
 export type ProbeMap = Readonly<Record<string, ConversationProbe | undefined>>;
 
-export function useOpenChatProbes(refs: readonly string[]): ProbeMap {
+export interface OpenChatProbes {
+  /** Latest verdict per requested ref (absent while the first probe runs). */
+  probes: ProbeMap;
+  /** Refs whose probe failed (network/5xx/unreadable) - retryable, never evicted. */
+  failedRefs: readonly string[];
+  /** Re-probe the failed refs through the shared invalidation mechanism. */
+  retry: () => void;
+}
+
+export function useOpenChatProbes(refs: readonly string[]): OpenChatProbes {
   const refKey = refs.join("\n");
   const metaVersion = useSyncExternalStore(
     subscribeConversationMetaVersion,
@@ -45,5 +57,15 @@ export function useOpenChatProbes(refs: readonly string[]): ProbeMap {
       cancelled = true;
     };
   }, [refKey, metaVersion]);
-  return probes;
+
+  const failedRefs = useMemo(() => {
+    if (!refKey) return [] as string[];
+    return refKey.split("\n").filter((ref) => probes[ref]?.status === "unknown");
+  }, [probes, refKey]);
+
+  // The retry is the existing invalidation: it rejects pre-retry in-flight
+  // requests, drops cached rows and re-triggers every probe consumer.
+  const retry = useCallback(() => invalidateConversationMeta(), []);
+
+  return { probes, failedRefs, retry };
 }

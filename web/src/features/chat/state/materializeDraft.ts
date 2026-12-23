@@ -36,6 +36,8 @@ export interface DraftSnapshot {
   opencodeVariant: string | null;
   opencodeAutoApprove: boolean;
   clientRequestId: string;
+  /** The exact draft instance that produced this send (never its project alone). */
+  draftId: string;
   /** The context that owns this draft (never changes for this snapshot). */
   contextId: string;
 }
@@ -93,6 +95,35 @@ function recordMaterializedEngine(conversationId: string, engine: "direct" | "op
 }
 
 /**
+ * The draft instance a materialization request originated from.
+ *
+ * A delayed create response must bind to THIS instance, never to a replacement
+ * draft that now occupies the same project context. Keyed by the created
+ * conversation id (the only id the delayed callbacks carry).
+ */
+export interface DraftOrigin {
+  contextId: string;
+  draftId: string;
+  clientRequestId: string;
+  engine: "direct" | "opencode";
+}
+
+const draftOrigins = new Map<string, DraftOrigin>();
+
+/** Non-destructive read of a conversation's draft origin (binding guard). */
+export function peekDraftOrigin(conversationId: string): DraftOrigin | undefined {
+  return draftOrigins.get(conversationId);
+}
+
+function recordDraftOrigin(conversationId: string, origin: DraftOrigin): void {
+  if (draftOrigins.size >= ENGINE_RECORD_LIMIT) {
+    const oldest = draftOrigins.keys().next().value;
+    if (oldest !== undefined) draftOrigins.delete(oldest);
+  }
+  draftOrigins.set(conversationId, origin);
+}
+
+/**
  * One immutable read of everything a draft send needs. Direct picks come
  * from the one-shot picker state; OpenCode picks from the welcome-engine
  * store. Absent stays absent (server concretizes nothing — Phase 2).
@@ -133,6 +164,7 @@ export function captureDraftSnapshot(contextId: string = CHATS_CONTEXT): DraftSn
     // the shield (same fail-closed rule as the config read).
     opencodeAutoApprove: engine === "opencode" ? draft.autoApprove === true : false,
     clientRequestId: identity.clientRequestId,
+    draftId: identity.draftId,
     contextId,
   };
   // The engine decision is a load-bearing branch (it decides which surface runs
@@ -199,19 +231,33 @@ export async function materializeDraft(snapshot: DraftSnapshot): Promise<{ id: s
   try {
     const created = await postConversations(body);
     recordMaterializedEngine(created.id, snapshot.engine);
-    // Bind the row to the ORIGINATING draft. Only a Direct (chat) draft keeps
-    // its `chat:new` panel as the host; an OpenCode draft hands off to the
-    // agent surface, so the draft record is finished instead (see
-    // `resolveDraftId`). The record keeps its key until then, so a lost
-    // response can still reconcile.
+    recordDraftOrigin(created.id, {
+      contextId: snapshot.contextId,
+      draftId: snapshot.draftId,
+      clientRequestId: snapshot.clientRequestId,
+      engine: snapshot.engine,
+    });
+    // Bind the row to the ORIGINATING draft INSTANCE (id + request id), never
+    // merely to its project: a delayed response may resolve after the user
+    // replaced the draft, and must then modify nothing. Only a Direct (chat)
+    // draft keeps its `chat:new` panel as the host; an OpenCode draft hands off
+    // to the agent surface, so the draft record is finished instead (see
+    // `resolveDraftId`).
     if (snapshot.engine !== "opencode") {
-      useContextTabsStore.getState().bindDraft(snapshot.contextId, created.id, snapshot.engine);
+      useContextTabsStore.getState().bindDraftIfCurrent({
+        contextId: snapshot.contextId,
+        draftId: snapshot.draftId,
+        clientRequestId: snapshot.clientRequestId,
+        conversationId: created.id,
+        engine: snapshot.engine,
+      });
     }
     logger.info("chat", "draft.materialized", {
       conversationId: created.id,
       engine: snapshot.engine,
       context: snapshot.contextId,
       clientRequestId: snapshot.clientRequestId,
+      draftId: snapshot.draftId,
     });
     return created;
   } catch (err) {

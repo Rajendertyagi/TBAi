@@ -125,21 +125,25 @@ export function ContextTabsView({
   dismissedProjects,
   selectedFolderId,
   folderError,
+  metadataError,
   onSelectProject,
   onSelectChats,
   onCloseProject,
   onReopenProject,
   onRetryFolders,
+  onRetryMetadata,
 }: {
   projects: readonly ContextProject[];
   dismissedProjects: readonly ContextProject[];
   selectedFolderId: string | null;
   folderError: boolean;
+  metadataError: boolean;
   onSelectProject: (folderId: string) => void;
   onSelectChats: () => void;
   onCloseProject: (folderId: string) => void;
   onReopenProject: (folderId: string) => void;
   onRetryFolders: () => void;
+  onRetryMetadata: () => void;
 }) {
   return (
     <div
@@ -175,6 +179,18 @@ export function ContextTabsView({
         >
           <RefreshCw aria-hidden="true" className="size-3.5" />
           {copy.retryProjects}
+        </button>
+      )}
+      {metadataError && (
+        // A failed chat-metadata probe is retryable and visible: the context
+        // strip is the surface that depends on it.
+        <button
+          type="button"
+          onClick={onRetryMetadata}
+          className="flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <RefreshCw aria-hidden="true" className="size-3.5" />
+          {copy.retryMetadata}
         </button>
       )}
       {dismissedProjects.length > 0 && (
@@ -299,7 +315,7 @@ export function ContextTabs() {
   );
 
   // Metadata for exactly the open refs (bounded cache, in-flight dedupe).
-  const probes = useOpenChatProbes(openRefs);
+  const { probes, failedRefs, retry: retryMetadata } = useOpenChatProbes(openRefs);
 
   const activeRef = useMemo(() => {
     const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
@@ -460,11 +476,13 @@ export function ContextTabs() {
       dismissedProjects={foldersLoaded ? dismissed.map(toProject) : []}
       selectedFolderId={effectiveContextId ? folderIdOfContext(effectiveContextId) : null}
       folderError={folderError}
+      metadataError={failedRefs.length > 0}
       onSelectProject={selectProject}
       onSelectChats={selectChats}
       onCloseProject={closeProject}
       onReopenProject={(folderId) => reopenContext(projectContext(folderId))}
       onRetryFolders={loadFolders}
+      onRetryMetadata={retryMetadata}
     />
   );
 }

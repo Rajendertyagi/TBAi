@@ -112,6 +112,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Upper bound for one existence probe.
+ *
+ * Metadata is a hint, never a liveness signal: a hung request must settle as
+ * `unknown` (retain, never navigate) instead of blocking the workspace's
+ * restore gate indefinitely.
+ */
+export const CONVERSATION_PROBE_TIMEOUT_MS = 10_000;
+
+/**
  * Probe one conversation: one request, verdict plus row data.
  *
  * Resolves; never throws. A 2xx whose body is not a readable object resolves to
@@ -131,7 +140,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function probeConversation(id: string): Promise<ConversationProbe> {
   let res: Response;
   try {
-    res = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`);
+    res = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`, {
+      signal: AbortSignal.timeout(CONVERSATION_PROBE_TIMEOUT_MS),
+    });
   } catch (err) {
     // Network throw or abort: the request never produced a status, so
     // existence is undetermined. No per-probe diagnostics — the browser already

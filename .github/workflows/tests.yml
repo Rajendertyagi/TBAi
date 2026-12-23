@@ -479,6 +479,7 @@ jobs:
           typography-standardization.spec.ts
           dockview-workspace.spec.ts
           context-tabs.spec.ts
+          context-switch-streaming.spec.ts
 
       # B1 — dedicated managed-restart recovery acceptance. This is the ONLY
       # gate for the interrupted-turn recovery contract: it drives the real
@@ -500,6 +501,16 @@ jobs:
         run: bun run test:e2e:managed-restart
         env:
           TBAI_RECOVERY_SCENARIO: abrupt-crash
+
+      # R2b mandatory exit gate: an OpenCode turn streams across a
+      # project-context switch with zero lost tokens and no host remount. The
+      # runner starts the isolated stub (chunked SSE with a mid-stream barrier
+      # released by the spec), the real managed OpenCode child from the pinned
+      # CLI installed above, and fails closed if the stub is never called.
+      - name: E2E (OpenCode stream across a project-context switch)
+        run: bun run test:e2e:managed-restart
+        env:
+          TBAI_RECOVERY_SCENARIO: context-switch
 
       - name: Upload managed-restart evidence
         if: always()

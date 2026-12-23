@@ -41,7 +41,8 @@ interface CachedRow {
 }
 
 const cache = new Map<string, CachedRow>();
-const inflight = new Map<string, Promise<ConversationProbe>>();
+/** In-flight probes, tagged with the generation they were started under. */
+const inflight = new Map<string, { generation: number; promise: Promise<ConversationProbe> }>();
 const versionListeners = new Set<() => void>();
 let generation = 0;
 
@@ -111,26 +112,35 @@ export function getConversationMeta(id: string): Promise<ConversationProbe> {
   const hit = peekConversationMeta(id);
   if (hit) return Promise.resolve({ status: "exists", data: hit });
   const running = inflight.get(id);
-  if (running) return running;
+  // A request started BEFORE an invalidation describes the old world: never
+  // join it, never treat its result as current. It still resolves for the
+  // caller that asked for it.
+  if (running && running.generation === generation) return running.promise;
 
   const startedAt = generation;
-  const promise = runBounded(() => probeConversation(id))
-    .then((probe) => {
-      if (probe.status === "exists" && startedAt === generation) {
-        // Delete-then-set keeps the Map's insertion order as recency order.
-        cache.delete(id);
-        cache.set(id, { row: probe.data, at: Date.now() });
-        while (cache.size > CONVERSATION_META_MAX_ENTRIES) {
-          const oldest = cache.keys().next().value as string | undefined;
-          if (oldest === undefined) break;
-          cache.delete(oldest);
-        }
+  const promise = runBounded(() => probeConversation(id)).then((probe) => {
+    if (probe.status === "exists" && startedAt === generation) {
+      // Delete-then-set keeps the Map's insertion order as recency order.
+      cache.delete(id);
+      cache.set(id, { row: probe.data, at: Date.now() });
+      while (cache.size > CONVERSATION_META_MAX_ENTRIES) {
+        const oldest = cache.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
       }
-      return probe;
-    })
-    .finally(() => {
-      inflight.delete(id);
-    });
-  inflight.set(id, promise);
+    }
+    return probe;
+  });
+  const entry = { generation: startedAt, promise };
+  inflight.set(id, entry);
+  // Only this exact entry may be removed: a newer request for the same id
+  // replaces the map entry and must not be deleted by this one settling late.
+  // Cleanup runs on BOTH outcomes (an unexpected rejection must not leave the
+  // entry stuck) and the two-argument then keeps the derived promise settled,
+  // so the cleanup itself never becomes an unhandled rejection.
+  const cleanup = (): void => {
+    if (inflight.get(id) === entry) inflight.delete(id);
+  };
+  promise.then(cleanup, cleanup);
   return promise;
 }

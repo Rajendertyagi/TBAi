@@ -6,6 +6,7 @@ import { PreferencesConflictError } from "../../preferences/api/preferences";
 import type { SharedTabRef } from "../../preferences/state/types";
 import { CHATS_CONTEXT } from "../../workspace/state/workspaceContext";
 import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
+import { peekDraftOrigin } from "./materializeDraft";
 
 export const NEW_DRAFT_TAB_ID = "new";
 const DEFAULT_GROUP_ID = "main";
@@ -221,12 +222,21 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
   resolveDraftId: (id, engine, contextId) => {
     const key = engine === "opencode" ? agentKey(id) : chatKey(id);
     const owner = contextId ?? displayedContextKey();
+    const record = useContextTabsStore.getState().draftsByContext[owner];
+    const origin = peekDraftOrigin(id);
+    // A delayed completion belongs to the draft INSTANCE that sent it. If the
+    // user replaced that draft (same project context, new draft id/key), the
+    // response must touch neither the record nor the window selection.
+    const isOrigin =
+      !origin ||
+      (record !== undefined &&
+        record.draftId === origin.draftId &&
+        record.clientRequestId === origin.clientRequestId);
+    if (!isOrigin) return;
     if (engine === "opencode") {
       // The OpenCode handoff owns the conversation now: the Direct draft panel
       // and its runtime are finished.
       useContextTabsStore.getState().discardDraft(owner);
-    } else {
-      useContextTabsStore.getState().bindDraft(owner, id, engine ?? "direct");
     }
     const displayed = displayedContextKey();
     set((s) => ({

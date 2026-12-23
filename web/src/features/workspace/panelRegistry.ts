@@ -19,23 +19,40 @@ export interface PanelRegistry {
   has(tabKey: string): boolean;
   /** Currently claimed tab keys (snapshot). */
   readonly claimed: readonly string[];
+  /**
+   * Observe claim/release changes. A refused host subscribes and retries, so
+   * the winner is decided by who holds the runtime, not by mount order.
+   */
+  subscribe(listener: () => void): () => void;
 }
 
 /** Create an isolated claim registry (one per Dockview instance in tests). */
 export function createPanelRegistry(): PanelRegistry {
   const owned = new Set<string>();
+  const listeners = new Set<() => void>();
+  const emit = (): void => {
+    for (const listener of listeners) listener();
+  };
   return {
     claim: (tabKey) => {
       if (owned.has(tabKey)) return false;
       owned.add(tabKey);
+      emit();
       return true;
     },
     release: (tabKey) => {
-      owned.delete(tabKey);
+      if (!owned.delete(tabKey)) return;
+      emit();
     },
     has: (tabKey) => owned.has(tabKey),
     get claimed() {
       return [...owned];
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

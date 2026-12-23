@@ -14,5 +14,6 @@ export const contextTabsConfig = {
     closeProject: (name: string) => `Hide ${name} tab`,
     reopenProjectTab: "Reopen project tab",
     retryProjects: "Retry projects",
+    retryMetadata: "Retry chat metadata",
   },
 } as const;

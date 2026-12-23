@@ -112,6 +112,14 @@ export interface DockviewWorkspaceProps {
    * must not restore layouts against a not-yet-hydrated membership.
    */
   waitForHydration?: boolean;
+  /**
+   * Wait for the canonical key set to settle before starting, even when
+   * `openTabKeys` is supplied. The multi-context shell always supplies keys but
+   * must not restore layouts against a context placement that is still being
+   * probed (a restart has no session-scoped placement, and restoring against a
+   * partial allowlist would drop panels and their saved geometry).
+   */
+  waitForKeys?: boolean;
 }
 
 /** Adapt the real `DockviewApi` to the controller's minimal structural surface. */
@@ -157,6 +165,7 @@ export function DockviewWorkspace({
   contextKey,
   onHandleChange,
   waitForHydration,
+  waitForKeys,
 }: DockviewWorkspaceProps) {
   const controllerRef = useRef<DockviewController | null>(null);
   const startedRef = useRef(false);
@@ -180,12 +189,15 @@ export function DockviewWorkspace({
   // draft must drop the mapping. Only CHAT materializations alias to
   // `chat:new` - an OpenCode draft hands off to its own agent panel. The legacy
   // single-workspace host keeps the active-key observation.
-  const contextDraftMaterializedKey = useContextTabsStore((s) =>
-    contextKey ? (s.draftsByContext[contextKey]?.materializedKey ?? null) : null,
+  //
+  // The record stores the raw conversation id; the alias speaks TAB KEYS, so
+  // the mapping is converted at exactly this boundary (`chat:<id>`).
+  const contextDraft = useContextTabsStore((s) =>
+    contextKey ? s.draftsByContext[contextKey] : undefined,
   );
   const chatMaterializedKey =
-    contextDraftMaterializedKey && parseTabKey(contextDraftMaterializedKey)?.kind === "chat"
-      ? contextDraftMaterializedKey
+    contextDraft?.materializedKey && contextDraft.engine !== "opencode"
+      ? `chat:${contextDraft.materializedKey}`
       : null;
   if (contextKey) alias.bindMaterialized(chatMaterializedKey);
   else alias.observeActiveKey(activeTabKey);
@@ -197,7 +209,7 @@ export function DockviewWorkspace({
   const openTabKeys = useMemo(() => {
     const keys = openTabKeysProp ?? canonicalKeys;
     return keys.map(panelIdFor);
-  }, [openTabKeysProp, canonicalKeys, panelIdFor, contextDraftMaterializedKey]);
+  }, [openTabKeysProp, canonicalKeys, panelIdFor, chatMaterializedKey]);
 
   // Latest values without re-creating the controller on every render.
   const openTabKeysRef = useRef(openTabKeys);
@@ -238,6 +250,8 @@ export function DockviewWorkspace({
     ) {
       return;
     }
+    // A partial key set would restore a layout with panels pruned away.
+    if (waitForKeys === false) return;
     startedRef.current = true;
     // Refresh keys BEFORE start so restoration uses the authoritative allowlist.
     controller.setOpenTabKeys(openTabKeysRef.current);
@@ -255,7 +269,7 @@ export function DockviewWorkspace({
     // Converge the restored layout onto that selection after restoration.
     const initial = activeTabKeyRef.current;
     if (initial) controller.focusOrOpen(panelIdFor(initial));
-  }, [openTabKeysProp, waitForHydration, handleRef, panelIdFor]);
+  }, [openTabKeysProp, waitForHydration, waitForKeys, handleRef, panelIdFor]);
 
   const onReady = useCallback(
     (event: DockviewReadyEvent) => {
@@ -273,10 +287,12 @@ export function DockviewWorkspace({
           // must take the shared-close path for that conversation, not merely
           // clear draft-local state.
           const canonicalKey = canonicalKeyFor(panelId);
-          if (panelId === DRAFT_PANEL_ID && alias.materializedKey) {
-            // A genuine close ends the materialization identity. Drop the alias
-            // so a later fresh draft cannot inherit a stale canonical key.
+          if (panelId === DRAFT_PANEL_ID) {
+            // A genuine close ends the draft identity: drop the alias and the
+            // owning record so reconciliation cannot re-create the panel it
+            // just closed (the record would otherwise keep `chat:new` desired).
             alias.clear();
+            if (contextKey) useContextTabsStore.getState().discardDraft(contextKey);
           }
           const handler = onPanelCloseRef.current;
           if (handler) handler(canonicalKey);

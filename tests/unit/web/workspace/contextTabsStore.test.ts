@@ -62,6 +62,25 @@ describe("context record migration (pure parser)", () => {
     expect(parsed.draftsByContext.broken).toBeUndefined();
   });
 
+  it("drops a materialized draft on read: its conversation restores canonically", () => {
+    const parsed = parseContextTabsRecord(
+      JSON.stringify({
+        draftsByContext: {
+          "project:a": {
+            draftId: "d1",
+            clientRequestId: "r1",
+            engine: "direct",
+            materializedKey: "conv-1",
+          },
+          chats: { draftId: "d2", clientRequestId: "r2", engine: null, materializedKey: null },
+        },
+      }),
+      null,
+    );
+    expect(parsed.draftsByContext["project:a"]).toBeUndefined();
+    expect(parsed.draftsByContext.chats?.draftId).toBe("d2");
+  });
+
   it("falls back to defaults for a corrupt record instead of throwing", () => {
     expect(parseContextTabsRecord("{not json", V1_RECORD)).toEqual({
       activeContextId: null,
@@ -124,7 +143,13 @@ describe("context store ownership", () => {
       first.clientRequestId,
     );
     // A materialized draft keeps its key (lost-response reconciliation) ...
-    useContextTabsStore.getState().bindDraft("project:a", "conv-1", "direct");
+    useContextTabsStore.getState().bindDraftIfCurrent({
+      contextId: "project:a",
+      draftId: first.draftId,
+      clientRequestId: first.clientRequestId,
+      conversationId: "conv-1",
+      engine: "direct",
+    });
     expect(useContextTabsStore.getState().draftsByContext["project:a"]?.clientRequestId).toBe(
       first.clientRequestId,
     );

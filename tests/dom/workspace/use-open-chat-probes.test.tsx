@@ -35,10 +35,18 @@ function row(id: string): Response {
 }
 
 function ProbeView() {
-  const probes = useOpenChatProbes(["a"]);
+  const { probes, failedRefs, retry } = useOpenChatProbes(["a"]);
   const status = probes.a?.status ?? "none";
   const folder = probes.a?.status === "exists" ? probes.a.data.workspaceFolderId : null;
-  return <div data-testid="probe" data-status={status} data-folder={folder ?? ""} />;
+  return (
+    <div
+      data-testid="probe"
+      data-status={status}
+      data-folder={folder ?? ""}
+      data-failed={String(failedRefs.length > 0)}
+      data-retry={typeof retry === "function" ? "yes" : "no"}
+    />
+  );
 }
 
 let container: HTMLElement;

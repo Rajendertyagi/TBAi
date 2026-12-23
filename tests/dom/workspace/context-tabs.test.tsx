@@ -39,11 +39,13 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId="b"
         folderError={false}
+        metadataError={false}
         onSelectProject={noop}
         onSelectChats={noop}
         onCloseProject={noop}
         onReopenProject={noop}
         onRetryFolders={noop}
+        onRetryMetadata={noop}
       />,
     );
     const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
@@ -62,11 +64,13 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId={null}
         folderError={false}
+        metadataError={false}
         onSelectProject={noop}
         onSelectChats={noop}
         onCloseProject={noop}
         onReopenProject={noop}
         onRetryFolders={noop}
+        onRetryMetadata={noop}
       />,
     );
     expect(el.querySelector<HTMLElement>('[role="tab"]')!.getAttribute("aria-selected")).toBe(
@@ -82,11 +86,13 @@ describe("ContextTabsView", () => {
         dismissedProjects={[{ id: "b", label: "Beta" }]}
         selectedFolderId={null}
         folderError={false}
+        metadataError={false}
         onSelectProject={(id) => calls.push(`project:${id}`)}
         onSelectChats={() => calls.push("chats")}
         onCloseProject={(id) => calls.push(`close:${id}`)}
         onReopenProject={(id) => calls.push(`reopen:${id}`)}
         onRetryFolders={noop}
+        onRetryMetadata={noop}
       />,
     );
     expect(el.querySelectorAll("[data-tauri-drag-region]").length).toBe(0);
@@ -107,11 +113,13 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId={null}
         folderError={true}
+        metadataError={false}
         onSelectProject={noop}
         onSelectChats={noop}
         onCloseProject={noop}
         onReopenProject={noop}
         onRetryFolders={() => retried++}
+        onRetryMetadata={noop}
       />,
     );
     act(() => el.querySelector<HTMLElement>("button")!.click());
@@ -119,6 +127,31 @@ describe("ContextTabsView", () => {
     const retry = [...el.querySelectorAll<HTMLElement>("button")].find((button) =>
       button.textContent?.includes("Retry projects"),
     )!;
+    act(() => retry.click());
+    expect(retried).toBe(1);
+  });
+
+  it("surfaces a failed chat-metadata probe with a retry, without a second cache", () => {
+    let retried = 0;
+    const el = render(
+      <ContextTabsView
+        projects={[{ id: "a", label: "Alpha" }]}
+        dismissedProjects={[]}
+        selectedFolderId="a"
+        folderError={false}
+        metadataError={true}
+        onSelectProject={noop}
+        onSelectChats={noop}
+        onCloseProject={noop}
+        onReopenProject={noop}
+        onRetryFolders={noop}
+        onRetryMetadata={() => retried++}
+      />,
+    );
+    const retry = [...el.querySelectorAll<HTMLElement>("button")].find((button) =>
+      button.textContent?.includes("Retry chat metadata"),
+    )!;
+    expect(retry).toBeDefined();
     act(() => retry.click());
     expect(retried).toBe(1);
   });
