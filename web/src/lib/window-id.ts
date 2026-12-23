@@ -16,8 +16,11 @@
  *    old slot and restore its layout, while a concurrently open window cannot.
  *    `sessionStorage` only remembers which slot this window had, so a reload
  *    prefers it.
- *  - **Fallback** (no Web Locks, no Tauri): a unique per-document id. Never
- *    durable, but two windows still cannot share a record.
+ *  - **Fallback** (no Web Locks, no Tauri): a unique per-document id. Two
+ *    windows still cannot share a record, but durability is impossible here -
+ *    restoring a layout across a restart needs exclusive ownership of a stable
+ *    name, and this environment offers neither - so no geometry is restored and
+ *    nothing is persisted to pretend otherwise.
  *
  * Identity only - never a secret.
  */

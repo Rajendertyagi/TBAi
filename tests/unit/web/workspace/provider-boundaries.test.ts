@@ -46,7 +46,6 @@ beforeAll(async () => {
   ]);
   const chromePaths = [
     "web/src/components/Sidebar.tsx",
-    "web/src/components/TabStrip.tsx",
     "web/src/components/StatusBar.tsx",
     "web/src/components/ActivityBar.tsx",
     "web/src/components/CommandPalette.tsx",

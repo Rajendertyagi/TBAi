@@ -10,8 +10,8 @@ import { shouldReconnectForEpoch } from "@web/features/opencode/recoveryEpoch.ts
  *
  * `web/` has no DOM runner, so component internals (Composer send gate,
  * ElicitationModal resolve, OpenCodeView recovery effect) are pinned against
- * the source — the same convention as `OpenCodeView.test.tsx` and
- * `TabStrip.test.tsx` — plus a deterministic simulation of the declared
+ * the source — the same convention as `OpenCodeView.test.tsx` — plus a
+ * deterministic simulation of the declared
  * effect semantics. Behavioral halves (store, adapters, draft helpers,
  * loadProviders) are covered by runtime tests elsewhere.
  */

@@ -89,6 +89,10 @@ test("top context strip selects contexts, keeps drafts and survives a collapsed 
   await expect(strip(page).getByRole("tab", { name: "Alpha" })).toBeVisible();
   await expect(strip(page).getByRole("tab", { name: "Beta" })).toBeVisible();
   expect(await strip(page).locator("[data-tauri-drag-region]").count()).toBe(0);
+  // R2d: the legacy duplicate chat strip is retired. Dockview's own group tab
+  // bar is the ONLY lower chat navigation surface.
+  await expect(page.getByRole("tablist", { name: "Chat tabs" })).toHaveCount(0);
+  await expect(page.locator(".dv-tabs-container").first()).toBeVisible();
 
   // Rendered geometry (not a source-text assertion): the title strip starts at
   // the sidebar's right edge, in the top band, and never overflows the page.

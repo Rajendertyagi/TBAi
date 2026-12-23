@@ -4,6 +4,8 @@ import { apiFetch } from "../../../lib/platform";
 import { NEW_DRAFT_TAB_ID, parseTabKey, useChatTabsStore } from "../../chat/state/chatTabs";
 import { probeConversation } from "../../chat/state/conversationExistence";
 import { useFoldersStore } from "../../folders/state/foldersStore";
+import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
+import { folderIdOfContext } from "../../workspace/state/workspaceContext";
 import { rightPanelConfig } from "../config";
 import { useRightPanelStore } from "./rightPanelStore";
 import { parseWorkspaceRefKey, workspaceRefFromConversation, workspaceRefKey } from "./scopeRef";
@@ -17,8 +19,9 @@ import { parseWorkspaceRefKey, workspaceRefFromConversation, workspaceRefKey } f
  *   that project shares the scope.
  * - `conversation` - a simple chat resolves to `{ kind: "conversation",
  *   conversationId }`; it never shares state with another simple chat.
- * - `none` - there is no active conversation, the active tab is the NEW draft,
- *   or the server CONFIRMED the conversation is gone (404).
+ * - `none` - under `Chats` with no active conversation, or when the server
+ *   CONFIRMED the conversation is gone (404). A SELECTED project context is
+ *   never `none`: it resolves to the project even with zero chats or a draft.
  * - `pending` - a conversation ref exists and its probe has not produced a
  *   confirmed answer: in flight, or every attempt came back `unknown` (5xx,
  *   transport failure, abort, unreadable body). Rendering "none" here would
@@ -91,10 +94,16 @@ export function useActiveWorkbenchScope(): ActiveWorkbenchScope {
   const localActiveKey = useChatTabsStore((s) => s.localActiveKey);
   const folders = useFoldersStore((s) => s.folders);
   const ensureFoldersLoaded = useFoldersStore((s) => s.ensureFoldersLoaded);
+  const activeContextId = useContextTabsStore((s) => s.activeContextId);
   const [resolved, setResolved] = useState<ResolvedScope | null>(null);
 
   const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
   const conversationRef = parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+  // The selected PROJECT context is a real workbench owner even before it has
+  // a chat: a registered project with zero chats, or its unsent draft, shares
+  // the project's scope. `Chats` has no project, so it resolves through the
+  // active standalone conversation only.
+  const activeContextFolderId = folderIdOfContext(activeContextId ?? "");
 
   useEffect(() => {
     // A failed folder load must not break the pill: it degrades to the
@@ -143,7 +152,24 @@ export function useActiveWorkbenchScope(): ActiveWorkbenchScope {
     };
   }, [conversationRef]);
 
-  if (!conversationRef) return { kind: "none" };
+  if (!conversationRef) {
+    // No conversation is active: the SELECTED project context still owns the
+    // workbench (zero chats, or an unsent draft). Under `Chats` there is no
+    // project, so nothing is claimed until a standalone chat is active.
+    if (!activeContextFolderId) return { kind: "none" };
+    const folder = folders.find((entry) => entry.id === activeContextFolderId);
+    const ref: Extract<WorkspaceRef, { kind: "project" }> = {
+      kind: "project",
+      folderId: activeContextFolderId,
+    };
+    return {
+      kind: "project",
+      ref,
+      folderId: activeContextFolderId,
+      name: folder?.alias || folder?.name || rightPanelConfig.copy.projectFallback,
+      color: folder?.color ?? null,
+    };
+  }
   // Pending: the probe for THIS ref has not answered yet. A resolution for a
   // different ref is stale and must not be shown for this one.
   if (!resolved || resolved.ref !== conversationRef) return { kind: "pending" };

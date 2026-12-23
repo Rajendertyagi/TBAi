@@ -4,8 +4,8 @@
  * This is deliberately NOT shared preferences: each window owns its own
  * displayed context, open contexts, remembered chat per context, dismissed
  * project tabs, sticky chat placement and per-context draft identity. Zustand
- * state is per JS context (per window); `sessionStorage`
- * (`tbai:context-tabs:v2`) survives a RELOAD of that window but not an app
+ * state is per JS context (per window); the record survives a RELOAD of that
+ * window through `sessionStorage` (`contextTabsPersistence`), not an app
  * restart. On restart the URL/route is authoritative: open contexts come back
  * from shared tab membership, and the displayed context is re-derived from the
  * active conversation.
@@ -15,41 +15,18 @@
  * composer TEXT stays runtime-owned, the idempotency key is replayed on retry.
  */
 import { create } from "zustand";
-import { CHATS_CONTEXT, projectContext } from "./workspaceContext";
+import { CHATS_CONTEXT } from "./workspaceContext";
+import {
+  clearContextTabsRecord,
+  DEFAULT_CONTEXT_TABS,
+  persistContextTabsRecord,
+  readContextTabsRecord,
+  type ContextDraft,
+  type ContextDraftPick,
+} from "./contextTabsPersistence";
 
-const STORAGE_KEY = "tbai:context-tabs:v2";
-const LEGACY_STORAGE_KEY = "tbai:context-tabs:v1";
-
-/**
- * The engine/model picker state a draft was configured with.
- *
- * Stored per context so a context switch never carries another draft's pick.
- * Window-local UI state - never a shared preference, never a secret.
- */
-export interface ContextDraftPick {
-  engine: "direct" | "opencode";
-  agent: string;
-  model: string;
-  variant: string;
-  autoApprove: boolean;
-}
-
-/**
- * One unsent draft, owned by exactly one context.
- *
- * `draftId` is the draft instance identity (mount claim + diagnostics);
- * `clientRequestId` is replayed for every retry of THIS draft so a lost
- * response resolves to the row it may already have created. `materializedKey`
- * records the conversation this draft turned into while its Dockview panel id
- * stays the immutable `chat:new`. `pick` is the draft's own engine/model choice.
- */
-export interface ContextDraft {
-  draftId: string;
-  clientRequestId: string;
-  engine: "direct" | "opencode" | null;
-  materializedKey: string | null;
-  pick: ContextDraftPick | null;
-}
+export type { ContextDraft, ContextDraftPick } from "./contextTabsPersistence";
+export { parseContextTabsRecord } from "./contextTabsPersistence";
 
 export interface ContextTabsState {
   /** Displayed top-level context; null is the standalone `Chats` context. */
@@ -98,220 +75,17 @@ export interface ContextTabsState {
    * Drop every draft whose materialized conversation was closed.
    *
    * A materialized draft panel keeps hosting the conversation through its
-   * alias; if the conversation is closed from anywhere else (legacy strip,
-   * shared close, another window), the draft record and its host must go too.
+   * alias; if the conversation is closed from anywhere else (shared close,
+   * another window), the draft record and its host must go too.
    */
   discardDraftsForConversations: (conversationIds: readonly string[]) => void;
 }
-
-interface PersistedShape {
-  activeContextId: string | null;
-  openContextIds: string[];
-  lastChatByContext: Record<string, string>;
-  chatContextById: Record<string, string>;
-  dismissedContextIds: string[];
-  draftsByContext: Record<string, ContextDraft>;
-}
-
-/** Shape of the window-local record this store restores (exported for tests). */
-export type ContextTabsPersistedShape = PersistedShape;
-
-const DEFAULTS: PersistedShape = {
-  activeContextId: null,
-  openContextIds: [],
-  lastChatByContext: {},
-  chatContextById: {},
-  dismissedContextIds: [],
-  draftsByContext: {},
-};
 
 function newId(): string {
   try {
     return crypto.randomUUID();
   } catch {
     return `d-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-  }
-}
-
-function asDraft(value: unknown): ContextDraft | null {
-  if (typeof value !== "object" || value === null) return null;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.draftId !== "string" || raw.draftId.length === 0) return null;
-  if (typeof raw.clientRequestId !== "string" || raw.clientRequestId.length === 0) return null;
-  const engine =
-    raw.engine === "direct" || raw.engine === "opencode"
-      ? (raw.engine as "direct" | "opencode")
-      : null;
-  return {
-    draftId: raw.draftId,
-    clientRequestId: raw.clientRequestId,
-    engine,
-    materializedKey: typeof raw.materializedKey === "string" ? raw.materializedKey : null,
-    pick: asPick(raw.pick),
-  };
-}
-
-function asPick(value: unknown): ContextDraftPick | null {
-  if (typeof value !== "object" || value === null) return null;
-  const raw = value as Record<string, unknown>;
-  if (raw.engine !== "direct" && raw.engine !== "opencode") return null;
-  const text = (entry: unknown): string => (typeof entry === "string" ? entry : "");
-  return {
-    engine: raw.engine,
-    agent: text(raw.agent),
-    model: text(raw.model),
-    variant: text(raw.variant),
-    autoApprove: raw.autoApprove === true,
-  };
-}
-
-function stringRecord(value: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (typeof value !== "object" || value === null) return out;
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === "string") out[key] = entry;
-  }
-  return out;
-}
-
-function stringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
-}
-
-/**
- * Normalize a persisted context id to the context-key form.
- *
- * v1 stored raw folder ids (and null for Chats). v2 stores `project:<id>` /
- * `chats`. Reading either shape must mean the same context, so a legacy value
- * is migrated on read instead of being silently treated as unknown.
- */
-function normalizeContextId(value: string | null | undefined): string | null {
-  if (value === null || value === undefined || value === "") return null;
-  if (value === CHATS_CONTEXT || value.startsWith("project:")) return value;
-  return projectContext(value);
-}
-
-function normalizeContextIds(values: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const value of values) {
-    const normalized = normalizeContextId(value);
-    if (normalized && !out.includes(normalized)) out.push(normalized);
-  }
-  return out;
-}
-
-/** lastChatByContext: keys are contexts, values are chat ids. */
-function normalizeLastChatRecord(value: unknown): Record<string, string> {
-  const raw = stringRecord(value);
-  const out: Record<string, string> = {};
-  for (const [key, chatId] of Object.entries(raw)) {
-    const context = normalizeContextId(key) ?? CHATS_CONTEXT;
-    out[context] = chatId;
-  }
-  return out;
-}
-
-/** chatContextById: keys are chat ids, values are contexts. */
-function normalizePlacementRecord(value: unknown): Record<string, string> {
-  const raw = stringRecord(value);
-  const out: Record<string, string> = {};
-  for (const [chatId, context] of Object.entries(raw)) {
-    const normalized = normalizeContextId(context);
-    if (normalized) out[chatId] = normalized;
-  }
-  return out;
-}
-
-function normalizeDrafts(value: Record<string, ContextDraft>): Record<string, ContextDraft> {
-  const out: Record<string, ContextDraft> = {};
-  for (const [key, draft] of Object.entries(value)) {
-    const context = normalizeContextId(key) ?? CHATS_CONTEXT;
-    out[context] = draft;
-  }
-  return out;
-}
-
-/**
- * Parse a window-local record (v2) or migrate the v1 record.
- *
- * Pure and exported so the migration contract is testable without module-init
- * ordering or a mutated global `sessionStorage`: a corrupt/old blob falls back
- * to defaults and never throws. v1 stored raw folder ids (and null for Chats);
- * v2 stores `project:<id>` / `chats`.
- */
-export function parseContextTabsRecord(
-  current: string | null,
-  legacy: string | null,
-): ContextTabsPersistedShape {
-  try {
-    if (current) {
-      const parsed = JSON.parse(current) as Partial<PersistedShape>;
-      const drafts: Record<string, ContextDraft> = {};
-      if (parsed.draftsByContext && typeof parsed.draftsByContext === "object") {
-        for (const [context, value] of Object.entries(parsed.draftsByContext)) {
-          const draft = asDraft(value);
-          if (draft) drafts[context] = draft;
-        }
-      }
-      return {
-        activeContextId: normalizeContextId(parsed.activeContextId),
-        openContextIds: normalizeContextIds(stringArray(parsed.openContextIds)),
-        lastChatByContext: normalizeLastChatRecord(parsed.lastChatByContext),
-        chatContextById: normalizePlacementRecord(parsed.chatContextById),
-        dismissedContextIds: normalizeContextIds(stringArray(parsed.dismissedContextIds)),
-        // A materialized draft is FINISHED: its conversation restores through
-        // shared membership as a canonical panel, and its `chat:new` runtime
-        // (a new-thread runtime by construction) must not come back pretending
-        // to host it. Unsent drafts are kept with their identity.
-        draftsByContext: Object.fromEntries(
-          Object.entries(normalizeDrafts(drafts)).filter(([, draft]) => !draft.materializedKey),
-        ),
-      };
-    }
-    // v1 -> v2: the selection and dismissals carry over; open contexts and
-    // placements are seeded from actual chats by the reconciler.
-    if (!legacy) return DEFAULTS;
-    const parsed = JSON.parse(legacy) as Record<string, unknown>;
-    return {
-      ...DEFAULTS,
-      activeContextId: normalizeContextId(
-        typeof parsed.activeContextId === "string" ? parsed.activeContextId : null,
-      ),
-      lastChatByContext: normalizeLastChatRecord(parsed.lastChatByContext),
-      dismissedContextIds: normalizeContextIds(stringArray(parsed.dismissedContextIds)),
-    };
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-/** Read this window's record (defensive: never throws). */
-function readPersisted(): PersistedShape {
-  try {
-    return parseContextTabsRecord(
-      sessionStorage.getItem(STORAGE_KEY),
-      sessionStorage.getItem(LEGACY_STORAGE_KEY),
-    );
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-function persist(state: PersistedShape): void {
-  try {
-    sessionStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        activeContextId: state.activeContextId,
-        openContextIds: state.openContextIds,
-        lastChatByContext: state.lastChatByContext,
-        chatContextById: state.chatContextById,
-        dismissedContextIds: state.dismissedContextIds,
-        draftsByContext: state.draftsByContext,
-      } satisfies PersistedShape),
-    );
-  } catch {
-    // Storage unavailable/full: window-local state still works in memory.
   }
 }
 
@@ -326,18 +100,18 @@ function freshDraft(): ContextDraft {
 }
 
 export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
-  ...readPersisted(),
+  ...readContextTabsRecord(),
 
   setActiveContext: (contextId) => {
     if (get().activeContextId === contextId) return;
     set({ activeContextId: contextId });
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   openContext: (contextId) => {
     if (get().openContextIds.includes(contextId)) return;
     set((state) => ({ openContextIds: [...state.openContextIds, contextId] }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   closeContext: (contextId) => {
@@ -345,7 +119,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     set((state) => ({
       openContextIds: state.openContextIds.filter((id) => id !== contextId),
     }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   rememberChat: (contextId, chatId) => {
@@ -357,13 +131,13 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     set((current) => ({
       lastChatByContext: { ...current.lastChatByContext, [key]: chatId },
     }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   placeChat: (chatId, contextId) => {
     if (get().chatContextById[chatId] === contextId) return;
     set((state) => ({ chatContextById: { ...state.chatContextById, [chatId]: contextId } }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   forgetChat: (chatId) => {
@@ -373,7 +147,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
       delete next[chatId];
       return { chatContextById: next };
     });
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   dismissContext: (contextId) => {
@@ -382,7 +156,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
       openContextIds: state.openContextIds.filter((id) => id !== contextId),
       activeContextId: state.activeContextId === contextId ? null : state.activeContextId,
     }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   reopenContext: (contextId) => {
@@ -392,7 +166,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
         ? state.openContextIds
         : [...state.openContextIds, contextId],
     }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   ensureDraft: (contextId) => {
@@ -403,7 +177,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     if (existing) return get().resetDraft(contextId);
     const draft = freshDraft();
     set((state) => ({ draftsByContext: { ...state.draftsByContext, [contextId]: draft } }));
-    persist(get());
+    persistContextTabsRecord(get());
     return draft;
   },
 
@@ -416,7 +190,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
         [contextId]: { ...state.draftsByContext[contextId]!, engine },
       },
     }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   setDraftPick: (contextId, pick) => {
@@ -428,7 +202,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
         [contextId]: { ...state.draftsByContext[contextId]!, pick },
       },
     }));
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   bindDraftIfCurrent: ({ contextId, draftId, clientRequestId, conversationId, engine }) => {
@@ -444,14 +218,14 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
         [contextId]: { ...current, engine, materializedKey: conversationId },
       },
     }));
-    persist(get());
+    persistContextTabsRecord(get());
     return true;
   },
 
   resetDraft: (contextId) => {
     const draft = freshDraft();
     set((state) => ({ draftsByContext: { ...state.draftsByContext, [contextId]: draft } }));
-    persist(get());
+    persistContextTabsRecord(get());
     return draft;
   },
 
@@ -462,7 +236,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
       delete next[contextId];
       return { draftsByContext: next };
     });
-    persist(get());
+    persistContextTabsRecord(get());
   },
 
   discardDraftsForConversations: (conversationIds) => {
@@ -478,7 +252,7 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
       for (const [contextId] of doomed) delete next[contextId];
       return { draftsByContext: next };
     });
-    persist(get());
+    persistContextTabsRecord(get());
   },
 }));
 
@@ -494,10 +268,6 @@ export function displayedContextKey(): string {
 
 /** Reset window-local context state (tests only). */
 export function resetContextTabsForTests(): void {
-  try {
-    sessionStorage.removeItem(STORAGE_KEY);
-  } catch {
-    /* storage unavailable */
-  }
-  useContextTabsStore.setState({ ...DEFAULTS });
+  clearContextTabsRecord();
+  useContextTabsStore.setState({ ...DEFAULT_CONTEXT_TABS });
 }

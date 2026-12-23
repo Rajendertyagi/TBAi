@@ -15,7 +15,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { seedConversation } from "../helpers/seedConversation.ts";
 
 const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SPEC_DIR, "..", "..", "..");
@@ -27,23 +26,6 @@ async function createProject(request: APIRequestContext, name: string): Promise<
   const res = await request.post("/api/folders", { data: { path: projectPath, name } });
   expect(res.ok()).toBe(true);
   return ((await res.json()) as { id: string }).id;
-}
-
-async function addToSharedTabs(request: APIRequestContext, ids: string[]): Promise<void> {
-  for (const id of ids) {
-    let opened = false;
-    for (let attempt = 0; attempt < 5 && !opened; attempt++) {
-      const prefsRes = await request.get("/api/preferences");
-      const prefs = (await prefsRes.json()) as { revision: number };
-      const res = await request.post("/api/preferences/tabs/open", {
-        data: { baseRevision: prefs.revision, conversationId: id, kind: "chat" },
-      });
-      if (res.status() === 409) continue;
-      expect(res.ok()).toBe(true);
-      opened = true;
-    }
-    if (!opened) throw new Error(`could not add ${id} to shared tabs after retries`);
-  }
 }
 
 function contextHost(page: Page, folderId: string) {
@@ -109,19 +91,16 @@ test("a materialized draft keeps exactly one host through send, legacy close, re
       })
       .toContain(marker);
 
-    // ── close through the LEGACY strip while the context is parked ────────
-    // A standalone chat becomes displayed, so the materialized draft host is
-    // inactive when the legacy strip (which never touches drafts) applies a
-    // batch close to its conversation.
-    const standalone = await seedConversation(request, { title: `${marker}-standalone` });
-    await addToSharedTabs(request, [standalone.id]);
+    // ── close through authoritative membership while the context is parked ──
+    // The legacy strip is retired; the remaining cross-surface close is shared
+    // membership itself (another window, or the preferences API). The draft
+    // host must be reconciled away from that authority, not from its own tab.
     await page.getByTestId("context-tabs").getByRole("tab", { name: "Chats" }).click();
-
-    const legacyStrip = page.getByRole("tablist", { name: "Chat tabs" });
-    const standaloneTab = legacyStrip.locator(`[role="tab"][title="${standalone.title}"]`);
-    await expect(standaloneTab).toBeVisible({ timeout: 20000 });
-    await standaloneTab.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Close Others" }).click();
+    const prefs = (await (await request.get("/api/preferences")).json()) as { revision: number };
+    const closed = await request.post("/api/preferences/tabs/close", {
+      data: { baseRevision: prefs.revision, conversationId },
+    });
+    expect(closed.ok()).toBe(true);
 
     // The record is disposed from authoritative membership - BEFORE a reload
     // could resurrect the host.
@@ -131,7 +110,7 @@ test("a materialized draft keeps exactly one host through send, legacy close, re
           Object.values(await draftRecords(page)).some(
             (draft) => draft.materializedKey === conversationId,
           ),
-        { timeout: 20000 },
+        { timeout: 30000 },
       )
       .toBe(false);
 

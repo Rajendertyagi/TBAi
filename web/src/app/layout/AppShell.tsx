@@ -5,7 +5,6 @@ import { usePreferencesSync } from "../../features/preferences/state/usePreferen
 import { Sidebar } from "../../components/Sidebar";
 import { StatusBar } from "../../components/StatusBar";
 import { ActivityBar } from "../../components/ActivityBar";
-import { TabStrip } from "../../components/TabStrip";
 import { ContextTabs } from "../../features/workspace/components/ContextTabs";
 import { LeftEdgeChrome } from "../../components/LeftEdgeChrome";
 import { CommandPalette } from "../../components/CommandPalette";
@@ -199,7 +198,6 @@ export function AppShell() {
               <LeftEdgeChrome />
             </div>
             <ContextTabs />
-            <TabStrip />
             <div className="flex h-full min-w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
               <RightEdgeChrome />
               <WindowControls />

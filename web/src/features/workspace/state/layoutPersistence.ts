@@ -24,9 +24,18 @@ export const DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS = 250;
  * How long a scoped layout record stays recoverable. A closed window's layout
  * must survive for the whole retention: another window's restart is not proof
  * that it is dead.
+ *
+ * This is one of TWO independent bounds (see `pruneScopedLayoutRecords`):
+ * age (this retention) and count (`DOCKVIEW_MAX_SCOPED_RECORDS_PER_WINDOW`).
  */
 export const DOCKVIEW_LAYOUT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-/** Per-window cap of context layout records; oldest are dropped first. */
+/**
+ * Per-window cap of context layout records; oldest are dropped first.
+ *
+ * Independent of the retention: it applies WITHIN the retained set, so a
+ * record can be pruned by age, by count, or by both - whichever bound it
+ * exceeds first. The legacy global record is exempt from both.
+ */
 export const DOCKVIEW_MAX_SCOPED_RECORDS_PER_WINDOW = 32;
 
 /**
@@ -346,15 +355,16 @@ function savedAtOf(storage: LayoutStorage, key: string): number {
 /**
  * Housekeeping for the scoped layout records.
  *
- * A record is only removed when it is PROVABLY unrecoverable:
- *  - it is older than the retention window (a closed window's layout stays
- *    recoverable for the whole retention - another window's restart must never
- *    delete it), or
- *  - it is an unreadable record (it can never load), or
- *  - it is beyond the per-window cap (oldest first).
+ * TWO INDEPENDENT BOUNDS, applied in this order:
+ *  1. AGE - a record older than the retention is removed first, whatever the
+ *     count (a closed window's layout stays recoverable for the whole
+ *     retention);
+ *  2. COUNT - among the records that survive the age bound, each window keeps
+ *     at most the cap, newest first (the oldest beyond the cap go first).
+ * An unreadable record is removed as well (it can never load).
  *
- * The legacy global record is never touched, and no record of a window is
- * removed merely because that window is not running right now.
+ * The legacy global record matches neither key namespace nor bound: it is
+ * never touched, so a rollback still finds it.
  */
 export function pruneScopedLayoutRecords(
   storage: LayoutStorage,

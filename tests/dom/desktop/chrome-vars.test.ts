@@ -142,7 +142,6 @@ describe("the top window bar owns the chrome", () => {
     for (const cluster of [
       "<LeftEdgeChrome />",
       "<ContextTabs />",
-      "<TabStrip />",
       "<RightEdgeChrome />",
       "<WindowControls />",
     ]) {

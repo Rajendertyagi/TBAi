@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { seedConversation } from "../helpers/seedConversation.ts";
 import { startControlledProvider, type ControlledProvider } from "../helpers/controlledProvider.ts";
 
@@ -82,14 +82,14 @@ async function openPanel(page: Page, id: string): Promise<void> {
 }
 
 /**
- * Wait until the Chat Threads strip reflects every shared tab. Shared
+ * Wait until Dockview has a tab for every shared conversation. Shared
  * membership arrives via the preferences snapshot (async), so asserting panel
- * counts before it lands reads a stale single-panel layout.
+ * counts before it lands reads a stale single-panel layout. Dockview's own
+ * group tab bar is the only lower chat surface.
  */
-async function waitForSharedTabs(page: Page, titles: string[]): Promise<void> {
-  const strip = page.getByRole("tablist", { name: "Chat tabs" });
-  for (const title of titles) {
-    await expect(strip.locator(`[role="tab"][title="${title}"]`)).toBeVisible({
+async function waitForSharedTabs(page: Page, conversationIds: string[]): Promise<void> {
+  for (const id of conversationIds) {
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="chat:${id}"]`)).toBeVisible({
       timeout: 15000,
     });
   }
@@ -103,25 +103,33 @@ async function openFromSidebar(page: Page, title: string): Promise<void> {
     .click();
 }
 
-/** The Dockview tab for a conversation, matched by its exact title attribute. */
-function dockviewTab(page: Page, title: string) {
-  return page.locator(`[role="tab"][title="${title}"]`);
-}
-
-/**
- * The real Dockview tab for a conversation. Dockview tabs carry the canonical
- * panel id (`chat:<ref>`) in `data-tab-panel-id` and an `aria-label`, NOT a
- * `title` attribute — `dockviewTab()` above matches the dnd-kit Chat Threads
- * strip instead. Use this helper when the assertion is about Dockview itself.
- */
+/** The Dockview tab for a conversation (canonical panel id in `data-tab-panel-id`). */
 function realDockviewTab(page: Page, conversationId: string) {
   return page.locator(
     `[data-testid="dockview-workspace"] .dv-tab[data-tab-panel-id="chat:${conversationId}"]`,
   );
 }
 
-/** Tag each Dockview group element so group identity can be tracked across a DnD split. */
-async function tagGroups(page: Page): Promise<void> {
+/**
+ * Move one Dockview tab onto another with real pointer input (Dockview's own
+ * DnD listens to pointer events, not HTML5 drag events).
+ */
+async function dragTabOnto(page: Page, from: Locator, to: Locator): Promise<void> {
+  const fromBox = await from.boundingBox();
+  const toBox = await to.boundingBox();
+  if (!fromBox || !toBox) throw new Error("tab not laid out");
+  await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(fromBox.x + fromBox.width / 2 + 10, fromBox.y + fromBox.height / 2, {
+    steps: 3,
+  });
+  await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + toBox.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
+/** Tag each Dockview group element so group identity can be tracked across a DnD split. */ async function tagGroups(
+  page: Page,
+): Promise<void> {
   await page.evaluate(() => {
     document.querySelectorAll(".dv-groupview").forEach((group, index) => {
       group.setAttribute("data-e2e-group-tag", `g${index}`);
@@ -190,7 +198,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     await addToSharedTabs(request, [a.id, b.id]);
 
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
 
     const ids = await page
@@ -211,7 +219,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     await addToSharedTabs(request, [a.id, b.id]);
 
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2);
 
     // Capture both host identities, then drag panel A's tab onto panel B's tab
@@ -219,7 +227,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     const before = await page
       .getByTestId("direct-chat-host")
       .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.threadId).sort());
-    await dockviewTab(page, a.title).dragTo(dockviewTab(page, b.title));
+    await dragTabOnto(page, realDockviewTab(page, a.id), realDockviewTab(page, b.id));
 
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
     const after = await page
@@ -236,17 +244,17 @@ test.describe("Dockview workspace (hermetic)", () => {
     created.push(a.id, b.id);
     await addToSharedTabs(request, [a.id, b.id]);
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2);
 
     // Focus A's panel and type a draft.
-    await dockviewTab(page, a.title).click();
+    await realDockviewTab(page, a.id).click();
     const composer = page.getByRole("textbox", COMPOSER).first();
     await composer.fill("draft text that must survive a move");
     await expect(composer).toHaveValue("draft text that must survive a move");
 
     // Move A's tab onto B's tab — a real Dockview relocation.
-    await dockviewTab(page, a.title).dragTo(dockviewTab(page, b.title));
+    await dragTabOnto(page, realDockviewTab(page, a.id), realDockviewTab(page, b.id));
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
 
     // The composer value is runtime-owned and must survive the move.
@@ -264,7 +272,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     created.push(a.id, b.id);
     await addToSharedTabs(request, [a.id, b.id]);
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
 
     // Type a draft into A's composer so we can prove its runtime survives the split.
@@ -331,7 +339,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     const shared = await getSharedTabIds(request);
     expect(shared).toContain(a.id);
     expect(shared).toContain(b.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
   });
 
   /**
@@ -348,7 +356,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     created.push(a.id, b.id);
     await addToSharedTabs(request, [a.id, b.id]);
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
 
     const aTab = realDockviewTab(page, a.id);
@@ -439,7 +447,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     created.push(a.id, b.id);
     await addToSharedTabs(request, [a.id, b.id]);
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
 
     // Start a held run on conversation A.
     await page.getByRole("textbox", COMPOSER).first().fill("stream me");
@@ -527,7 +535,7 @@ test.describe("Dockview workspace (hermetic)", () => {
     created.push(a.id, b.id);
     await addToSharedTabs(request, [a.id, b.id]);
     await openPanel(page, a.id);
-    await waitForSharedTabs(page, [a.title, b.title]);
+    await waitForSharedTabs(page, [a.id, b.id]);
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
 
     // Drive a real split so the persisted layout has a branch root with two groups.

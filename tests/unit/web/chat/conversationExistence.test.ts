@@ -343,7 +343,7 @@ describe("class identity survives the move to this module", () => {
  * DOM testing library, which this project does not depend on (AGENTS.md forbids
  * adding one without a recorded decision), so the house convention for this
  * class of check is the source guard already used by
- * `remoteThreadListAdapter.phase3.test.ts` and `TabStrip.test.tsx`.
+ * `remoteThreadListAdapter.phase3.test.ts`.
  *
  * What they protect is the regression this change exists to remove: a
  * conversation read that collapses "the row is gone" into "response not ok".
@@ -398,14 +398,14 @@ describe("consumer adoption — no lossy conversation reads remain", () => {
     }
   });
 
-  it("the tab strip routes its probe verdict to the eviction owner", async () => {
-    const source = await read("web/src/components/TabStrip.tsx");
-    // It keeps using the adapter (an architectural guard in TabStrip.test.tsx
-    // requires that path), but must no longer decide alone that a failure means
-    // "keep this tab".
-    expect(source).toContain("threadListAdapter");
+  it("the tab eviction owner routes a probe verdict through the shared contract", async () => {
+    const source = await read("web/src/features/chat/state/tabReconciliation.ts");
+    // Boot reconciliation keeps using the adapter's probe contract, and evicts
+    // ONLY on a confirmed-gone verdict - never on a failed read.
+    expect(source).toContain("probeConversation");
     expect(source).toContain("evictIfGone");
-    expect(source).toContain("isConfirmedGone");
+    expect(source).toContain('if (status !== "gone") return;');
+    expect(source).not.toContain("res.status === 404");
   });
 
   it("the adapter delegates instead of re-deriving the verdict", async () => {

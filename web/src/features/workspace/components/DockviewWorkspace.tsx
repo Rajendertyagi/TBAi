@@ -450,7 +450,22 @@ export function DockviewWorkspace({
             {/* Never conditionally unmount a mounted Dockview: it owns live
                 runtimes. The pending notice is an overlay; only the START is
                 gated (maybeStart). */}
-            <DockviewReact theme={tbaiTheme} components={COMPONENTS} onReady={onReady} />
+            <DockviewReact
+              theme={tbaiTheme}
+              components={COMPONENTS}
+              // The Dockview tab bar is the ONLY lower chat navigation. Its
+              // supported context menu carries the close operations the retired
+              // legacy strip had; each close flows through the controller to
+              // shared membership (and draft disposal).
+              getTabContextMenuItems={() => [
+                "close",
+                "closeOthers",
+                "closeLeft",
+                "closeRight",
+                "closeAll",
+              ]}
+              onReady={onReady}
+            />
             {waitForKeys === false && !startedRef.current ? (
               <div
                 data-testid="workspace-keys-pending"

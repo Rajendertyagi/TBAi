@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   resolveChatsTarget,
   resolveProjectTarget,
-} from "@web/features/workspace/components/ContextTabs";
+} from "@web/features/workspace/contextTargetResolution";
 import type { ConversationProbe } from "@web/features/chat/state/conversationExistence";
 
 function exists(

@@ -736,7 +736,7 @@ describe("the workbench is not a second thread surface", () => {
     expect(container.querySelector("[data-thread-row]")).toBeNull();
   });
 
-  it("imports no thread-list or Dockview surface, and the shell keeps the global TabStrip", () => {
+  it("imports no thread-list or Dockview surface, and the shell mounts one top strip", () => {
     const root = repoPath("web", "src", "features", "right-panel");
     const files: string[] = [];
     const walk = (dir: string): void => {
@@ -768,8 +768,10 @@ describe("the workbench is not a second thread surface", () => {
     }
 
     const shell = readFileSync(repoPath("web", "src", "app", "layout", "AppShell.tsx"), "utf8");
-    // The global strip is NOT retired in P1: the parity matrix gates that.
-    expect(shell.match(/<TabStrip \/>/g)).toHaveLength(1);
+    // ONE top strip: project names + one Chats entry. The legacy duplicate
+    // chat strip is retired; Dockview's own group tab bar is the lower surface.
+    expect(shell.match(/<ContextTabs \/>/g)).toHaveLength(1);
+    expect(shell.match(/<TabStrip\b/g)).toBeNull();
     // The shell composes exactly ONE workspace host. That host mounts one
     // Dockview per top workspace context on purpose; a direct Dockview in the
     // shell would be a second surface.

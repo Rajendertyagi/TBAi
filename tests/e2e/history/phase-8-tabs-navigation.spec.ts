@@ -108,16 +108,10 @@ test("opening the same conversation through two paths yields no duplicate visibl
     await row.click();
     await expect(page).toHaveURL(new RegExp(`#/chat/${created}$`), { timeout: 10000 });
 
-    // No duplicate visible tab for this conversation ref.
-    const strip = page.getByRole("tablist", { name: "Chat tabs" });
-    await expect(strip).toBeVisible();
-    const tabsForRef = strip.locator(
-      `[data-tab-ref="${created}"], [data-conversation-id="${created}"]`,
-    );
-    // Fallback: count tabs whose accessible name/title contains the marker.
-    const namedTabs = strip.getByRole("tab", { name: /p8-dup-conv/i });
-    const count = (await tabsForRef.count()) || (await namedTabs.count());
-    expect(count).toBeLessThanOrEqual(1);
+    // No duplicate visible Dockview tab for this conversation ref: the group
+    // tab bar is the only lower chat surface.
+    const dockviewTabs = page.locator(`.dv-tab[data-tab-panel-id="chat:${created}"]`);
+    await expect(dockviewTabs).toHaveCount(1, { timeout: 10000 });
   } finally {
     await deleteConversation(page.request, created);
   }
@@ -126,7 +120,7 @@ test("opening the same conversation through two paths yields no duplicate visibl
 test("navigating to a new draft creates NO conversation row", async ({ page }) => {
   const before = await idsOf(page.request);
 
-  await page.locator("button[title='New chat']").first().click();
+  await page.getByRole("button", { name: "New Chat", exact: true }).first().click();
   await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 10000 });
 
   const after = await idsOf(page.request);
@@ -180,12 +174,10 @@ test("closing an inactive shared tab leaves the active conversation unchanged", 
       timeout: 15000,
     });
 
-    const strip = page.getByRole("tablist", { name: "Chat tabs" });
-    await expect(strip).toBeVisible({ timeout: 10000 });
-    const tabA = strip.getByRole("tab", { name: /p8-close-a/i });
+    const tabA = page.locator(`.dv-tab[data-tab-panel-id="chat:${a}"]`);
     await expect(tabA).toBeVisible({ timeout: 10000 });
     await tabA.hover();
-    await tabA.getByRole("button", { name: "Close tab" }).click();
+    await tabA.locator(".dv-default-tab-action").click();
 
     await expect(page).toHaveURL(new RegExp(`#/chat/${b}$`), { timeout: 10000 });
   } finally {
@@ -205,12 +197,10 @@ test("closing the active shared tab activates the right neighbour", async ({ pag
       timeout: 15000,
     });
 
-    const strip = page.getByRole("tablist", { name: "Chat tabs" });
-    await expect(strip).toBeVisible({ timeout: 10000 });
-    const midTab = strip.getByRole("tab", { name: /p8-neigh-mid/i });
+    const midTab = page.locator(`.dv-tab[data-tab-panel-id="chat:${doomed}"]`);
     await expect(midTab).toBeVisible({ timeout: 10000 });
     await midTab.hover();
-    await midTab.getByRole("button", { name: "Close tab" }).click();
+    await midTab.locator(".dv-default-tab-action").click();
 
     // Right neighbour (b) becomes active.
     await expect(page).toHaveURL(new RegExp(`#/chat/${b}$`), { timeout: 10000 });
@@ -264,7 +254,7 @@ test("browser back/forward creates no conversation row", async ({ page }) => {
     await expect(page.getByRole("textbox", { name: /Send a message/ })).toHaveCount(1, {
       timeout: 15000,
     });
-    await page.locator("button[title='New chat']").first().click();
+    await page.getByRole("button", { name: "New Chat", exact: true }).first().click();
     await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 10000 });
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`#/chat/${target}$`), { timeout: 10000 });
