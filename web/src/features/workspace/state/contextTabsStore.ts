@@ -94,6 +94,14 @@ export interface ContextTabsState {
   resetDraft: (contextId: string) => ContextDraft;
   /** Drop the context's draft entirely (explicit close of an unsent draft). */
   discardDraft: (contextId: string) => void;
+  /**
+   * Drop every draft whose materialized conversation was closed.
+   *
+   * A materialized draft panel keeps hosting the conversation through its
+   * alias; if the conversation is closed from anywhere else (legacy strip,
+   * shared close, another window), the draft record and its host must go too.
+   */
+  discardDraftsForConversations: (conversationIds: readonly string[]) => void;
 }
 
 interface PersistedShape {
@@ -452,6 +460,22 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     set((state) => {
       const next = { ...state.draftsByContext };
       delete next[contextId];
+      return { draftsByContext: next };
+    });
+    persist(get());
+  },
+
+  discardDraftsForConversations: (conversationIds) => {
+    const targets = new Set(conversationIds);
+    if (targets.size === 0) return;
+    const current = get().draftsByContext;
+    const doomed = Object.entries(current).filter(
+      ([, draft]) => draft.materializedKey !== null && targets.has(draft.materializedKey),
+    );
+    if (doomed.length === 0) return;
+    set((state) => {
+      const next = { ...state.draftsByContext };
+      for (const [contextId] of doomed) delete next[contextId];
       return { draftsByContext: next };
     });
     persist(get());

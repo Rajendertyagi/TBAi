@@ -78,16 +78,13 @@ is not stylistic:
 - `bun run test` scopes discovery to `./tests/unit ./tests/integration`, drops
   `shutdown-lifecycle.test.ts` (it has its own script), passes `--isolate` and
   sets `--timeout=30000`.
-- Bare `bun test` collects **417** files instead of **319** (measured 2026-10-20).
-  `bun run test` scopes to `./tests/unit ./tests/integration` and excludes the
-  three lifecycle test files (`shutdown-lifecycle`, `startup-rollback`,
-  `lifecycle-integration`), giving 319. Bare `bun test` collects all 322
-  unit/integration files, plus the 50 DOM contract files, plus the 53 E2E
-  Playwright specs in `tests/e2e`: 322 + 50 + 53 = 425.
+- Bare `bun test` collects every test file instead of the scoped subset
+  (measured 2026-12-23: 596 unit/integration files in scope, plus 171 DOM
+  contract files, plus 73 E2E Playwright specs in `tests/e2e`).
   The DOM files need `--preload ./tests/setup/dom-preload.ts` and fail
   without it (measured: 18 fail, 8 errors). The E2E specs are named
-  `*.spec.ts`, which bare `bun test` collects; they are the 53 on disk
-  (46 non-live + 7 `*-live`).
+  `*.spec.ts`, which bare `bun test` collects; they are the 73 on disk
+  (66 non-live + 7 `*-live`).
   The totals move as tests are added; the argument rests on the named
   groups, not on a fixed difference.
 - Without `--isolate` the shared test database cascades "Database has closed",
@@ -136,13 +133,14 @@ the kind of check that passes while the thing it names has drifted.
 The E2E job is separate and deliberately has no `needs:` on it, so an E2E failure
 cannot be misread as a backend or typecheck failure. Because jobs do not share a
 filesystem, that job builds for itself rather than relying on the `verify` job's
-artifact. **The `e2e` job is scoped to eleven specs**, listed explicitly in
+artifact. **The `e2e` job is scoped to thirteen specs**, listed explicitly in
 `.github/workflows/tests.yml` (the file that owns the list):
 `p2-history-load-recovery.spec.ts`, `p2-direct-history-window.spec.ts`,
 `p2-paging.spec.ts`, `p2-live-runtime.spec.ts`, `p2-tool-result-persistence.spec.ts`,
 `phase-8-tabs-navigation.spec.ts`, `opencode/opencode-v2-code-route.spec.ts`,
 `appearance-scaling.spec.ts`, `typography-standardization.spec.ts`,
-`dockview-workspace.spec.ts` and `context-tabs.spec.ts`.
+`dockview-workspace.spec.ts`, `context-tabs.spec.ts`,
+`context-switch-streaming.spec.ts` and `draft-identity.spec.ts`.
 The first six are the conversation-history and tool-persistence specs, where a
 silent stale-bundle run does the most damage. The Code-mode spec is the only
 browser-level coverage of the OpenCode runtime: it drives the real managed
@@ -151,11 +149,16 @@ real hydration. It needs the pinned CLI, so the job installs it with the same
 `./.github/actions/install-opencode` composite action `verify` uses; the version
 and its integrity hash live once, in the workflow's `env`. The spec needs no
 model credentials - a runner without them exercises the refusal surface instead
-of the model. The last two are the typography/scaling rendered-behaviour specs.
+of the model. `appearance-scaling`/`typography-standardization` are the
+typography/scaling rendered-behaviour specs; `dockview-workspace`,
+`context-tabs`, `context-switch-streaming` and `draft-identity` cover the
+workspace lifecycle (panel lifetime and layout restore, the top context strip,
+a live Direct stream across a project-context switch, and the materialized
+draft host through send/reload/close/reopen).
 The remaining specs on disk are pre-existing work in progress and are not gated
 here; widening this list is a deliberate decision, not an oversight. The
-scoped list is **not** the full E2E suite: 68 specs live on disk
-(61 non-live + 7 `*-live`), and the `e2e` job runs only the eleven above.
+scoped list is **not** the full E2E suite: 73 specs live on disk
+(66 non-live + 7 `*-live`), and the `e2e` job runs only the thirteen above.
 `docs/e2e-spec-inventory.md` records the per-spec classification and the rule
 for widening the list.
 

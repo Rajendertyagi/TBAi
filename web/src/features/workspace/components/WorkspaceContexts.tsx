@@ -141,12 +141,17 @@ export function WorkspaceContexts({
   );
   const probes = useOpenChatProbes(openRefs).probes;
 
-  // Every open chat is either placed or has a terminal probe verdict: the
-  // allowlist is then complete enough to restore a saved layout against.
-  // Without this, a restart (no session-scoped placement) restores against an
-  // empty list, prunes every panel and loses the saved geometry.
+  // Every open chat is either placed or CONFIRMED absent: the allowlist is then
+  // complete enough to restore a saved layout against. `exists` without a
+  // placement is not settled - the placement effect has not run yet, and
+  // starting now would restore against a partial allowlist. `unknown` is
+  // uncertainty, never an authoritative absence.
   const keysSettled = useMemo(
-    () => openRefs.every((ref) => chatContextById[ref] !== undefined || probes[ref] !== undefined),
+    () =>
+      openRefs.every((ref) => {
+        if (chatContextById[ref] !== undefined) return true;
+        return probes[ref]?.status === "gone";
+      }),
     [openRefs, chatContextById, probes],
   );
 
@@ -185,6 +190,32 @@ export function WorkspaceContexts({
       if (!open.has(ref)) forgetChat(ref);
     }
   }, [preferencesReady, openRefs, chatContextById, forgetChat]);
+
+  // A materialized draft host is only valid while its conversation is open.
+  // Closing the conversation from anywhere else (legacy strip, another
+  // window, shared close) must dispose the aliased host and its record - before
+  // a reload would resurrect it from the persisted draft record. `seen` avoids
+  // the race where the delayed shared open has not added the conversation yet.
+  const seenMaterializedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!preferencesReady) return;
+    const open = new Set(openRefs);
+    const seen = seenMaterializedRef.current;
+    const finished: string[] = [];
+    for (const [context, draft] of Object.entries(draftsByContext)) {
+      const conversationId = draft.materializedKey;
+      if (!conversationId) continue;
+      if (open.has(conversationId)) {
+        seen.add(conversationId);
+        continue;
+      }
+      if (!seen.has(conversationId)) continue;
+      finished.push(context);
+      seen.delete(conversationId);
+    }
+    if (finished.length === 0) return;
+    for (const context of finished) useContextTabsStore.getState().discardDraft(context);
+  }, [preferencesReady, openRefs, draftsByContext]);
 
   // Keep the draft PICK per context: the picker store is shared UI, but the
   // engine/model a context's draft was configured with is restored on switch

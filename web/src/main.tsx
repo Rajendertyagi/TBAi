@@ -4,6 +4,7 @@ import "./styles/globals.css";
 import { installGlobalLogHooks } from "./lib/logger";
 import { ThemeProvider } from "./components/theme-provider";
 import { AppToaster } from "./components/AppToaster";
+import { ensureWindowIdentity } from "./lib/window-id";
 
 // DEV ONLY compatibility shim for the assistant-ui DevTools chain.
 //
@@ -21,12 +22,20 @@ if (import.meta.env.DEV) {
   scope.process = { ...existing, env: { ...existingEnv, NODE_ENV: "development" } };
 }
 
-createRoot(document.getElementById("root")!).render(
-  <ThemeProvider>
-    <App />
-    <AppToaster />
-  </ThemeProvider>,
-);
+async function boot(): Promise<void> {
+  // Window identity is claimed BEFORE the app graph mounts: layout keys and
+  // preference writes read it, and in the browser the claim is asynchronous
+  // (an exclusive Web Lock). The native Tauri label resolves immediately.
+  await ensureWindowIdentity();
+  createRoot(document.getElementById("root")!).render(
+    <ThemeProvider>
+      <App />
+      <AppToaster />
+    </ThemeProvider>,
+  );
+}
+
+void boot();
 
 // Capture otherwise-silent failures (unhandled rejections, window errors).
 installGlobalLogHooks();

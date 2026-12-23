@@ -480,6 +480,7 @@ jobs:
           dockview-workspace.spec.ts
           context-tabs.spec.ts
           context-switch-streaming.spec.ts
+          draft-identity.spec.ts
 
       # B1 — dedicated managed-restart recovery acceptance. This is the ONLY
       # gate for the interrupted-turn recovery contract: it drives the real

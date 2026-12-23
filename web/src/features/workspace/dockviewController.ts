@@ -141,7 +141,12 @@ export class DockviewController {
   private readonly disposables: Disposable[] = [];
 
   private openTabKeys: string[];
-  private restoreGuard = false;
+  /**
+   * True from construction until the initial restore settles. Key updates that
+   * arrive before `start()` must not reconcile panels into the empty Dockview:
+   * the restore would then merge the saved groups into the already-built group.
+   */
+  private restoreGuard = true;
   private mutationDepth = 0;
   /** Signal 1: panels reported moved by `onDidMovePanel`. */
   private pendingMoveIds = new Set<string>();

@@ -1,232 +1,218 @@
 /**
- * This window's durable identity, and the housekeeping of the layout records
- * that are keyed by it.
+ * This window's durable identity.
  *
- * `sessionStorage` alone is not durable: closing the app loses it, so every
- * restart minted a new id and left the previous window's layout records
- * orphaned forever. The id is therefore a SLOT in a small localStorage
- * registry (`tbai:window-slots:v1`) with a heartbeat lease:
+ * The identity scopes window-local layout records and is the concurrency token
+ * on preference writes. It must be durable across an app restart and exclusive:
+ * two windows may never share one record.
  *
- *   - a reload keeps the slot through `sessionStorage` (same window);
- *   - a restarted app re-claims its stale slot, so its layouts restore;
- *   - a second live window keeps its own slot (a fresh window never steals a
- *     slot whose lease is still alive);
- *   - a duplicated tab (sessionStorage is copied) notices that the registry
- *     token is no longer its own and claims a different slot.
+ * Ownership comes from the platform, not from a heartbeat this code invents:
  *
- * Slots are bounded (`MAX_WINDOW_SLOTS`), so layout records can never grow with
- * the number of restarts; `pruneStaleLayoutRecords` additionally removes
- * records of windows that are gone and caps each window's context records.
+ *  - **Tauri**: the native window label (`@tauri-apps/api/window`
+ *    `getCurrentWindow().label`) - assigned by the window manager, stable across
+ *    restarts, unique per window.
+ *  - **Browser**: an exclusive Web Lock (`navigator.locks.request`) on a slot
+ *    name. The lock is held for the window's lifetime and released by the
+ *    browser when the document closes, so a restarted window can re-take its
+ *    old slot and restore its layout, while a concurrently open window cannot.
+ *    `sessionStorage` only remembers which slot this window had, so a reload
+ *    prefers it.
+ *  - **Fallback** (no Web Locks, no Tauri): a unique per-document id. Never
+ *    durable, but two windows still cannot share a record.
  *
- * Identity only - never a secret. It is sent as an opaque concurrency token on
- * preference writes and is the scope segment of window-local layout keys.
- * Layout-record housekeeping lives with the records (`layoutPersistence`): a
- * generic lib module must not depend on a feature.
+ * Identity only - never a secret.
  */
+import { isTauri } from "./platform";
 
-const SESSION_KEY = "tbai:window-id";
-const SESSION_TOKEN_KEY = "tbai:window-token";
-const REGISTRY_KEY = "tbai:window-slots:v1";
-
-/** How long a slot without a heartbeat is considered abandoned. */
-export const WINDOW_LEASE_MS = 30_000;
-/** Heartbeat period; well inside the lease. */
-export const WINDOW_HEARTBEAT_MS = 5_000;
-/** Durable window slots (multi-window layouts). */
+/** Exclusive browser slots (multi-window layouts). */
 export const MAX_WINDOW_SLOTS = 8;
-
-/** One claimed window slot. `heartbeat` 0 means released. */
-export interface WindowSlot {
-  heartbeat: number;
-  token: string;
-}
-
-export type WindowSlots = Record<string, WindowSlot>;
-
-function newToken(): string {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return `t-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  }
-}
-
-/** Defensive read: a corrupt registry is an empty one, never a throw. */
-export function parseWindowSlots(raw: string | null): WindowSlots {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed !== "object" || parsed === null) return {};
-    const slots: WindowSlots = {};
-    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value !== "object" || value === null) continue;
-      const entry = value as Record<string, unknown>;
-      const heartbeat = typeof entry.heartbeat === "number" ? entry.heartbeat : 0;
-      const token = typeof entry.token === "string" ? entry.token : "";
-      slots[id] = { heartbeat, token };
-    }
-    return slots;
-  } catch {
-    return {};
-  }
-}
+const SESSION_KEY = "tbai:window-id";
+const LOCK_PREFIX = "tbai-window-slot:";
 
 /**
- * Slot this window should use. Pure over the registry so the multi-window
- * rules are testable without a browser.
- *
- * Reuses the session slot when its registry token still matches (a reload), or
- * takes the first abandoned slot, or a fresh id when every slot is alive.
+ * This window's identity. Empty until {@link ensureWindowIdentity} runs; the
+ * application entry awaits it before mounting anything that persists.
  */
-export function claimWindowSlot(input: {
-  sessionId: string | null;
-  sessionToken: string | null;
-  slots: WindowSlots;
-  now: number;
-  maxSlots?: number;
-}): { id: string; reused: boolean } {
-  const { sessionId, sessionToken, slots, now } = input;
-  const maxSlots = input.maxSlots ?? MAX_WINDOW_SLOTS;
-  if (sessionId) {
-    const entry = slots[sessionId];
-    // Same token = same window reloading; a different token means a duplicated
-    // tab copied our sessionStorage and the other window already owns it.
-    if (entry && entry.token === sessionToken) return { id: sessionId, reused: true };
-    if (!entry) return { id: sessionId, reused: false };
-  }
-  for (let index = 0; index < maxSlots; index++) {
-    const id = `window-${index + 1}`;
-    const entry = slots[id];
-    if (!entry || now - entry.heartbeat > WINDOW_LEASE_MS) return { id, reused: Boolean(entry) };
-  }
-  // Every slot is alive: never steal one (that would make two windows write
-  // the same layout records). A fresh id simply starts without a saved layout.
-  return {
-    id: `window-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    reused: false,
-  };
-}
+export let originWindowId = "";
 
-/** Slot ids whose lease is still alive (plus `extra`, usually the current one). */
-export function liveWindowIds(slots: WindowSlots, now: number, extra?: string): string[] {
-  const ids = Object.entries(slots)
-    .filter(([, slot]) => now - slot.heartbeat <= WINDOW_LEASE_MS)
-    .map(([id]) => id);
-  if (extra && !ids.includes(extra)) ids.push(extra);
-  return ids;
-}
-
-// ── Browser wiring ─────────────────────────────────────────────────────────
-
-function defaultStorage(): Storage | null {
+function readSession(): string | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage;
+    return typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(SESSION_KEY);
   } catch {
     return null;
   }
 }
 
-function readRegistry(storage: Storage | null = defaultStorage()): WindowSlots {
+function writeSession(id: string): void {
   try {
-    return parseWindowSlots(storage?.getItem(REGISTRY_KEY) ?? null);
-  } catch {
-    return {};
-  }
-}
-
-/** Current slot registry (defensive read; exported for layout housekeeping). */
-export function readWindowSlots(): WindowSlots {
-  return readRegistry();
-}
-
-function writeRegistry(slots: WindowSlots, storage: Storage | null = defaultStorage()): void {
-  try {
-    storage?.setItem(REGISTRY_KEY, JSON.stringify(slots));
-  } catch {
-    /* storage full/blocked - identity falls back to the session value */
-  }
-}
-
-function readSession(key: string): string | null {
-  try {
-    return typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeSession(key: string, value: string): void {
-  try {
-    sessionStorage?.setItem(key, value);
+    sessionStorage?.setItem(SESSION_KEY, id);
   } catch {
     /* ignore */
   }
 }
 
-/** Claim (or keep) this window's slot, retrying when another window races us. */
-function claimWindowIdentity(): { id: string; token: string } {
-  const sessionId = readSession(SESSION_KEY);
-  const sessionToken = readSession(SESSION_TOKEN_KEY);
-  for (let attempt = 0; attempt < MAX_WINDOW_SLOTS; attempt++) {
-    const slots = readRegistry();
-    const { id } = claimWindowSlot({
-      sessionId: attempt === 0 ? sessionId : null,
-      sessionToken: attempt === 0 ? sessionToken : null,
-      slots,
-      now: Date.now(),
+/**
+ * Acquire an exclusive browser slot.
+ *
+ * Resolves a release function when the lock is free, or `null` when another
+ * window holds it. The lock is held by keeping the request callback pending;
+ * the browser releases it automatically when the document goes away.
+ */
+function acquireSlot(id: string): Promise<(() => void) | null> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let release: (() => void) | null = null;
+    const hold = new Promise<void>((done) => {
+      release = done;
     });
-    const token =
-      id === sessionId && sessionToken && slots[id]?.token === sessionToken
-        ? sessionToken
-        : newToken();
-    writeRegistry({ ...slots, [id]: { heartbeat: Date.now(), token } });
-    // Read back: another window may have written the same slot between our
-    // read and write. Last writer wins; the loser retries with a fresh claim.
-    if (readRegistry()[id]?.token === token) {
-      writeSession(SESSION_KEY, id);
-      writeSession(SESSION_TOKEN_KEY, token);
-      return { id, token };
-    }
-  }
-  const id = `window-${Math.random().toString(36).slice(2)}`;
-  const token = newToken();
-  writeSession(SESSION_KEY, id);
-  writeSession(SESSION_TOKEN_KEY, token);
-  return { id, token };
+    void locks.request(`${LOCK_PREFIX}${id}`, { ifAvailable: true }, async (lock) => {
+      if (!lock) {
+        resolve(null);
+        return;
+      }
+      resolve(() => release?.());
+      await hold;
+    });
+  });
 }
 
-const claim = claimWindowIdentity();
+/**
+ * Pick an exclusive slot. Pure over the injected `acquire` so the multi-window
+ * rules are testable without a browser.
+ *
+ * The preferred (session) slot is tried first - a reload keeps its layout - then
+ * every slot in order. Returns null when every slot is held by a live window.
+ */
+export async function claimWindowSlot(input: {
+  preferredId: string | null;
+  acquire: (id: string) => Promise<(() => void) | null>;
+  maxSlots?: number;
+}): Promise<{ id: string; release: () => void } | null> {
+  const maxSlots = input.maxSlots ?? MAX_WINDOW_SLOTS;
+  const order: string[] = [];
+  const preferred =
+    input.preferredId && /^window-\d+$/.test(input.preferredId) ? input.preferredId : null;
+  if (preferred) order.push(preferred);
+  for (let index = 1; index <= maxSlots; index++) {
+    const id = `window-${index}`;
+    if (!order.includes(id)) order.push(id);
+  }
+  for (const id of order) {
+    const release = await input.acquire(id);
+    if (release) return { id, release };
+  }
+  return null;
+}
 
-/** This window's durable identity (a registry slot whenever one is available). */
-export const originWindowId = claim.id;
-/** Token proving this window still owns its slot. */
-export const originWindowToken = claim.token;
+/** The native Tauri window label, namespaced and key-safe, or null outside Tauri. */
+async function nativeWindowLabel(): Promise<string | null> {
+  if (!isTauri()) return null;
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const label = getCurrentWindow().label;
+    if (!label) return null;
+    return `tauri-${label.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  } catch {
+    return null;
+  }
+}
+
+/** A collision-free identity for a window that could not get a slot. */
+export function uniqueWindowId(): string {
+  return `window-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 /**
- * Keep this window's lease fresh and release it on close. Returns the stop
- * function (heartbeat cleared, slot released for the next start to reuse).
+ * Final identity resolution. Pure over its inputs so the exclusivity rule is
+ * testable: the native label wins; otherwise an EXCLUSIVELY acquired slot;
+ * otherwise a fresh unique id.
+ *
+ * The preferred (session) id is never reused here without the lock: it names a
+ * slot another window may hold, and reusing it would give two windows one
+ * layout record.
+ */
+export async function resolveWindowIdentity(input: {
+  nativeLabel: string | null;
+  preferredId: string | null;
+  acquire: (id: string) => Promise<(() => void) | null>;
+  maxSlots?: number;
+  makeUniqueId?: () => string;
+}): Promise<{ id: string; release: (() => void) | null }> {
+  if (input.nativeLabel) return { id: input.nativeLabel, release: null };
+  const claimed = await claimWindowSlot({
+    preferredId: input.preferredId,
+    acquire: input.acquire,
+    ...(input.maxSlots === undefined ? {} : { maxSlots: input.maxSlots }),
+  });
+  if (claimed) return { id: claimed.id, release: claimed.release };
+  return { id: (input.makeUniqueId ?? uniqueWindowId)(), release: null };
+}
+
+let releaseIdentity: (() => void) | null = null;
+let identityClaim: Promise<string> | null = null;
+
+/**
+ * Claim this window's identity. Idempotent and concurrency-safe; the
+ * application entry awaits it before mounting the app graph so every layout key
+ * sees the final value. Concurrent callers share one claim.
+ */
+export function ensureWindowIdentity(): Promise<string> {
+  if (originWindowId) return Promise.resolve(originWindowId);
+  identityClaim ??= claimIdentity().finally(() => {
+    identityClaim = null;
+  });
+  return identityClaim;
+}
+
+async function claimIdentity(): Promise<string> {
+  const label = await nativeWindowLabel();
+  const preferred = readSession();
+  // A reload can briefly overlap the previous document's lock; retry the
+  // preferred slot before giving up on it.
+  const acquire = async (id: string): Promise<(() => void) | null> => {
+    const attempts = id === preferred ? 20 : 1;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const release = await acquireSlot(id);
+      if (release) return release;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
+  };
+  const resolved = await resolveWindowIdentity({
+    nativeLabel: label,
+    preferredId: preferred,
+    acquire,
+  });
+  releaseIdentity = resolved.release;
+  originWindowId = resolved.id;
+  writeSession(resolved.id);
+  return originWindowId;
+}
+
+/** Release the exclusive hold (browser slots; a Tauri label needs no release). */
+export function releaseWindowIdentity(): void {
+  releaseIdentity?.();
+  releaseIdentity = null;
+}
+
+/** Reset the module's identity state (tests only). */
+export function resetWindowIdentityForTests(): void {
+  releaseIdentity?.();
+  releaseIdentity = null;
+  identityClaim = null;
+  originWindowId = "";
+}
+
+/**
+ * Release the identity when the window closes. Returns the stop function.
+ * (No heartbeat: ownership is the platform's lock or the native label.)
  */
 export function startWindowLease(): () => void {
-  const refresh = (): void => {
-    const slots = readRegistry();
-    const entry = slots[originWindowId];
-    if (!entry || entry.token !== originWindowToken) return;
-    writeRegistry({ ...slots, [originWindowId]: { ...entry, heartbeat: Date.now() } });
-  };
-  const timer = setInterval(refresh, WINDOW_HEARTBEAT_MS);
-  refresh();
-  let stopped = false;
-  const release = (): void => {
-    if (stopped) return;
-    stopped = true;
-    clearInterval(timer);
-    const slots = readRegistry();
-    if (slots[originWindowId]?.token !== originWindowToken) return;
-    writeRegistry({ ...slots, [originWindowId]: { heartbeat: 0, token: originWindowToken } });
-  };
-  if (typeof window !== "undefined") window.addEventListener("pagehide", release);
+  if (typeof window === "undefined") return () => releaseWindowIdentity();
+  const release = (): void => releaseWindowIdentity();
+  window.addEventListener("pagehide", release);
   return () => {
-    if (typeof window !== "undefined") window.removeEventListener("pagehide", release);
+    window.removeEventListener("pagehide", release);
     release();
   };
 }

@@ -5,6 +5,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   clearLayout,
+  DOCKVIEW_LAYOUT_RETENTION_MS,
   DOCKVIEW_LAYOUT_STORAGE_KEY,
   DOCKVIEW_LAYOUT_VERSION,
   loadLayout,
@@ -346,45 +347,59 @@ describe("scoped (per-window, per-context) layout persistence", () => {
 });
 
 describe("scoped layout record housekeeping", () => {
-  const now = 1_000_000_000;
+  const now = 1_000_000_000_000;
   function record(savedAt: number) {
     return JSON.stringify({ version: DOCKVIEW_LAYOUT_VERSION, savedAt, layout: makeLayout() });
   }
 
-  it("removes records of dead windows after the grace, never a live or recent one", () => {
+  it("keeps a closed window's recoverable layout: a restart of another window deletes nothing", () => {
     const storage = fakeStorage();
-    storage.data.set("tbai:dockview-layout:v2:window-live:chats", record(now - 10_000));
-    storage.data.set("tbai:dockview-layout:v2:window-dead:chats", record(now - 60_000));
-    // A window may be starting: its record is recent even if not registered.
-    storage.data.set("tbai:dockview-layout:v2:window-starting:chats", record(now - 1_000));
+    // A closed window's layout from an hour ago - fully recoverable.
+    storage.data.set("tbai:dockview-layout:v2:window-closed:chats", record(now - 3_600_000));
+    storage.data.set("tbai:dockview-layout:v2:window-other:project:a", record(now - 60_000));
     storage.data.set(DOCKVIEW_LAYOUT_STORAGE_KEY, record(now - 600_000));
 
-    const removed = pruneScopedLayoutRecords(storage, ["window-live"], now);
-    expect(removed).toEqual(["tbai:dockview-layout:v2:window-dead:chats"]);
-    expect(storage.data.has("tbai:dockview-layout:v2:window-live:chats")).toBe(true);
-    expect(storage.data.has("tbai:dockview-layout:v2:window-starting:chats")).toBe(true);
-    // One-way migration source is never deleted (rollback stays possible).
+    const removed = pruneScopedLayoutRecords(storage, now);
+    expect(removed).toEqual([]);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-closed:chats")).toBe(true);
+    // The legacy migration source is never deleted (rollback stays possible).
     expect(storage.data.has(DOCKVIEW_LAYOUT_STORAGE_KEY)).toBe(true);
   });
 
-  it("caps a live window's context records, keeping the newest", () => {
+  it("prunes only records older than the retention (or unreadable ones)", () => {
+    const storage = fakeStorage();
+    storage.data.set(
+      "tbai:dockview-layout:v2:window-1:chats",
+      record(now - DOCKVIEW_LAYOUT_RETENTION_MS - 1),
+    );
+    storage.data.set("tbai:dockview-layout:v2:window-2:chats", record(now - 1000));
+    storage.data.set("tbai:dockview-layout:v2:window-3:chats", "{not json");
+
+    const removed = pruneScopedLayoutRecords(storage, now);
+    expect(removed.sort()).toEqual(
+      ["tbai:dockview-layout:v2:window-1:chats", "tbai:dockview-layout:v2:window-3:chats"].sort(),
+    );
+    expect(storage.data.has("tbai:dockview-layout:v2:window-2:chats")).toBe(true);
+  });
+
+  it("caps a window's context records, keeping the newest", () => {
     const storage = fakeStorage();
     for (let index = 0; index < 5; index++) {
       storage.data.set(
-        `tbai:dockview-layout:v2:window-live:project:${index}`,
+        `tbai:dockview-layout:v2:window-1:project:${index}`,
         record(now - index * 1000),
       );
     }
-    const removed = pruneScopedLayoutRecords(storage, ["window-live"], now, { perWindowCap: 2 });
+    const removed = pruneScopedLayoutRecords(storage, now, { perWindowCap: 2 });
     expect(removed.length).toBe(3);
-    expect(storage.data.has("tbai:dockview-layout:v2:window-live:project:0")).toBe(true);
-    expect(storage.data.has("tbai:dockview-layout:v2:window-live:project:1")).toBe(true);
-    expect(storage.data.has("tbai:dockview-layout:v2:window-live:project:4")).toBe(false);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-1:project:0")).toBe(true);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-1:project:1")).toBe(true);
+    expect(storage.data.has("tbai:dockview-layout:v2:window-1:project:4")).toBe(false);
   });
 
   it("does nothing without key enumeration (storage without keys())", () => {
     const data = new Map<string, string>([
-      ["tbai:dockview-layout:v2:window-dead:chats", record(now - 60_000)],
+      ["tbai:dockview-layout:v2:window-1:chats", record(now - DOCKVIEW_LAYOUT_RETENTION_MS - 1)],
     ]);
     expect(
       pruneScopedLayoutRecords(
@@ -393,7 +408,6 @@ describe("scoped layout record housekeeping", () => {
           setItem: () => {},
           removeItem: (k) => data.delete(k),
         },
-        [],
         now,
       ),
     ).toEqual([]);

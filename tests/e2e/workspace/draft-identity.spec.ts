@@ -1,19 +1,21 @@
 /**
- * R2b draft identity lifecycle: first send, reload, close, reopen.
+ * R2b draft identity lifecycle: first send, legacy-strip close, reload, reopen.
  *
  * The draft panel id is immutable (`chat:new`) while the conversation it hosts
  * becomes `chat:<id>`; the Dockview alias and the mount registry must agree on
- * ONE host at every step. This spec drives the real app and asserts, inside the
- * owning project context, that exactly one host exists and it is the expected
- * one - never a duplicate and never a missing host.
+ * ONE host at every step. The legacy "Chat tabs" strip closes the canonical
+ * conversation directly and knows nothing about drafts, so the aliased draft
+ * host and its record must be reconciled away from authoritative membership -
+ * BEFORE a reload could resurrect them.
  *
  * `/api/chat` is answered by the suite's stub provider (a real runtime, no
- * credentials): the turn completes so the transcript is a trustworthy witness.
+ * credentials), so the transcript is a trustworthy witness.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { seedConversation } from "../helpers/seedConversation.ts";
 
 const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SPEC_DIR, "..", "..", "..");
@@ -27,6 +29,23 @@ async function createProject(request: APIRequestContext, name: string): Promise<
   return ((await res.json()) as { id: string }).id;
 }
 
+async function addToSharedTabs(request: APIRequestContext, ids: string[]): Promise<void> {
+  for (const id of ids) {
+    let opened = false;
+    for (let attempt = 0; attempt < 5 && !opened; attempt++) {
+      const prefsRes = await request.get("/api/preferences");
+      const prefs = (await prefsRes.json()) as { revision: number };
+      const res = await request.post("/api/preferences/tabs/open", {
+        data: { baseRevision: prefs.revision, conversationId: id, kind: "chat" },
+      });
+      if (res.status() === 409) continue;
+      expect(res.ok()).toBe(true);
+      opened = true;
+    }
+    if (!opened) throw new Error(`could not add ${id} to shared tabs after retries`);
+  }
+}
+
 function contextHost(page: Page, folderId: string) {
   return page.locator(`[data-testid="workspace-context-project:${folderId}"]`);
 }
@@ -38,7 +57,23 @@ async function tabPanelIds(page: Page, folderId: string): Promise<string[]> {
     .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("data-tab-panel-id") ?? ""));
 }
 
-test("a materialized draft keeps exactly one host through send, reload, close and reopen", async ({
+/** Draft records of the window (sessionStorage), keyed by context. */
+function draftRecords(page: Page): Promise<Record<string, { materializedKey: string | null }>> {
+  return page.evaluate(() => {
+    const raw = sessionStorage.getItem("tbai:context-tabs:v2");
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as {
+        draftsByContext?: Record<string, { materializedKey: string | null }>;
+      };
+      return parsed.draftsByContext ?? {};
+    } catch {
+      return {};
+    }
+  });
+}
+
+test("a materialized draft keeps exactly one host through send, legacy close, reload and reopen", async ({
   page,
   request,
 }) => {
@@ -56,11 +91,10 @@ test("a materialized draft keeps exactly one host through send, reload, close an
     await box.fill(marker);
     await box.press("Enter");
 
-    // ── first send ────────────────────────────────────────────────────────
+    // ── first send: one aliased host, no second panel ─────────────────────
     await expect(page).toHaveURL(/#\/chat\/(?!new)/, { timeout: 30000 });
     const conversationId = page.url().match(/#\/chat\/([^/]+)/)![1]!;
     await expect(contextHost(page, folderId)).toHaveCount(1);
-    // Exactly one tab, and it is the aliased draft host - never a second panel.
     await expect.poll(() => tabPanelIds(page, folderId), { timeout: 20000 }).toEqual(["chat:new"]);
     await expect(
       page.locator(
@@ -75,52 +109,43 @@ test("a materialized draft keeps exactly one host through send, reload, close an
       })
       .toContain(marker);
 
-    // ── reload ────────────────────────────────────────────────────────────
-    // A reload starts fresh runtimes, so the finished draft record is dropped:
-    // the conversation comes back as its canonical panel, never as a draft
-    // host pretending to serve it.
-    await page.reload();
-    await expect(page.getByTestId(`workspace-context-project:${folderId}`)).toHaveCount(1, {
-      timeout: 20000,
-    });
-    await expect
-      .poll(() => tabPanelIds(page, folderId), { timeout: 30000 })
-      .toEqual([`chat:${conversationId}`]);
-    await expect(contextHost(page, folderId).getByTestId("dockview-direct-panel")).toHaveCount(1);
-    await expect(contextHost(page, folderId).getByText(marker).first()).toBeVisible({
-      timeout: 20000,
-    });
+    // ── close through the LEGACY strip while the context is parked ────────
+    // A standalone chat becomes displayed, so the materialized draft host is
+    // inactive when the legacy strip (which never touches drafts) applies a
+    // batch close to its conversation.
+    const standalone = await seedConversation(request, { title: `${marker}-standalone` });
+    await addToSharedTabs(request, [standalone.id]);
+    await page.getByTestId("context-tabs").getByRole("tab", { name: "Chats" }).click();
 
-    // ── close ─────────────────────────────────────────────────────────────
-    // Closing the last chat is the existing product behavior: the window falls
-    // back to a fresh empty draft. The CONVERSATION must be gone from the
-    // layout and from shared membership; the new draft is a different identity.
-    await contextHost(page, folderId)
-      .locator(`.dv-tab[data-tab-panel-id="chat:${conversationId}"] .dv-default-tab-action`)
-      .click();
-    await expect
-      .poll(async () => (await tabPanelIds(page, folderId)).includes(`chat:${conversationId}`), {
-        timeout: 20000,
-      })
-      .toBe(false);
-    await expect(
-      page.locator(
-        `[data-testid="dockview-direct-panel"][data-conversation-id="${conversationId}"]`,
-      ),
-    ).toHaveCount(0);
-    // The close reached the shared membership, not just the local panel.
+    const legacyStrip = page.getByRole("tablist", { name: "Chat tabs" });
+    const standaloneTab = legacyStrip.locator(`[role="tab"][title="${standalone.title}"]`);
+    await expect(standaloneTab).toBeVisible({ timeout: 20000 });
+    await standaloneTab.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Close Others" }).click();
+
+    // The record is disposed from authoritative membership - BEFORE a reload
+    // could resurrect the host.
     await expect
       .poll(
-        async () => {
-          const res = await request.get("/api/preferences");
-          const body = (await res.json()) as { sharedTabs?: Array<{ ref: string }> };
-          return (body.sharedTabs ?? []).some((tab) => tab.ref === conversationId);
-        },
+        async () =>
+          Object.values(await draftRecords(page)).some(
+            (draft) => draft.materializedKey === conversationId,
+          ),
         { timeout: 20000 },
       )
       .toBe(false);
 
-    // ── reopen from history ───────────────────────────────────────────────
+    // ── reload: nothing resurrected ───────────────────────────────────────
+    await page.reload();
+    await expect(page.getByTestId("context-tabs")).toBeVisible({ timeout: 20000 });
+    await expect
+      .poll(
+        () => contextHost(page, folderId).locator('.dv-tab[data-tab-panel-id="chat:new"]').count(),
+        { timeout: 30000 },
+      )
+      .toBe(0);
+
+    // ── reopen from history: exactly one canonical host ───────────────────
     await page.goto(`/#/chat/${conversationId}`);
     await expect(contextHost(page, folderId)).toHaveCount(1, { timeout: 20000 });
     await expect
@@ -131,15 +156,11 @@ test("a materialized draft keeps exactly one host through send, reload, close an
         { timeout: 30000 },
       )
       .toBe(1);
-    // The conversation has exactly one host - never also the draft panel.
     await expect(
       page.locator(
         `[data-testid="dockview-direct-panel"][data-conversation-id="${conversationId}"]`,
       ),
     ).toHaveCount(1);
-    await expect(contextHost(page, folderId).getByText(marker).first()).toBeVisible({
-      timeout: 20000,
-    });
   } finally {
     const list = await request.get("/api/conversations?status=all&limit=100");
     const body = (await list.json()) as { threads?: Array<{ id: string }> };

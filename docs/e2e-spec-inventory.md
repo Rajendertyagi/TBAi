@@ -1,7 +1,7 @@
 # E2E spec inventory and CI classification
 
-**Date:** 2026-11-07
-**Scope:** every `tests/e2e/**/*.spec.ts` (50 files)
+**Date:** 2026-11-07, updated 2026-12-23
+**Scope:** every `tests/e2e/**/*.spec.ts` (73 files as of 2026-12-23: 66 non-live + 7 `*-live`)
 **Authority for the push-CI list:** `.github/workflows/tests.yml`, the `e2e` job.
 This document records the classification; the workflow owns the list.
 
@@ -15,19 +15,24 @@ This document records the classification; the workflow owns the list.
 | **quarantined-flaky** | Known-unstable in this environment. Not a gate; named here so it is not mistaken for coverage. |
 | **unclassified** | On disk, collected by `e2e-full` on dispatch, gated nowhere on push. Pre-existing work in progress. |
 
-## The push-CI list (11 specs)
+## The push-CI list (13 specs)
 
 `p2-history-load-recovery`, `p2-direct-history-window`, `p2-paging`,
 `p2-live-runtime`, `p2-tool-result-persistence`, `phase-8-tabs-navigation`,
 `opencode-v2-code-route`, `appearance-scaling`, `typography-standardization`,
-`dockview-workspace`, `context-tabs`.
+`dockview-workspace`, `context-tabs`, `context-switch-streaming`,
+`draft-identity`.
 
 The first six are the conversation-history and tool-persistence specs, where a
 silent stale-bundle run does the most damage. `opencode-v2-code-route` is the
-only browser-level coverage of the OpenCode runtime. The last two are the
-typography/scaling rendered-behaviour specs. `dockview-workspace` covers chat
-panel lifetime and layout restore; `context-tabs` covers the top workspace
-context strip (window-local selection, close/reopen, multi-window).
+only browser-level coverage of the OpenCode runtime. `appearance-scaling` and
+`typography-standardization` are the typography/scaling rendered-behaviour
+specs. `dockview-workspace` covers chat panel lifetime and layout restore;
+`context-tabs` covers the top workspace context strip (window-local selection,
+close/reopen, multi-window); `context-switch-streaming` covers a live Direct
+stream across a project-context switch (zero lost tokens, no host remount);
+`draft-identity` covers the materialized draft host through first send, legacy
+strip close, reopen and reload.
 
 ## Widening the push-CI list
 
@@ -66,6 +71,10 @@ Widening the list remains a deliberate decision.
 |---|---|---|
 | `appearance-scaling.spec.ts` | push CI | Typography/scaling rendered behaviour |
 | `context-tabs.spec.ts` | push CI | Top workspace context strip: window-local selection, close/reopen, multi-window, draft panel survival |
+| `workspace/context-switch-streaming.spec.ts` | push CI | Live Direct stream across a project-context switch: complete reply in the parked host, host marker survives, one host |
+| `workspace/draft-identity.spec.ts` | push CI | Materialized draft host identity: first send, legacy-strip close disposes the aliased host, reopen, reload |
+| `workspace/window-identity.spec.ts` | unclassified | Simultaneous windows, duplicated tab, closed-window slot reuse (Web Locks) |
+| `workspace/layout-restore-uncertainty.spec.ts` | unclassified | A failed metadata probe never prunes the saved layout; retry restores it |
 | `dockview-workspace.spec.ts` | push CI | Chat panel lifetime, split/move identity, hidden streaming, layout restore |
 | `r1a-app-contexts.spec.ts` | unclassified | Opt-in (`TBAI_E2E_R1A=1`): real app chat hosts in 3 parked contexts, scope isolation, thresholds |
 | `r1a-real-content-measurement.spec.ts` | unclassified | Opt-in (`TBAI_E2E_R1A=1`): 6 real chat panels performance baseline |

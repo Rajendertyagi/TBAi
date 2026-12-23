@@ -63,6 +63,8 @@ const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps<PanelPara
 };
 /** Shown when authoritative preferences never hydrate and no explicit allowlist was supplied. */
 const WORKSPACE_HYDRATION_ERROR = "Workspace unavailable — reconnecting…";
+/** Shown while the open-chat allowlist cannot be confirmed yet. */
+const WORKSPACE_KEYS_PENDING = "Workspace loading — checking open chats…";
 
 /** Imperative focus handle populated on `handleRef` once the API is ready. */
 export interface DockviewWorkspaceHandle {
@@ -438,13 +440,27 @@ export function DockviewWorkspace({
       className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden"
       data-testid="dockview-workspace"
     >
-      <div className="min-h-0 min-w-0 flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1">
         {hydration === "error" && !snapshot && openTabKeysProp === undefined ? (
           <div data-testid="workspace-hydration-error" role="status">
             {WORKSPACE_HYDRATION_ERROR}
           </div>
         ) : (
-          <DockviewReact theme={tbaiTheme} components={COMPONENTS} onReady={onReady} />
+          <>
+            {/* Never conditionally unmount a mounted Dockview: it owns live
+                runtimes. The pending notice is an overlay; only the START is
+                gated (maybeStart). */}
+            <DockviewReact theme={tbaiTheme} components={COMPONENTS} onReady={onReady} />
+            {waitForKeys === false && !startedRef.current ? (
+              <div
+                data-testid="workspace-keys-pending"
+                role="status"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-muted/80 px-3 py-1 text-xs text-muted-foreground"
+              >
+                {WORKSPACE_KEYS_PENDING}
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </div>

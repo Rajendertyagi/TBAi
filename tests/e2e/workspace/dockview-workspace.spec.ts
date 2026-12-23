@@ -338,7 +338,11 @@ test.describe("Dockview workspace (hermetic)", () => {
    * The 2-arg form is required: Playwright 1.64.1 mis-parses the 3-arg
    * title/details/body form and skips every test in the file.
    */
-  test("the two-group layout restores after a page reload", async ({ page, request }) => {
+  test("the two-group layout restores after a page reload and a window restart", async ({
+    page,
+    request,
+    context,
+  }) => {
     const a = await seedConversation(request, { title: `${MARKER}-reload-a` });
     const b = await seedConversation(request, { title: `${MARKER}-reload-b` });
     created.push(a.id, b.id);
@@ -409,28 +413,20 @@ test.describe("Dockview workspace (hermetic)", () => {
     expect(ids).toContain(b.id);
 
     // ── restart, not merely reload ────────────────────────────────────────
-    // A reload keeps `sessionStorage`; an app restart does not. The window
-    // identity is durable on purpose: with the session gone and the previous
-    // lease released (a graceful close), the restarted window re-claims the
-    // same slot and therefore the same layout records.
-    await page.evaluate(() => {
-      sessionStorage.clear();
-      const raw = localStorage.getItem("tbai:window-slots:v1");
-      if (!raw) return;
-      const registry = JSON.parse(raw) as Record<string, { heartbeat: number; token: string }>;
-      for (const slot of Object.values(registry)) {
-        // Token mismatch also stops the old page's heartbeat from refreshing
-        // the lease before the reload - a deterministic "the app is gone".
-        slot.heartbeat = 0;
-        slot.token = "restarting";
-      }
-      localStorage.setItem("tbai:window-slots:v1", JSON.stringify(registry));
+    // A reload keeps `sessionStorage`; closing the window does not. The slot is
+    // an exclusive Web Lock held by the document, so closing this window frees
+    // it, and the next window re-claims the same slot - restoring the layout
+    // from durable storage (localStorage), exactly as an app restart does.
+    const restartUrl = page.url();
+    await page.close();
+    const restarted = await context.newPage();
+    await restarted.goto(restartUrl);
+    await expect(restarted.getByTestId("dockview-workspace")).toBeVisible({ timeout: 15000 });
+    await expect(restarted.getByTestId("dockview-direct-panel")).toHaveCount(2, {
+      timeout: 15000,
     });
-    await page.reload();
-    await expect(page.getByTestId("dockview-workspace")).toBeVisible({ timeout: 15000 });
-    await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });
-    await expect(page.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
-    const restartIds = await page
+    await expect(restarted.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
+    const restartIds = await restarted
       .getByTestId("dockview-direct-panel")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-conversation-id")));
     expect(restartIds).toContain(a.id);

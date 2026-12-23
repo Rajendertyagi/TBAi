@@ -13,7 +13,6 @@
 import type { SerializedDockview } from "dockview-react";
 import { parsePanelParams } from "../dockviewParams";
 import { desiredPanelKeys } from "../panelRegistry";
-import { liveWindowIds, originWindowId, readWindowSlots } from "../../../lib/window-id";
 
 export const DOCKVIEW_LAYOUT_STORAGE_KEY = "tbai:dockview-layout";
 export const DOCKVIEW_LAYOUT_VERSION = 1;
@@ -22,10 +21,11 @@ export const DOCKVIEW_LAYOUT_SCOPED_PREFIX = "tbai:dockview-layout:v2";
 /** Coalesce the burst of layout-change reasons into one write. */
 export const DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS = 250;
 /**
- * A scoped record younger than this is never pruned even if its window is not
- * live: a window may be starting and has not registered its lease yet.
+ * How long a scoped layout record stays recoverable. A closed window's layout
+ * must survive for the whole retention: another window's restart is not proof
+ * that it is dead.
  */
-export const DOCKVIEW_LAYOUT_LEASE_GRACE_MS = 30_000;
+export const DOCKVIEW_LAYOUT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** Per-window cap of context layout records; oldest are dropped first. */
 export const DOCKVIEW_MAX_SCOPED_RECORDS_PER_WINDOW = 32;
 
@@ -346,26 +346,24 @@ function savedAtOf(storage: LayoutStorage, key: string): number {
 /**
  * Housekeeping for the scoped layout records.
  *
- * Two bounded leaks are removed:
- *  - records of windows that are gone (a dead window id can never be read
- *    again), with a grace period for a window that is still starting;
- *  - the oldest context records of a live window beyond a fixed cap, so a
- *    long-lived window cannot grow forever.
+ * A record is only removed when it is PROVABLY unrecoverable:
+ *  - it is older than the retention window (a closed window's layout stays
+ *    recoverable for the whole retention - another window's restart must never
+ *    delete it), or
+ *  - it is an unreadable record (it can never load), or
+ *  - it is beyond the per-window cap (oldest first).
  *
- * Safe by construction: the legacy global record is never touched, a live
- * window's records are kept, and a corrupt record is only removed when its
- * window is gone (it can never be used anyway).
+ * The legacy global record is never touched, and no record of a window is
+ * removed merely because that window is not running right now.
  */
 export function pruneScopedLayoutRecords(
   storage: LayoutStorage,
-  liveWindowIds: readonly string[],
   now: number,
-  options: { keepRecentMs?: number; perWindowCap?: number } = {},
+  options: { retentionMs?: number; perWindowCap?: number } = {},
 ): string[] {
   const enumerate = storage.keys;
   if (!enumerate) return [];
-  const live = new Set(liveWindowIds);
-  const keepRecentMs = options.keepRecentMs ?? DOCKVIEW_LAYOUT_LEASE_GRACE_MS;
+  const retentionMs = options.retentionMs ?? DOCKVIEW_LAYOUT_RETENTION_MS;
   const perWindowCap = options.perWindowCap ?? DOCKVIEW_MAX_SCOPED_RECORDS_PER_WINDOW;
   const prefix = `${DOCKVIEW_LAYOUT_SCOPED_PREFIX}:`;
   const removed: string[] = [];
@@ -378,11 +376,9 @@ export function pruneScopedLayoutRecords(
     if (separator <= 0) continue;
     const windowId = rest.slice(0, separator);
     const savedAt = savedAtOf(storage, key);
-    if (!live.has(windowId)) {
-      if (now - savedAt > keepRecentMs) {
-        storage.removeItem(key);
-        removed.push(key);
-      }
+    if (savedAt === 0 || now - savedAt > retentionMs) {
+      storage.removeItem(key);
+      removed.push(key);
       continue;
     }
     const list = byWindow.get(windowId) ?? [];
@@ -401,10 +397,9 @@ export function pruneScopedLayoutRecords(
 }
 
 /**
- * Housekeeping pass for this origin: prune layout records of windows that are
- * gone (with a lease grace for a window that is starting) and cap each live
- * window's context records. The legacy global record is never touched, so a
- * rollback still finds it.
+ * Housekeeping pass for this origin. Recovery-first: a layout of a window that
+ * is not running is kept until the retention expires. The legacy global record
+ * is never touched, so a rollback still finds it.
  */
 export function pruneStaleWindowLayoutRecords(
   now: number = Date.now(),
@@ -412,9 +407,5 @@ export function pruneStaleWindowLayoutRecords(
 ): string[] {
   const target = storage ?? defaultStorage();
   if (!target) return [];
-  return pruneScopedLayoutRecords(
-    target,
-    liveWindowIds(readWindowSlots(), now, originWindowId),
-    now,
-  );
+  return pruneScopedLayoutRecords(target, now);
 }

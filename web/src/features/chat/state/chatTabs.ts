@@ -278,6 +278,9 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
     // Navigate only when confirmed successful AND resulting snapshot no longer contains the conversation.
     const stillMember = result.snapshot.sharedTabs.some((t) => t.ref === conversationId);
     if (stillMember) return;
+    // The conversation is gone: any draft host aliased to it is finished too
+    // (this path is used by the legacy strip, which never touches drafts).
+    useContextTabsStore.getState().discardDraftsForConversations([conversationId]);
     if (wasActive) {
       // Local close behavior: select right neighbor (or last), else fresh local draft.
       const remaining = result.snapshot.sharedTabs;
@@ -325,6 +328,13 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
       return;
     }
     const shared = result.snapshot.sharedTabs;
+    // Batch close removed these; their aliased draft hosts are finished too.
+    const remaining = new Set(shared.map((tab) => tab.ref));
+    useContextTabsStore
+      .getState()
+      .discardDraftsForConversations(
+        sharedBefore.map((tab) => tab.ref).filter((ref) => !remaining.has(ref)),
+      );
     const active = get().localActiveKey;
     const parsed = active ? parseTabKey(active) : null;
     const activeRef = parsed?.ref;
