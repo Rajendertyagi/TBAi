@@ -91,6 +91,13 @@ export interface DockviewControllerDeps {
   openTabKeys: readonly string[];
   onPanelClose?: (tabKey: string) => void;
   onActivePanelChange?: (tabKey: string | undefined, origin: DockviewOrigin) => void;
+  /**
+   * Live canonicalization of a tab key to its mounted panel id. The draft alias
+   * changes after materialization without a React value change, so the mapping
+   * is applied at the point of use (reconcile/guard) instead of being frozen
+   * into the pushed key array. Defaults to identity.
+   */
+  mapPanelKey?: (key: string) => string;
   /** Persist a serialized layout (debounced by the controller). */
   persist: (layout: SerializedDockview) => void;
   /** Return a saved layout to restore, or null for a safe default. */
@@ -115,15 +122,13 @@ const PERSIST_REASONS = [
 ] as const;
 
 /**
- * Canonical panel keys are the valid tab keys as-is. Drafts (`chat:new`) are
- * included: in Phase E the single draft panel hosts `DraftChatHost`, which owns
- * first-send materialization. The panel id stays stable across materialization
- * (Dockview ids are immutable); `DockviewWorkspace` maps the materialized key
- * back to `chat:new` so the live runtime is never disposed mid-send.
+ * Canonical panel keys are the valid tab keys as-is, after live mapping through
+ * the caller's `mapPanelKey` (the draft alias in the production adapter).
+ * Drafts (`chat:new`) are included: the draft panel hosts `DraftChatHost`,
+ * which owns first-send materialization. The panel id stays stable across
+ * materialization (Dockview ids are immutable); the alias maps the materialized
+ * key back to `chat:new` so the live runtime is never disposed mid-send.
  */
-function canonicalPanelKeys(tabKeys: readonly string[]): string[] {
-  return desiredPanelKeys(tabKeys);
-}
 
 /** Drive the Dockview event state machine independently of React. */
 export class DockviewController {
@@ -151,12 +156,17 @@ export class DockviewController {
   constructor(deps: DockviewControllerDeps) {
     this.deps = deps;
     this.api = deps.api;
-    this.openTabKeys = canonicalPanelKeys(deps.openTabKeys);
+    this.openTabKeys = [...deps.openTabKeys];
     this.microtask = deps.scheduleMicrotask ?? ((fn) => queueMicrotask(fn));
     this.setTimeoutFn = deps.setTimeoutFn ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimeoutFn =
       deps.clearTimeoutFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.debounceMs = deps.debounceMs ?? 250;
+  }
+
+  /** Canonical panel keys for the current tab set, mapped live. */
+  private desiredKeys(): string[] {
+    return desiredPanelKeys(this.openTabKeys.map((key) => this.deps.mapPanelKey?.(key) ?? key));
   }
 
   /** Subscribe to Dockview events and restore (or build) the initial layout. */
@@ -188,7 +198,7 @@ export class DockviewController {
       // here too in case the event is not emitted by a given version/implementation.
       this.microtask(() => this.clearRestoreGuardAndSettle());
     } else {
-      for (const tabKey of this.openTabKeys) {
+      for (const tabKey of this.desiredKeys()) {
         if (!this.api.getPanel(tabKey)) this.addPanelForTabKey(tabKey);
       }
       this.restoreGuard = false;
@@ -198,7 +208,7 @@ export class DockviewController {
 
   /** Update canonical open tab keys (called when chatTabs changes). */
   setOpenTabKeys(tabKeys: readonly string[]): void {
-    this.openTabKeys = canonicalPanelKeys(tabKeys);
+    this.openTabKeys = [...tabKeys];
     const desired = new Set(this.openTabKeys);
     for (const id of [...this.closedByUser]) {
       if (!desired.has(id)) this.closedByUser.delete(id);
@@ -228,9 +238,19 @@ export class DockviewController {
    * Phase E route/focus controller to converge `localActiveKey` with Dockview.
    * The panel id is already canonical (draft aliasing is resolved by the
    * caller), so no identity translation happens here.
+   *
+   * Opening is confined to this host's canonical set: with one Dockview per
+   * workspace context, focusing a chat that belongs to ANOTHER context must
+   * not mint a second host here. The context switch (and its handle-ready
+   * refocus) is what makes the right host address it.
    */
   focusOrOpen(panelId: string): void {
     if (this.disposed || !parseTabKey(panelId)) return;
+    if (!this.desiredKeys().includes(panelId)) {
+      const panel = this.api.getPanel(panelId);
+      if (panel) this.api.setActivePanelById(panelId);
+      return;
+    }
     if (!this.api.getPanel(panelId)) this.addPanelForTabKey(panelId);
     const panel = this.api.getPanel(panelId);
     if (panel) this.api.setActivePanelById(panelId);
@@ -280,7 +300,8 @@ export class DockviewController {
   private reconcilePanels(): void {
     if (this.restoreGuard) return;
     const current = this.api.panels.map((panel) => panel.id);
-    const { toAdd, toRemove } = diffPanelKeys(current, this.openTabKeys);
+    const desired = this.desiredKeys();
+    const { toAdd, toRemove } = diffPanelKeys(current, desired);
 
     for (const id of toRemove) {
       if (this.confirmedRelocations.has(id)) continue;
@@ -290,6 +311,28 @@ export class DockviewController {
       if (this.closedByUser.has(id)) continue;
       if (this.api.getPanel(id)) continue;
       this.addPanelForTabKey(id);
+    }
+    this.removeAliasedDuplicates();
+  }
+
+  /**
+   * One host per canonical conversation: when the live mapping says panel `id`
+   * is the same conversation as an already-mounted `mapped` panel, the extra
+   * one is a duplicate runtime and is removed.
+   *
+   * This is the convergence backstop for ordering races - a key array pushed
+   * before the draft alias bound it can mount the canonical panel beside the
+   * aliased draft panel. Mapping at the point of use prevents new duplicates;
+   * this sweep removes one that already slipped in.
+   */
+  private removeAliasedDuplicates(): void {
+    const map = this.deps.mapPanelKey;
+    if (!map) return;
+    for (const panel of [...this.api.panels]) {
+      const mapped = map(panel.id);
+      if (mapped === panel.id) continue;
+      if (!this.api.getPanel(mapped)) continue;
+      this.api.removePanelById(panel.id);
     }
   }
 
@@ -309,7 +352,7 @@ export class DockviewController {
       // semantics here would redundantly close/requestSharedClose an already
       // closed conversation (plan §5b "Conversation closed elsewhere"). Clear
       // the suspicion only; the canonical store is already authoritative.
-      if (!this.openTabKeys.includes(id)) continue;
+      if (!this.desiredKeys().includes(id)) continue;
 
       this.closedByUser.add(id);
       this.deps.onPanelClose?.(id);

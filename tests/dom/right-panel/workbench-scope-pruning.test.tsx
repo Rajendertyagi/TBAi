@@ -65,13 +65,24 @@ afterEach(() => {
 
 describe("workbench project scope pruning", () => {
   it("keeps closed and temporarily-unavailable projects, prunes only confirmed deletion", async () => {
-    // Longest retry chain for the 500 folder is 400 + 1000 + 2500 ms.
+    // Longest retry chain for the 500 folder is 400 + 1000 + 2500 ms. A scope
+    // created WHILE the sweep runs must survive: pruning is targeted per
+    // confirmed id, never a snapshot of the ids known at sweep start.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 4500));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    act(() =>
+      useRightPanelStore.setState((current) => ({
+        scopes: { ...current.scopes, "project:new": bucket() },
+      })),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 4000));
     });
     const state = useRightPanelStore.getState();
     expect(state.scopes["project:closed"]).toBeDefined();
     expect(state.scopes["project:flaky"]).toBeDefined();
+    expect(state.scopes["project:new"]).toBeDefined();
     expect(state.scopes["project:deleted"]).toBeUndefined();
     // The pin on the closed project survives.
     expect(state.pinnedScopeRef).toEqual({ kind: "project", folderId: "closed" });

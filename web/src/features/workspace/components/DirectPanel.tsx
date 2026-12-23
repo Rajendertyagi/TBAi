@@ -9,6 +9,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { NEW_DRAFT_TAB_ID } from "../../chat/state/chatTabs";
 import { parsePanelParams, type PanelParams } from "../dockviewParams";
 import { useDisposeWorkspacePanelOnUnmount } from "../state/workspaceActivation";
+import { useWorkspaceContextKey } from "../state/workspaceContextProvider";
 import { DirectChatHost } from "./DirectChatHost";
 import { DraftChatHost } from "./DraftChatHost";
 import { usePanelVisibility } from "./usePanelVisibility";
@@ -48,11 +49,17 @@ function BoundDirectPanel({
   isDraft: boolean;
   visible: boolean;
 }) {
-  const owned = usePanelMountClaim(tabKey);
+  const contextKey = useWorkspaceContextKey();
+  const owned = usePanelMountClaim(
+    // Each context owns its own draft instance: the draft is not a shared
+    // conversation, so the claim is scoped by context instead of the common
+    // `chat:new` key (which would let one context's draft starve the others).
+    isDraft ? `draft:${contextKey ?? "chats"}` : tabKey,
+  );
   // Genuine removal (including canonical reconciliation, which skips
   // onPanelClose) unmounts this component; hide/move do not. Pass the immutable
   // panel id so a materialized draft disposes its canonical `chat:<id>` state.
-  useDisposeWorkspacePanelOnUnmount(panelId);
+  useDisposeWorkspacePanelOnUnmount(panelId, contextKey ?? undefined);
   return (
     <div
       className="flex h-full min-h-0 w-full flex-col overflow-hidden"

@@ -26,8 +26,15 @@ const { useConversationTab } = await import("@web/features/chat/state/useConvers
 const { useWelcomeEngineStore } = await import("@web/features/chat/state/welcomeEngine.ts");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
+const { resetContextTabsForTests } = await import(
+  "@web/features/workspace/state/contextTabsStore.ts"
+);
 
 function resetStores() {
+  // Draft pick state is per workspace context now; a record left by another
+  // case would be restored into the shared picker and make this file
+  // order-dependent.
+  resetContextTabsForTests();
   useWelcomeEngineStore.setState({
     engine: "direct",
     agent: "",

@@ -3,7 +3,6 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { ChevronRight, MoreVertical, Plus } from "lucide-react";
 import { isPlainEnter } from "@/lib/ime";
-import { ROUTES } from "@/config/navigation";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -46,7 +45,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { sidebarConfig } from "@/config/sidebar";
 import { useFoldersStore } from "@/features/folders/state/foldersStore";
-import { useWelcomeScopeStore } from "@/features/chat/state/welcomeScope";
+import { openDraftInContext } from "@/features/workspace/state/openDraftInContext";
+import { projectContext } from "@/features/workspace/state/workspaceContext";
 import type { Folder } from "@/types";
 import { FolderTile } from "./FolderTile";
 import { buildFolderMenuEntries } from "../lib/menu-actions";
@@ -102,14 +102,13 @@ export function FolderHeader({
   const label = folder.alias || folder.name;
   const count = folder.conversationCount ?? 0;
 
-  // New folder chat goes through the unified draft: the folder is preset as
-  // the draft scope and the user picks the engine (Direct/Code) in the one
-  // creation surface, so folder flows can mint either engine. No direct
-  // creation here — a second creation path is how folder chats got locked to
-  // Direct.
+  // New folder chat goes through the unified draft: the project context is
+  // selected first and the draft is created THERE (per-context ownership), and
+  // the user picks the engine (Direct/Code) in the one creation surface. No
+  // direct creation here - a second creation path is how folder chats got
+  // locked to Direct.
   const handleNewConversation = useCallback(() => {
-    useWelcomeScopeStore.getState().setScope({ mode: "project", folderId: folder.id });
-    navigate(ROUTES.CHAT_NEW);
+    openDraftInContext(projectContext(folder.id), navigate);
   }, [folder.id, navigate]);
 
   const handleOpenAlias = useCallback(() => {

@@ -267,20 +267,13 @@ export function useWorkbenchScopePruning(): void {
 /**
  * Confirm-only project sweep.
  *
- * `pruneProjectScopes` takes the CONFIRMED-EXISTING set and drops every stored
- * project scope outside it, so each probe's verdict is accumulated and the call
- * is made with every id except confirmed-gone ones: a pending or unknown probe
- * keeps its scope. A closed folder answers 2xx and is kept.
+ * Each id is pruned INDIVIDUALLY on its own confirmed 404 (`pruneProjectScope`).
+ * A snapshot call with the confirmed-existing set would also delete a scope
+ * created after the sweep started, which is not a deletion.
  */
 function sweepProjectScopes(ids: readonly string[]): () => void {
   let cancelled = false;
-  const verdicts = new Map<string, ProbeVerdict>();
   const retryTimers = new Set<ReturnType<typeof setTimeout>>();
-
-  const settle = (): void => {
-    const keep = ids.filter((id) => verdicts.get(id) !== "gone");
-    useRightPanelStore.getState().pruneProjectScopes(keep);
-  };
 
   const attempt = (id: string, retryIndex: number): void => {
     void probeFolderExistence(id).then((verdict) => {
@@ -296,8 +289,7 @@ function sweepProjectScopes(ids: readonly string[]): () => void {
         }
         return;
       }
-      verdicts.set(id, verdict);
-      settle();
+      if (verdict === "gone") useRightPanelStore.getState().pruneProjectScope(id);
     });
   };
 

@@ -41,8 +41,16 @@ const activationGenerations = new Map<string, number>();
  * draft's id stays `chat:new` while its canonical key is `chat:<id>`). Written
  * on activation, consumed once on genuine disposal. Independent of the draft
  * alias so it survives `alias.clear()` before a fresh-draft replacement.
+ *
+ * Keyed by HOST (`scope|panelId`): every workspace context has its own
+ * Dockview instance and therefore its own `chat:new` panel, so the immutable
+ * panel id alone is not unique in the window.
  */
 const panelCanonicalKeys = new Map<string, string>();
+
+function hostKey(panelId: string, hostId?: string): string {
+  return hostId ? `${hostId}|${panelId}` : panelId;
+}
 const listeners = new Set<() => void>();
 
 function emitChange(): void {
@@ -93,11 +101,15 @@ export function disposeWorkspacePanel(tabKey: string): void {
  * have `panelId === canonicalKey` and the draft itself is never activatable.
  * Idempotent and safe to call from every activation path.
  */
-export function registerPanelCanonicalKey(panelId: string, canonicalKey: string): void {
+export function registerPanelCanonicalKey(
+  panelId: string,
+  canonicalKey: string,
+  hostId?: string,
+): void {
   if (panelId.length === 0) return;
   if (panelId === canonicalKey) return;
   if (!isActivatableKey(canonicalKey)) return;
-  panelCanonicalKeys.set(panelId, canonicalKey);
+  panelCanonicalKeys.set(hostKey(panelId, hostId), canonicalKey);
 }
 
 /**
@@ -108,9 +120,10 @@ export function registerPanelCanonicalKey(panelId: string, canonicalKey: string)
  * already cleared (fresh-draft `replacePanel`). Falls back to the raw id for
  * ordinary panels. The mapping is consumed once, on disposal.
  */
-export function disposeWorkspacePanelById(panelId: string): void {
-  const canonicalKey = panelCanonicalKeys.get(panelId) ?? panelId;
-  panelCanonicalKeys.delete(panelId);
+export function disposeWorkspacePanelById(panelId: string, hostId?: string): void {
+  const key = hostKey(panelId, hostId);
+  const canonicalKey = panelCanonicalKeys.get(key) ?? panelId;
+  panelCanonicalKeys.delete(key);
   disposeWorkspacePanel(canonicalKey);
 }
 
@@ -149,12 +162,12 @@ export function useWorkspaceActivationGeneration(tabKey: string): number {
  * components pass their immutable Dockview panel id; the resolver maps a
  * materialized draft's `chat:new` back to its canonical `chat:<id>`.
  */
-export function useDisposeWorkspacePanelOnUnmount(panelId: string): void {
+export function useDisposeWorkspacePanelOnUnmount(panelId: string, hostId?: string): void {
   useEffect(() => {
     return () => {
-      disposeWorkspacePanelById(panelId);
+      disposeWorkspacePanelById(panelId, hostId);
     };
-  }, [panelId]);
+  }, [panelId, hostId]);
 }
 
 /** Reset all activation state (tests only). */

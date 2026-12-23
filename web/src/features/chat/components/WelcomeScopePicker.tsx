@@ -5,6 +5,13 @@ import { Check, ChevronDown, Folder, MessageSquare } from "lucide-react";
 import { welcomeConfig } from "@/config/welcome";
 import { useWelcomeScopeStore } from "@/features/chat/state/welcomeScope";
 import { useFoldersStore } from "@/features/folders/state/foldersStore";
+import { useWorkspaceContextKey } from "@/features/workspace/state/workspaceContextProvider";
+import {
+  scopeForContext,
+  CHATS_CONTEXT,
+  projectContext,
+} from "@/features/workspace/state/workspaceContext";
+import { openDraftInContext } from "@/features/workspace/state/openDraftInContext";
 import { cn } from "@/lib/utils";
 import { ROUTES } from "@/config/navigation";
 import { Button } from "@/components/ui/button";
@@ -27,9 +34,23 @@ import { Input } from "@/components/ui/input";
 export function WelcomeScopePicker({ editable = true }: { editable?: boolean }) {
   const copy = welcomeConfig.copy;
   const navigate = useNavigate();
-  const scope = useWelcomeScopeStore((s) => s.scope);
+  const welcomeScope = useWelcomeScopeStore((s) => s.scope);
   const setScope = useWelcomeScopeStore((s) => s.setScope);
   const validate = useWelcomeScopeStore((s) => s.validateAgainstFolderIds);
+  // Inside a workspace context the draft's scope IS that context: the picker
+  // displays it and a selection switches contexts (never retargets the draft).
+  const workspaceContext = useWorkspaceContextKey();
+  const scope = workspaceContext ? scopeForContext(workspaceContext) : welcomeScope;
+  const selectScope = (next: { mode: "simple" | "project"; folderId: string | null }) => {
+    if (workspaceContext) {
+      openDraftInContext(
+        next.mode === "project" && next.folderId ? projectContext(next.folderId) : CHATS_CONTEXT,
+        navigate,
+      );
+      return;
+    }
+    setScope(next);
+  };
   const folders = useFoldersStore((s) => s.folders);
   const foldersLoaded = useFoldersStore((s) => s.foldersLoaded);
   const ensureFoldersLoaded = useFoldersStore((s) => s.ensureFoldersLoaded);
@@ -149,7 +170,7 @@ export function WelcomeScopePicker({ editable = true }: { editable?: boolean }) 
                   <DropdownMenuItem
                     key={f.id}
                     onSelect={() => {
-                      setScope({ mode: "project", folderId: f.id });
+                      selectScope({ mode: "project", folderId: f.id });
                       setOpen(false);
                     }}
                     className={cn(active && "bg-accent text-accent-foreground")}
@@ -174,7 +195,7 @@ export function WelcomeScopePicker({ editable = true }: { editable?: boolean }) 
             <div className="p-1">
               <DropdownMenuItem
                 onSelect={() => {
-                  setScope({ mode: "simple", folderId: null });
+                  selectScope({ mode: "simple", folderId: null });
                   setOpen(false);
                 }}
                 className={cn(isChatMode && "bg-accent text-accent-foreground")}

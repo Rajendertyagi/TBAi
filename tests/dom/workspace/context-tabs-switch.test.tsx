@@ -1,0 +1,261 @@
+/**
+ * Active-project-close / Chats selection regression.
+ *
+ * The strip must SWITCH the workspace context even while conversation metadata
+ * is pending or unknown. The bug: dismissing the active project (or clicking
+ * Chats) nulled the selected context, then the Chats resolution returned early
+ * on a pending probe - leaving the window on a project conversation with a
+ * Chats-selected strip and no actual switch.
+ *
+ * Real `ContextTabs` container inside a MemoryRouter; conversation probes are
+ * answered by a fetch stub (one confirmed project chat, one unknown remembered
+ * standalone).
+ */
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+const { MemoryRouter, useLocation } = await import("react-router");
+const { ContextTabs } = await import("@web/features/workspace/components/ContextTabs.tsx");
+const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
+const { useContextTabsStore, resetContextTabsForTests } = await import(
+  "@web/features/workspace/state/contextTabsStore.ts"
+);
+const { invalidateConversationMeta } = await import("@web/features/chat/state/conversationMeta.ts");
+const { useFoldersStore } = await import("@web/features/folders/state/foldersStore.ts");
+const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
+
+const ALPHA_CHAT = "alpha-chat";
+const REMEMBERED = "remembered-standalone";
+
+const FOLDER = {
+  id: "alpha",
+  name: "Alpha",
+  alias: null,
+  path: "D:/Temp/alpha",
+  color: "#ef4444",
+  isOpen: true,
+  sortOrder: 0,
+  kind: "regular" as const,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const realFetch = globalThis.fetch;
+let container: HTMLElement | null = null;
+let root: Root | null = null;
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="path" data-path={location.pathname} />;
+}
+
+function mount(): void {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  act(() => {
+    root = createRoot(container!);
+    root.render(
+      <MemoryRouter initialEntries={[`/chat/${ALPHA_CHAT}`]}>
+        <ContextTabs />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+  });
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function path(): string | null {
+  return (
+    container?.querySelector<HTMLElement>('[data-testid="path"]')?.getAttribute("data-path") ?? null
+  );
+}
+
+function tabSelected(label: string): string | null {
+  const tabs = [...(container?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
+  return (
+    tabs.find((tab) => tab.textContent?.includes(label))?.getAttribute("aria-selected") ?? null
+  );
+}
+
+function stubConversationProbes(): void {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes(`/api/conversations/${ALPHA_CHAT}`)) {
+      return new Response(
+        JSON.stringify({
+          id: ALPHA_CHAT,
+          title: "Alpha chat",
+          status: "regular",
+          engine: "direct",
+          workspaceMode: "project",
+          workspaceFolderId: "alpha",
+          opencodeAgent: null,
+          opencodeModel: null,
+          opencodeVariant: null,
+          opencodeAutoApprove: false,
+          createdAt: "",
+          updatedAt: "",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes(`/api/conversations/${REMEMBERED}`)) {
+      // Existence undetermined: never evicted, never navigated to.
+      return new Response("boom", { status: 500 });
+    }
+    return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+}
+
+beforeEach(() => {
+  invalidateConversationMeta();
+  resetContextTabsForTests();
+  stubConversationProbes();
+  useFoldersStore.setState({ folders: [FOLDER], foldersLoaded: true });
+  usePreferencesStore.setState({
+    hydration: "ready",
+    hydrationError: null,
+    snapshot: {
+      revision: 1,
+      sharedTabs: [
+        { kind: "chat", ref: ALPHA_CHAT },
+        { kind: "chat", ref: REMEMBERED },
+      ],
+      preferences: {
+        appearance: {
+          themeMode: "system",
+          lightTheme: "default",
+          darkTheme: "default",
+          typography: "default",
+        },
+        desktop: {
+          sidebarVisible: true,
+          statusBarVisible: true,
+          chatWidth: "comfortable",
+          sidebarSort: "updated",
+          sectionOrder: [],
+          sectionCollapsed: {},
+          showCompleted: false,
+          spellCheck: true,
+        },
+        welcome: {
+          engine: "direct",
+          quickActionTab: "coding",
+          scopeMode: "simple",
+          folderId: null,
+        },
+        navigation: { selectedFolderId: null, folderExpanded: {} },
+      },
+    },
+  } as never);
+  useChatTabsStore.setState({
+    localActiveKey: `chat:${ALPHA_CHAT}`,
+    hasLocalDraft: false,
+    detachedRefs: {},
+    membershipFailures: {},
+    suppressedDelayedAdds: {},
+  });
+  useContextTabsStore.setState({
+    activeContextId: "project:alpha",
+    lastChatByContext: { chats: REMEMBERED, "project:alpha": ALPHA_CHAT },
+    chatContextById: { [ALPHA_CHAT]: "project:alpha", [REMEMBERED]: "chats" },
+  });
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  if (root) act(() => root!.unmount());
+  root = null;
+  container?.remove();
+  container = null;
+  resetContextTabsForTests();
+});
+
+describe("context strip always switches context", () => {
+  it("clicking Chats with an unresolved remembered standalone starts a standalone draft", async () => {
+    mount();
+    await settle();
+    expect(path()).toBe(`/chat/${ALPHA_CHAT}`);
+
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Chats"))!
+        .click();
+    });
+    await settle();
+
+    // The remembered target is UNKNOWN, so it must not be navigated to; the
+    // context switch still happens through a deterministic standalone draft.
+    expect(path()).toBe("/chat/new");
+    expect(tabSelected("Chats")).toBe("true");
+  });
+
+  it("closing the active project tab leaves the project conversation even when Chats is unresolved", async () => {
+    mount();
+    await settle();
+    expect(path()).toBe(`/chat/${ALPHA_CHAT}`);
+
+    act(() => {
+      container!.querySelector<HTMLElement>('[aria-label="Hide Alpha tab"]')!.click();
+    });
+    await settle();
+
+    expect(path()).toBe("/chat/new");
+    expect(tabSelected("Chats")).toBe("true");
+    // Dismissal is presentation only: the project chat and its folder row stay.
+    expect(useContextTabsStore.getState().dismissedContextIds).toEqual(["project:alpha"]);
+    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:new");
+  });
+
+  it("navigates to the remembered standalone only when its row is confirmed", async () => {
+    // Same setup, but the remembered chat is confirmed standalone.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const id = url.includes(REMEMBERED)
+        ? REMEMBERED
+        : url.includes(ALPHA_CHAT)
+          ? ALPHA_CHAT
+          : null;
+      if (!id) {
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      const project = id === ALPHA_CHAT;
+      return new Response(
+        JSON.stringify({
+          id,
+          title: id,
+          status: "regular",
+          engine: "direct",
+          workspaceMode: project ? "project" : "simple",
+          workspaceFolderId: project ? "alpha" : "hidden-chat-folder",
+          opencodeAgent: null,
+          opencodeModel: null,
+          opencodeVariant: null,
+          opencodeAutoApprove: false,
+          createdAt: "",
+          updatedAt: "",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    invalidateConversationMeta();
+
+    mount();
+    await settle();
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Chats"))!
+        .click();
+    });
+    await settle();
+
+    expect(path()).toBe(`/chat/${REMEMBERED}`);
+    expect(tabSelected("Chats")).toBe("true");
+  });
+});

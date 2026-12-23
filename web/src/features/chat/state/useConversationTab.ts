@@ -16,6 +16,7 @@ import {
   visibleTabs,
 } from "./chatTabs";
 import { useWelcomeEngineStore } from "./welcomeEngine";
+import { resetDraftPickForDisplayedContext } from "../../workspace/state/draftEngineSync";
 import { markValidationRedirect } from "../../workspace/routeFocus";
 
 /**
@@ -198,8 +199,10 @@ export function useConversationTab(
       return;
     }
     consumedFallbackKeyRef.current = null;
-    // Reset welcome engine to defaults for a fresh draft (preserve autoApprove behavior as before).
-    useWelcomeEngineStore.setState({ engine: "direct", agent: "", model: "", variant: "" });
+    // Reset the picker for a fresh draft - except when this context's draft
+    // already owns a pick (per-context draft identity): switching contexts must
+    // not wipe the engine/model the draft was configured with.
+    resetDraftPickForDisplayedContext();
   }, [kind, isDraft, location, location.key, location.pathname, location.state, navigate]);
 
   return { isDraft };

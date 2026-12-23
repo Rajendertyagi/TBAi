@@ -32,9 +32,15 @@ import {
   visibleTabs,
 } from "../../chat/state/chatTabs";
 import type { ConversationProbe } from "../../chat/state/conversationExistence";
-import { getConversationMeta } from "../../chat/state/conversationMeta";
-import { useWelcomeScopeStore } from "../../chat/state/welcomeScope";
 import { useContextTabsStore } from "../state/contextTabsStore";
+import { useOpenChatProbes, type ProbeMap } from "../state/useOpenChatProbes";
+import {
+  CHATS_CONTEXT,
+  contextForConversation,
+  deriveDisplayedContext,
+  folderIdOfContext,
+  projectContext,
+} from "../state/workspaceContext";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -46,7 +52,7 @@ const { copy } = contextTabsConfig;
 
 // ── Pure resolution (unit-tested) ─────────────────────────────────────────
 
-export type ProbeMap = Readonly<Record<string, ConversationProbe | undefined>>;
+export type { ProbeMap };
 
 export interface ResolvedChat {
   id: string;
@@ -265,8 +271,10 @@ export function ContextTabs() {
   const setActiveContext = useContextTabsStore((s) => s.setActiveContext);
   const rememberChat = useContextTabsStore((s) => s.rememberChat);
   const dismissedContextIds = useContextTabsStore((s) => s.dismissedContextIds);
+  const lastChatByContext = useContextTabsStore((s) => s.lastChatByContext);
   const dismissContext = useContextTabsStore((s) => s.dismissContext);
   const reopenContext = useContextTabsStore((s) => s.reopenContext);
+  const openContext = useContextTabsStore((s) => s.openContext);
 
   const loadFolders = () => {
     ensureFoldersLoaded()
@@ -286,59 +294,55 @@ export function ContextTabs() {
     [localActiveKey, hasLocalDraft, detachedRefs, sharedTabs],
   );
   const openRefs = useMemo(
-    () =>
-      openTabs
-        .filter((tab) => tab.kind === "chat" && tab.ref !== NEW_DRAFT_TAB_ID)
-        .map((tab) => tab.ref),
+    () => openTabs.filter((tab) => tab.ref !== NEW_DRAFT_TAB_ID).map((tab) => tab.ref),
     [openTabs],
   );
-  const openRefKey = openRefs.join("\n");
 
   // Metadata for exactly the open refs (bounded cache, in-flight dedupe).
-  const [probes, setProbes] = useState<Record<string, ConversationProbe>>({});
-  useEffect(() => {
-    let cancelled = false;
-    for (const ref of openRefKey ? openRefKey.split("\n") : []) {
-      void getConversationMeta(ref).then((probe) => {
-        if (cancelled) return;
-        setProbes((previous) => ({ ...previous, [ref]: probe }));
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [openRefKey]);
+  const probes = useOpenChatProbes(openRefs);
 
   const activeRef = useMemo(() => {
     const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
     return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   }, [localActiveKey]);
   const activeProbe = activeRef ? probes[activeRef] : undefined;
-  // Undefined = not settled yet (keep the remembered selection). The
-  // discriminator is workspaceMode, never folder-id nullability: a simple chat
-  // also carries a hidden per-chat folder id.
-  const derivedContextId =
-    activeProbe?.status === "exists"
-      ? activeProbe.data.workspaceMode === "project"
-        ? (activeProbe.data.workspaceFolderId ?? null)
-        : null
-      : undefined;
-  const displayedContextId = derivedContextId !== undefined ? derivedContextId : activeContextId;
+  // The discriminator is workspaceMode, never folder-id nullability: a simple
+  // chat also carries a hidden per-chat folder id. Unsettled metadata keeps the
+  // remembered selection instead of claiming a context.
+  const displayedContextId = deriveDisplayedContext(activeProbe, activeContextId);
+  // A window-local dismissal is presentation only: the context keeps its chats,
+  // but the strip shows Chats instead of a phantom selected project tab.
+  const effectiveContextId = dismissedContextIds.includes(displayedContextId)
+    ? CHATS_CONTEXT
+    : displayedContextId;
 
   useEffect(() => {
-    if (activeRef && derivedContextId !== undefined) rememberChat(derivedContextId, activeRef);
-  }, [activeRef, derivedContextId, rememberChat]);
+    if (activeRef && activeProbe?.status === "exists") {
+      rememberChat(displayedContextId, activeRef);
+    }
+  }, [activeRef, activeProbe, displayedContextId, rememberChat]);
+
+  // Opening a chat of a dismissed project (history, sidebar, deep link) is an
+  // explicit reopen: the top tab comes back instead of the strip showing a
+  // phantom Chats selection while a project conversation is active.
+  useEffect(() => {
+    if (activeProbe?.status === "exists" && dismissedContextIds.includes(displayedContextId)) {
+      reopenContext(displayedContextId);
+    }
+  }, [activeProbe, displayedContextId, dismissedContextIds, reopenContext]);
 
   const projectFolders = useMemo(
     () => folders.filter((folder) => folder.kind !== "chat"),
     [folders],
   );
   const dismissed = useMemo(
-    () => projectFolders.filter((folder) => dismissedContextIds.includes(folder.id)),
+    () =>
+      projectFolders.filter((folder) => dismissedContextIds.includes(projectContext(folder.id))),
     [projectFolders, dismissedContextIds],
   );
   const visible = useMemo(
-    () => projectFolders.filter((folder) => !dismissedContextIds.includes(folder.id)),
+    () =>
+      projectFolders.filter((folder) => !dismissedContextIds.includes(projectContext(folder.id))),
     [projectFolders, dismissedContextIds],
   );
   const toProject = (folder: {
@@ -350,41 +354,116 @@ export function ContextTabs() {
     label: folder.alias || folder.name,
   });
 
-  const selectProject = (folderId: string) => {
-    setActiveContext(folderId);
-    const target = resolveProjectTarget(folderId, openRefs, probes);
-    if (target.status === "pending") return;
-    if (target.chat) {
-      navigate(threadUrl(target.chat.id, target.chat.engine));
-      return;
-    }
-    // No open chat: start a project-scoped draft through the existing flow.
-    useWelcomeScopeStore.getState().setScope({ mode: "project", folderId });
+  /**
+   * Select a real chat and navigate to it. The local selection is written
+   * BEFORE the route changes: otherwise the still-active previous conversation
+   * would derive the previous context during the navigation gap and undo the
+   * click (the strip would show the old context on the new route).
+   */
+  const activateChat = (chat: { id: string; engine?: "direct" | "opencode" }) => {
+    if (chat.engine === "opencode") useChatTabsStore.getState().presentAgent(chat.id);
+    else useChatTabsStore.getState().presentChat(chat.id);
+    navigate(threadUrl(chat.id, chat.engine));
+  };
+
+  /** Select the displayed context's draft (creating it there) and navigate. */
+  const activateDraft = () => {
+    useChatTabsStore.getState().openNewDraft();
     navigate(ROUTES.CHAT_NEW);
   };
 
-  const selectChats = () => {
-    setActiveContext(null);
+  /**
+   * Leave the current conversation for the Chats context.
+   *
+   * ALWAYS switches: the remembered standalone chat (or the active standalone
+   * chat) is selected only when its row is CONFIRMED standalone; otherwise a
+   * standalone draft is started. A pending/unknown metadata probe never leaves
+   * the window on a project conversation with no selected context - that was
+   * the hole on the active-project-close path.
+   */
+  const switchToChats = () => {
+    setActiveContext(CHATS_CONTEXT);
+    // The remembered standalone comes FIRST: it is where the user last was in
+    // the Chats context. Only a CONFIRMED row is navigated to.
+    const remembered = lastChatByContext[CHATS_CONTEXT];
+    if (remembered && openRefs.includes(remembered)) {
+      const probe = probes[remembered];
+      if (probe?.status === "exists" && probe.data.workspaceMode !== "project") {
+        activateChat({ id: remembered, engine: probe.data.engine });
+        return;
+      }
+    }
     const target = resolveChatsTarget(activeRef, openRefs, probes);
-    if (target.status === "pending") return;
-    if (target.chat) {
-      navigate(threadUrl(target.chat.id, target.chat.engine));
+    if (target.status === "resolved" && target.chat) {
+      activateChat(target.chat);
       return;
     }
-    useWelcomeScopeStore.getState().setScope({ mode: "simple", folderId: null });
-    navigate(ROUTES.CHAT_NEW);
+    activateDraft();
+  };
+
+  const selectProject = (folderId: string) => {
+    const contextKey = projectContext(folderId);
+    openContext(contextKey);
+    // Restore the remembered chat only if it is still open and still belongs.
+    const remembered = lastChatByContext[contextKey];
+    if (remembered && openRefs.includes(remembered)) {
+      const probe = probes[remembered];
+      if (
+        probe?.status === "exists" &&
+        probe.data.workspaceMode === "project" &&
+        probe.data.workspaceFolderId === folderId
+      ) {
+        setActiveContext(contextKey);
+        activateChat({ id: remembered, engine: probe.data.engine });
+        return;
+      }
+    }
+    const target = resolveProjectTarget(folderId, openRefs, probes);
+    // Pending/unknown: do not claim the context or navigate.
+    if (target.status === "pending") return;
+    setActiveContext(contextKey);
+    if (target.chat) {
+      activateChat(target.chat);
+      return;
+    }
+    // No open chat: start this project's draft (context-local ownership; the
+    // selection is window-local and never written to shared preferences).
+    activateDraft();
+  };
+
+  const selectChats = () => {
+    openContext(CHATS_CONTEXT);
+    switchToChats();
+  };
+
+  /**
+   * Closing the ACTIVE project tab must switch the workspace context, not only
+   * the strip's highlight. The project's chats stay open (parked) in their own
+   * context layout; the window moves to the Chats context - a confirmed
+   * standalone chat when one is known, else a standalone draft.
+   */
+  const closeProject = (folderId: string) => {
+    const contextKey = projectContext(folderId);
+    // The tab can be dismissed while the project conversation is active even
+    // when the strip already shows Chats (dismissed fallback), so ownership is
+    // decided from the active chat's own row, not only the strip highlight.
+    const activeChatContext =
+      activeProbe?.status === "exists" ? contextForConversation(activeProbe.data) : undefined;
+    const wasDisplayed = displayedContextId === contextKey || activeChatContext === contextKey;
+    dismissContext(contextKey);
+    if (wasDisplayed) switchToChats();
   };
 
   return (
     <ContextTabsView
       projects={foldersLoaded ? visible.map(toProject) : []}
       dismissedProjects={foldersLoaded ? dismissed.map(toProject) : []}
-      selectedFolderId={displayedContextId}
+      selectedFolderId={effectiveContextId ? folderIdOfContext(effectiveContextId) : null}
       folderError={folderError}
       onSelectProject={selectProject}
       onSelectChats={selectChats}
-      onCloseProject={dismissContext}
-      onReopenProject={reopenContext}
+      onCloseProject={closeProject}
+      onReopenProject={(folderId) => reopenContext(projectContext(folderId))}
       onRetryFolders={loadFolders}
     />
   );

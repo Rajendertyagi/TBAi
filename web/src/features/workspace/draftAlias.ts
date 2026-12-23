@@ -26,6 +26,13 @@ export interface DraftAlias {
   panelIdFor(key: string): string;
   /** Map a panel id back to its canonical tab key. */
   canonicalKeyFor(panelId: string): string;
+  /**
+   * Adopt (or drop) the materialized conversation from the owning draft record.
+   * This is authoritative over `observeActiveKey`: a parked context whose
+   * draft materialized while it was not displayed still maps the conversation
+   * to its `chat:new` panel, and a reset draft drops the mapping.
+   */
+  bindMaterialized(key: string | null): void;
   /** Drop the alias (genuine close or fresh-draft replacement). */
   clear(): void;
 }
@@ -55,6 +62,17 @@ export function createDraftAlias(): DraftAlias {
     },
     canonicalKeyFor(panelId) {
       return panelId === DRAFT_PANEL_ID && materialized ? materialized : panelId;
+    },
+    bindMaterialized(key) {
+      if (key) {
+        materialized = key;
+        return;
+      }
+      if (!materialized) return;
+      // The draft identity was reset/closed. Clear `previous` too so a stale
+      // active-key transition cannot resurrect the old mapping.
+      materialized = undefined;
+      previous = undefined;
     },
     clear() {
       materialized = undefined;

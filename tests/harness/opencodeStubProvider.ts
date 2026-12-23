@@ -124,6 +124,23 @@ export interface StubProviderOptions {
    * recovery re-submission) answer normally, so recovery can be observed.
    */
   readonly holdFirstRequest?: boolean;
+  /**
+   * Split the text reply into SSE deltas of about this many characters.
+   *
+   * 0 (default) keeps the historical single-delta reply, so existing tests see
+   * exactly the bytes they saw before. A positive size makes the reply
+   * observably incremental, which is what a mid-stream test needs.
+   */
+  readonly chunkChars?: number;
+  /** Pause between text deltas, in ms. 0 emits them back-to-back. */
+  readonly chunkDelayMs?: number;
+  /**
+   * After this many text deltas, keep the response OPEN until
+   * {@link StubProvider.release} is called (or the control endpoint
+   * `POST /__e2e/release`). This is the barrier a test uses to switch context
+   * while the model turn is genuinely mid-stream.
+   */
+  readonly holdAfterChunk?: number;
 }
 
 /**
@@ -157,7 +174,7 @@ export interface StubProvider {
   readonly toolResultRequests: readonly StubRequest[];
   /** Every request answered with a provider error, in order. */
   readonly errorResponses: readonly StubErrorResponse[];
-  /** Release a held first request (see `holdFirstRequest`). Safe to call more than once. */
+  /** Release a held first request and the mid-stream chunk barrier. Safe to call more than once. */
   release(): void;
   /** Stop the server. Safe to call more than once. */
   stop(): void;
@@ -238,6 +255,32 @@ function sseFrame(payload: unknown): string {
 }
 
 const DONE_FRAME = "data: [DONE]\n\n";
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Split a reply into deltas of about `size` characters, snapping to whitespace.
+ *
+ * `size <= 0` returns the whole text as one piece: the historical single-delta
+ * behaviour every existing test depends on. Exported so the splitting contract
+ * is testable without a server.
+ */
+export function splitReply(text: string, size: number): string[] {
+  if (size <= 0) return [text];
+  if (text.length <= size) return [text];
+  const pieces: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    let end = Math.min(cursor + size, text.length);
+    if (end < text.length) {
+      const space = text.indexOf(" ", end);
+      if (space !== -1 && space - cursor < size * 2) end = space + 1;
+    }
+    pieces.push(text.slice(cursor, end));
+    cursor = end;
+  }
+  return pieces;
+}
 
 /** One streamed assistant chunk. */
 function textChunk(model: string, content: string): string {
@@ -345,9 +388,24 @@ export async function startStubProvider(options: StubProviderOptions = {}): Prom
         holdResolve = resolve;
       })
     : null;
+  /**
+   * Mid-stream barrier: after `holdAfterChunk` text deltas the response stays
+   * open until released. Separate from the first-request hold on purpose - a
+   * later request (title generation) must not release a stream the test is
+   * still preparing to switch away from.
+   */
+  let chunkResolve: (() => void) | null = null;
+  const chunkBarrier = new Promise<void>((resolve) => {
+    chunkResolve = resolve;
+  });
+  const releaseChunks = (): void => {
+    chunkResolve?.();
+    chunkResolve = null;
+  };
   const release = (): void => {
     holdResolve?.();
     holdResolve = null;
+    releaseChunks();
   };
 
   /** Monotonic request counter. Named so the call site reads as a call, not an assignment. */
@@ -359,8 +417,17 @@ export async function startStubProvider(options: StubProviderOptions = {}): Prom
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
+    // A chunked reply with a mid-stream barrier keeps the response open on
+    // purpose; the default 10 s idle timeout would cut the stream.
+    idleTimeout: 120,
     async fetch(request) {
       const url = new URL(request.url);
+      // Control plane for mid-stream tests: release the chunk barrier (and any
+      // held first request) from the spec without reaching into this process.
+      if (url.pathname === "/__e2e/release") {
+        release();
+        return new Response("released");
+      }
       // OpenCode's compatible runtime also probes the model list before use.
       if (url.pathname === "/v1/models") {
         return Response.json({ object: "list", data: [{ id: model, object: "model" }] });
@@ -415,21 +482,30 @@ export async function startStubProvider(options: StubProviderOptions = {}): Prom
       const reply = behaviour === "summary" ? buildSummaryReply() : (options.text ?? DEFAULT_TEXT);
       const completionTokens = encode(reply).length;
 
-      const frames: string[] = [];
+      /** One planned SSE step; `holdHere` waits for the mid-stream barrier. */
+      const plan: Array<{ frame: string; holdHere?: boolean }> = [];
       if (behaviour === "tool-call") {
         const call: StubToolCall = {
           id: `call_${record.sequence}`,
           name: "read",
           arguments: { filePath: "README.md" },
         };
-        frames.push(toolCallChunk(model, call.id, call.name, JSON.stringify(call.arguments)));
-        frames.push(finishChunk(model, "tool_calls"));
+        plan.push({
+          frame: toolCallChunk(model, call.id, call.name, JSON.stringify(call.arguments)),
+        });
+        plan.push({ frame: finishChunk(model, "tool_calls") });
       } else {
-        frames.push(textChunk(model, reply));
-        frames.push(finishChunk(model, "stop"));
+        const pieces = splitReply(reply, options.chunkChars ?? 0);
+        pieces.forEach((piece, index) => {
+          plan.push({
+            frame: textChunk(model, piece),
+            holdHere: options.holdAfterChunk !== undefined && index + 1 === options.holdAfterChunk,
+          });
+        });
+        plan.push({ frame: finishChunk(model, "stop") });
       }
-      frames.push(
-        sseFrame({
+      plan.push({
+        frame: sseFrame({
           id: "chatcmpl-tbai-stub",
           object: "chat.completion.chunk",
           created: 0,
@@ -437,16 +513,43 @@ export async function startStubProvider(options: StubProviderOptions = {}): Prom
           choices: [],
           usage: usageBlock(promptTokens, completionTokens),
         }),
-      );
-      frames.push(DONE_FRAME);
+      });
+      plan.push({ frame: DONE_FRAME });
 
-      return new Response(frames.join(""), {
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
+      const headers = {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      };
+      const incremental =
+        (options.chunkChars ?? 0) > 0 ||
+        (options.chunkDelayMs ?? 0) > 0 ||
+        options.holdAfterChunk !== undefined;
+      if (!incremental) {
+        // The historical path: one complete SSE body, byte-identical.
+        return new Response(plan.map((step) => step.frame).join(""), { headers });
+      }
+
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          try {
+            for (const step of plan) {
+              controller.enqueue(encoder.encode(step.frame));
+              if (step.holdHere) await chunkBarrier;
+              if ((options.chunkDelayMs ?? 0) > 0) await sleep(options.chunkDelayMs!);
+            }
+            controller.close();
+          } catch {
+            try {
+              controller.close();
+            } catch {
+              /* already closed */
+            }
+          }
         },
       });
+      return new Response(stream, { headers });
     },
   });
 

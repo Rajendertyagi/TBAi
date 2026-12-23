@@ -770,9 +770,11 @@ describe("the workbench is not a second thread surface", () => {
     const shell = readFileSync(repoPath("web", "src", "app", "layout", "AppShell.tsx"), "utf8");
     // The global strip is NOT retired in P1: the parity matrix gates that.
     expect(shell.match(/<TabStrip \/>/g)).toHaveLength(1);
-    // `(?=[\s>])` so the `useRef<DockviewWorkspaceHandle>` type argument does
-    // not count as a second instance.
-    expect(shell.match(/<DockviewWorkspace(?=[\s>])/g)).toHaveLength(1);
+    // The shell composes exactly ONE workspace host. That host mounts one
+    // Dockview per top workspace context on purpose; a direct Dockview in the
+    // shell would be a second surface.
+    expect(shell.match(/<WorkspaceContexts(?=[\s>])/g)).toHaveLength(1);
+    expect(shell.match(/<DockviewWorkspace(?=[\s>])/g)).toBeNull();
     expect(shell.match(/<RightPanel \/>/g)).toHaveLength(1);
     // ...and the workbench is a sibling of <main>, not inside the Dockview layer.
     expect(shell.indexOf("<RightPanel />")).toBeGreaterThan(shell.indexOf("</main>"));

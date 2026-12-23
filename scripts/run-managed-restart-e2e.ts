@@ -142,6 +142,17 @@ export interface ManagedRestartRunOptions {
   readonly controlDir?: string;
   /** Minimum stub requests required for a passing run (fail-closed). Defaults to 1. */
   readonly minStubRequests?: number;
+  /**
+   * Stream the stub reply in many small deltas with a mid-stream barrier, for
+   * context-switch proofs. The expected text is passed to the spec.
+   */
+  readonly chunkedReply?: boolean;
+  /** Delay between chunked deltas (ms). */
+  readonly stubChunkDelayMs?: number;
+  /** Characters per chunked delta (whitespace-snapped). */
+  readonly stubChunkChars?: number;
+  /** Hold the stream after this many deltas until the spec releases it. */
+  readonly stubHoldAfterChunk?: number;
 }
 
 /** Execute one managed-restart acceptance run. Returns the Playwright exit code. */
@@ -216,10 +227,22 @@ export async function runManagedRestartE2E(options: ManagedRestartRunOptions): P
 
   const ts = path.basename(root);
   const fixedMarker = `UI-RESTART-MARKER-${ts}-${process.pid}`;
+  // A numbered long reply: every delta is distinguishable, so a lost chunk is a
+  // visible hole in the sequence, and the final text is the exact expected text.
+  const chunkedText = options.chunkedReply
+    ? `stream ${Array.from({ length: 30 }, (_, index) => `token${String(index).padStart(2, "0")}`).join(" ")} ${fixedMarker}`
+    : undefined;
   const stub = await startStubProvider({
     model: STUB_MODEL_ID,
-    text: `OK ${fixedMarker}`,
+    text: chunkedText ?? `OK ${fixedMarker}`,
     holdFirstRequest: options.holdFirstRequest === true,
+    ...(options.chunkedReply
+      ? {
+          chunkChars: options.stubChunkChars ?? 6,
+          chunkDelayMs: options.stubChunkDelayMs ?? 80,
+          holdAfterChunk: options.stubHoldAfterChunk ?? 6,
+        }
+      : {}),
   });
   let tbai: ReturnType<typeof spawn> | null = null;
   let controlTimer: ReturnType<typeof setInterval> | null = null;
@@ -447,6 +470,12 @@ export async function runManagedRestartE2E(options: ManagedRestartRunOptions): P
           TBAI_RESTART_REGISTRATION_PATH: registrationPath,
           TBAI_RESTART_OPENCODE_MODEL: `${STUB_PROVIDER_ID}/${STUB_MODEL_ID}`,
           ...(options.controlDir ? { TBAI_RESTART_CONTROL_DIR: options.controlDir } : {}),
+          ...(chunkedText
+            ? {
+                TBAI_RESTART_EXPECTED_TEXT: chunkedText,
+                TBAI_RESTART_STUB_CONTROL: stub.baseURL.replace(/\/v1$/, ""),
+              }
+            : {}),
         },
         stdio: "inherit",
       },
@@ -537,6 +566,12 @@ async function main(): Promise<number> {
       holdFirstRequest: true,
       // title + held main turn + recovery synthetic
       minStubRequests: 3,
+    },
+    "context-switch": {
+      spec: "tests/e2e/opencode/opencode-context-switch-streaming.spec.ts",
+      chunkedReply: true,
+      // The main turn is enough: the proof is that its stream completes.
+      minStubRequests: 1,
     },
   };
   const config = scenarioConfig[scenario];

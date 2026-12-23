@@ -39,7 +39,9 @@ import { DIRECT_COMPONENT, OPENCODE_COMPONENT, type PanelParams } from "../dockv
 import { DockviewController, type DockviewControllerApi } from "../dockviewController";
 import {
   DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS,
+  DOCKVIEW_LAYOUT_STORAGE_KEY,
   loadLayout,
+  loadScopedLayout,
   saveLayout,
 } from "../state/layoutPersistence";
 import { DirectPanel } from "./DirectPanel";
@@ -53,13 +55,12 @@ import {
 } from "../../chat/state/chatTabs";
 import { activateHistoryConversation } from "../../chat/history/useDirectHistoryWindow";
 import { activateWorkspacePanel, registerPanelCanonicalKey } from "../state/workspaceActivation";
+import { useContextTabsStore } from "../state/contextTabsStore";
 import { usePreferencesStore } from "../../preferences/state/preferencesStore";
-
 const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps<PanelParams>>> = {
   [DIRECT_COMPONENT]: DirectPanel,
   [OPENCODE_COMPONENT]: OpenCodePanel,
 };
-
 /** Shown when authoritative preferences never hydrate and no explicit allowlist was supplied. */
 const WORKSPACE_HYDRATION_ERROR = "Workspace unavailable — reconnecting…";
 
@@ -93,6 +94,24 @@ export interface DockviewWorkspaceProps {
    * before Dockview became ready (otherwise the one-shot effect skips focus).
    */
   onHandleReady?: () => void;
+  /**
+   * Host identity of this Dockview instance (the workspace context key). It
+   * scopes the activation alias map - every context has its own `chat:new`
+   * panel - and is absent for legacy single-workspace mounts.
+   */
+  contextKey?: string;
+  /**
+   * Reports the imperative handle when it is created and `null` when this host
+   * is disposed. The multi-context shell uses it to point the single focus
+   * controller at the displayed context's handle.
+   */
+  onHandleChange?: (handle: DockviewWorkspaceHandle | null) => void;
+  /**
+   * Wait for authoritative workspace preferences before starting, even when
+   * `openTabKeys` is supplied. The multi-context shell always supplies keys but
+   * must not restore layouts against a not-yet-hydrated membership.
+   */
+  waitForHydration?: boolean;
 }
 
 /** Adapt the real `DockviewApi` to the controller's minimal structural surface. */
@@ -135,6 +154,9 @@ export function DockviewWorkspace({
   storageKey,
   handleRef,
   onHandleReady,
+  contextKey,
+  onHandleChange,
+  waitForHydration,
 }: DockviewWorkspaceProps) {
   const controllerRef = useRef<DockviewController | null>(null);
   const startedRef = useRef(false);
@@ -153,15 +175,29 @@ export function DockviewWorkspace({
   const aliasRef = useRef<DraftAlias | null>(null);
   if (!aliasRef.current) aliasRef.current = createDraftAlias();
   const alias = aliasRef.current;
-  alias.observeActiveKey(activeTabKey);
+  // In a multi-context host the draft record is authoritative: a parked
+  // context's draft can materialize while it is not displayed, and a reset
+  // draft must drop the mapping. Only CHAT materializations alias to
+  // `chat:new` - an OpenCode draft hands off to its own agent panel. The legacy
+  // single-workspace host keeps the active-key observation.
+  const contextDraftMaterializedKey = useContextTabsStore((s) =>
+    contextKey ? (s.draftsByContext[contextKey]?.materializedKey ?? null) : null,
+  );
+  const chatMaterializedKey =
+    contextDraftMaterializedKey && parseTabKey(contextDraftMaterializedKey)?.kind === "chat"
+      ? contextDraftMaterializedKey
+      : null;
+  if (contextKey) alias.bindMaterialized(chatMaterializedKey);
+  else alias.observeActiveKey(activeTabKey);
 
   const panelIdFor = useCallback((key: string) => alias.panelIdFor(key), [alias]);
   const canonicalKeyFor = useCallback((panelId: string) => alias.canonicalKeyFor(panelId), [alias]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: contextDraftMaterializedKey is not read in the body on purpose - the alias's materialized mapping is internal mutable state, not a React value, so this is the re-trigger that makes the memo recompute after materialization.
   const openTabKeys = useMemo(() => {
     const keys = openTabKeysProp ?? canonicalKeys;
     return keys.map(panelIdFor);
-  }, [openTabKeysProp, canonicalKeys, panelIdFor]);
+  }, [openTabKeysProp, canonicalKeys, panelIdFor, contextDraftMaterializedKey]);
 
   // Latest values without re-creating the controller on every render.
   const openTabKeysRef = useRef(openTabKeys);
@@ -174,6 +210,12 @@ export function DockviewWorkspace({
   storageKeyRef.current = storageKey;
   const activeTabKeyRef = useRef(activeTabKey);
   activeTabKeyRef.current = activeTabKey;
+  // Callbacks live in refs: a fresh closure from the parent must never re-run
+  // the disposal effect below (which would tear down the started controller).
+  const onHandleChangeRef = useRef(onHandleChange);
+  onHandleChangeRef.current = onHandleChange;
+  const onHandleReadyRef = useRef(onHandleReady);
+  onHandleReadyRef.current = onHandleReady;
 
   /**
    * Start the controller exactly once, and only once the authoritative open-tab
@@ -190,7 +232,12 @@ export function DockviewWorkspace({
     const controller = controllerRef.current;
     if (!controller) return;
     const prefs = usePreferencesStore.getState();
-    if (openTabKeysProp === undefined && (prefs.hydration !== "ready" || !prefs.snapshot)) return;
+    if (
+      (waitForHydration || openTabKeysProp === undefined) &&
+      (prefs.hydration !== "ready" || !prefs.snapshot)
+    ) {
+      return;
+    }
     startedRef.current = true;
     // Refresh keys BEFORE start so restoration uses the authoritative allowlist.
     controller.setOpenTabKeys(openTabKeysRef.current);
@@ -200,18 +247,25 @@ export function DockviewWorkspace({
     if (handleRef) {
       handleRef.current = { focusOrOpen: (tabKey) => controller.focusOrOpen(panelIdFor(tabKey)) };
     }
-    onHandleReady?.();
+    onHandleChangeRef.current?.({
+      focusOrOpen: (tabKey) => controller.focusOrOpen(panelIdFor(tabKey)),
+    });
+    onHandleReadyRef.current?.();
     // A deep link may have set localActiveKey before the Dockview API existed.
     // Converge the restored layout onto that selection after restoration.
     const initial = activeTabKeyRef.current;
     if (initial) controller.focusOrOpen(panelIdFor(initial));
-  }, [openTabKeysProp, handleRef, panelIdFor, onHandleReady]);
+  }, [openTabKeysProp, waitForHydration, handleRef, panelIdFor]);
 
   const onReady = useCallback(
     (event: DockviewReadyEvent) => {
       const controller = new DockviewController({
         api: toControllerApi(event.api),
         openTabKeys: openTabKeysRef.current,
+        // The draft alias can change without a React value change; the
+        // controller resolves the panel id at the point of use so a stale
+        // pushed key array can never mount a second panel for one chat.
+        mapPanelKey: (key) => alias.panelIdFor(key),
         onPanelClose: (panelId) => {
           // M1: canonicalize before applying close semantics. After first-send
           // materialization the live panel id is still `chat:new`, but the
@@ -245,7 +299,7 @@ export function DockviewWorkspace({
           }
           // Remember the panel-id -> canonical-key mapping so a materialized
           // draft's unmount disposes `chat:<id>`, not the immutable `chat:new`.
-          if (panelId) registerPanelCanonicalKey(panelId, canonicalKey);
+          if (panelId) registerPanelCanonicalKey(panelId, canonicalKey, contextKey);
           // Only intentional focus starts a runtime. A user click is always
           // intentional; programmatic focus is intentional only when it matches
           // the window-level active key (deep link / route / Chat Threads).
@@ -259,7 +313,13 @@ export function DockviewWorkspace({
           onActivePanelChangeRef.current?.(canonicalKey, origin);
         },
         persist: (layout) => saveLayout(layout, storageKeyRef.current),
-        restore: () => loadLayout(storageKeyRef.current, openTabKeysRef.current),
+        restore: () =>
+          contextKey
+            ? loadScopedLayout(
+                storageKeyRef.current ?? DOCKVIEW_LAYOUT_STORAGE_KEY,
+                openTabKeysRef.current,
+              )
+            : loadLayout(storageKeyRef.current, openTabKeysRef.current),
         debounceMs: DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS,
       });
       controllerRef.current = controller;
@@ -268,7 +328,7 @@ export function DockviewWorkspace({
       // setOpenTabKeys → start → handle → onHandleReady → deep-link focus.
       maybeStart();
     },
-    [canonicalKeyFor, alias, maybeStart],
+    [canonicalKeyFor, alias, maybeStart, contextKey],
   );
 
   // Activate the window-level selected panel on initial restore, deep-link
@@ -280,9 +340,9 @@ export function DockviewWorkspace({
   // the materialized key. Repeated activation of a started panel is a no-op.
   useEffect(() => {
     if (!activeTabKey) return;
-    registerPanelCanonicalKey(panelIdFor(activeTabKey), activeTabKey);
+    registerPanelCanonicalKey(panelIdFor(activeTabKey), activeTabKey, contextKey);
     activateWorkspacePanel(activeTabKey);
-  }, [activeTabKey, panelIdFor]);
+  }, [activeTabKey, panelIdFor, contextKey]);
 
   // Reactive startup gate. `hydration`/`snapshot` are explicit subscriptions so
   // this effect re-runs when authoritative preferences arrive. `maybeStart` is
@@ -292,9 +352,22 @@ export function DockviewWorkspace({
     maybeStart();
   }, [hydration, snapshot, maybeStart]);
 
+  // Push the canonical key set after EVERY render.
+  //
+  // The mapping depends on the draft alias's mutable state, which React cannot
+  // see as a dependency, and passive effects from an earlier commit can run
+  // after a newer render - an older `setOpenTabKeys` can therefore overwrite a
+  // newer mapping (observed as a second panel for a just-materialized chat).
+  // Re-pushing the latest value every render makes the last writer always the
+  // newest state; reconciliation is idempotent when nothing changed.
   useEffect(() => {
     if (!startedRef.current) return;
     controllerRef.current?.setOpenTabKeys(openTabKeys);
+  });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: openTabKeys is not read in the body on purpose - it is the re-trigger that re-asserts the active key after reconciliation settles.
+  useEffect(() => {
+    if (!startedRef.current) return;
     // Reconciliation adds panels in a microtask; Dockview makes the last added
     // panel active. Re-assert the canonical active key AFTER that settles so a
     // deep link to A is not overridden by a shared tab B added afterwards.
@@ -306,17 +379,33 @@ export function DockviewWorkspace({
     }
   }, [openTabKeys, activeTabKey, panelIdFor]);
 
-  // A fresh draft opened after the previous one materialized must get a NEW
-  // runtime. The `chat:new` panel id is stable, so replace the existing host
-  // (close semantics suppressed) and let reconciliation mount a fresh one.
-  // This is the ONLY transition that calls replacePanel — materialization
-  // itself keeps the panel (and its runtime) mounted.
+  // Draft identity transitions on the `chat:new` panel:
+  //  - a NEWLY materialized draft: any rival panel mounted for the same
+  //    conversation (opened by a focus/reconcile before the alias bound it) is
+  //    a duplicate runtime; remove it - the draft panel is the one host.
+  //  - a RESET draft (record replaced after a send): the old host must become a
+  //    genuinely fresh draft runtime.
+  // Materialization itself keeps the panel (and its runtime) mounted. Legacy
+  // single-workspace hosts detect the reset from the active key.
+  const previousMaterializedRef = useRef<string | null>(chatMaterializedKey);
   useEffect(() => {
+    const previous = previousMaterializedRef.current;
+    previousMaterializedRef.current = chatMaterializedKey;
+    if (!contextKey) return;
+    if (previous && !chatMaterializedKey) {
+      controllerRef.current?.replacePanel(DRAFT_PANEL_ID);
+    } else if (!previous && chatMaterializedKey) {
+      controllerRef.current?.replacePanel(chatMaterializedKey);
+    }
+  }, [chatMaterializedKey, contextKey]);
+
+  useEffect(() => {
+    if (contextKey) return;
     if (activeTabKey === DRAFT_PANEL_ID && alias.materializedKey) {
       alias.clear();
       controllerRef.current?.replacePanel(DRAFT_PANEL_ID);
     }
-  }, [activeTabKey, alias]);
+  }, [activeTabKey, alias, contextKey]);
 
   useEffect(() => {
     return () => {
@@ -324,6 +413,7 @@ export function DockviewWorkspace({
       controllerRef.current = null;
       startedRef.current = false;
       if (handleRef) handleRef.current = null;
+      onHandleChangeRef.current?.(null);
     };
   }, [handleRef]);
 

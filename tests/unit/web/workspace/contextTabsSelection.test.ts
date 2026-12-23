@@ -9,6 +9,7 @@ function exists(
   id: string,
   workspaceMode: "simple" | "project",
   workspaceFolderId: string | null,
+  engine: "direct" | "opencode" = "direct",
 ): ConversationProbe {
   return {
     status: "exists",
@@ -16,7 +17,7 @@ function exists(
       id,
       title: id,
       status: "regular",
-      engine: "direct",
+      engine,
       workspaceMode,
       workspaceFolderId,
       opencodeAgent: null,
@@ -75,6 +76,14 @@ describe("context strip resolution", () => {
     expect(resolveProjectTarget("folder-a", refs, probes)).toEqual({
       status: "resolved",
       chat: { id: "ref-249", engine: "direct" },
+    });
+  });
+
+  it("matches an OpenCode project conversation like any other engine", () => {
+    const probes = { oc: exists("oc", "project", "folder-a", "opencode") };
+    expect(resolveProjectTarget("folder-a", ["oc"], probes)).toEqual({
+      status: "resolved",
+      chat: { id: "oc", engine: "opencode" },
     });
   });
 

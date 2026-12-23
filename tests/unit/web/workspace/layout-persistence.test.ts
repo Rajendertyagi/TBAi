@@ -5,11 +5,15 @@
 import { describe, it, expect } from "bun:test";
 import {
   clearLayout,
+  DOCKVIEW_LAYOUT_STORAGE_KEY,
   DOCKVIEW_LAYOUT_VERSION,
   loadLayout,
+  loadScopedLayout,
   migrateLayout,
   reconcileLayout,
   saveLayout,
+  saveScopedLayout,
+  scopedLayoutKey,
   type LayoutStorage,
 } from "@web/features/workspace/state/layoutPersistence";
 
@@ -286,4 +290,55 @@ describe("saveLayout / loadLayout", () => {
       expect(storage.data.size).toBe(0);
     });
   }
+});
+
+describe("scoped (per-window, per-context) layout persistence", () => {
+  const scopedKey = scopedLayoutKey("window-1", "project:alpha");
+
+  it("namespaces one record per window and context", () => {
+    expect(scopedKey).toBe("tbai:dockview-layout:v2:window-1:project:alpha");
+    expect(scopedLayoutKey("window-2", "project:alpha")).not.toBe(scopedKey);
+    expect(scopedLayoutKey("window-1", "chats")).not.toBe(scopedKey);
+  });
+
+  it("prefers the window-scoped record over the legacy global one", () => {
+    const storage = fakeStorage();
+    const legacy = makeLayout();
+    legacy.panels["chat:a"]!.params = { tabKey: "chat:a", contentType: "direct" };
+    const scoped = makeLayout();
+    // Distinguish the two by the saved split size.
+    (scoped.grid.root as { size?: number }).size = 42;
+    saveLayout(legacy, undefined, storage);
+    saveScopedLayout(scoped, scopedKey, storage);
+
+    const loaded = loadScopedLayout(scopedKey, ["chat:a", "chat:b"], storage);
+    if (!loaded) throw new Error("expected the scoped layout to load");
+    expect((loaded.grid.root as { size?: number }).size).toBe(42);
+  });
+
+  it("migrates from the legacy layout when no scoped record parses, and keeps it", () => {
+    const storage = fakeStorage();
+    const legacy = makeLayout();
+    saveLayout(legacy, undefined, storage);
+
+    // No scoped record yet: the legacy layout is the migration source.
+    expect(loadScopedLayout(scopedKey, ["chat:a", "chat:b"], storage)).not.toBeNull();
+    // An unparseable scoped record is a miss, not a data loss: legacy still wins.
+    storage.data.set(scopedKey, "{not json");
+    expect(loadScopedLayout(scopedKey, ["chat:a", "chat:b"], storage)).not.toBeNull();
+    // The legacy key is never removed by reads or scoped saves.
+    saveScopedLayout(makeLayout(), scopedKey, storage);
+    expect(storage.data.has(DOCKVIEW_LAYOUT_STORAGE_KEY)).toBe(true);
+  });
+
+  it("reconciles the legacy layout against each context's own allowed ids", () => {
+    const storage = fakeStorage();
+    saveLayout(makeLayout(), undefined, storage);
+    const alpha = loadScopedLayout(scopedLayoutKey("w", "project:alpha"), ["chat:a"], storage);
+    expect(Object.keys(alpha?.panels ?? {})).toEqual(["chat:a"]);
+    const beta = loadScopedLayout(scopedLayoutKey("w", "project:beta"), ["chat:b"], storage);
+    expect(Object.keys(beta?.panels ?? {})).toEqual(["chat:b"]);
+    const chats = loadScopedLayout(scopedLayoutKey("w", "chats"), [], storage);
+    expect(chats).toBeNull();
+  });
 });

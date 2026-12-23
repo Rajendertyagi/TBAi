@@ -28,10 +28,8 @@ import { registerAvailabilityRecovery } from "../../features/availability/recove
 import { registerTabReconciliation } from "../../features/chat/state/tabReconciliation";
 import { useDraftPickLifecycle } from "../../features/chat/state/useDraftPickLifecycle";
 import { useChatTabsStore, parseTabKey } from "../../features/chat/state/chatTabs";
-import {
-  DockviewWorkspace,
-  type DockviewWorkspaceHandle,
-} from "../../features/workspace/components/DockviewWorkspace";
+import { WorkspaceContexts } from "../../features/workspace/components/WorkspaceContexts";
+import type { DockviewWorkspaceHandle } from "../../features/workspace/components/DockviewWorkspace";
 import { useWorkspaceFocusSync } from "../../features/workspace/state/useWorkspaceFocusSync";
 import {
   isChatSurfacePath,
@@ -43,11 +41,13 @@ import {
  * Single application shell for BOTH the browser and the Windows desktop.
  *
  * Phase E: AppShell is the persistent composition root. It mounts the
- * `DockviewWorkspace` ONCE as the chat surface layer and keeps it mounted across
- * navigation to settings/scheduler/other pages — only visibility changes, so
- * per-host runtimes, streams, composers and scroll state survive. Route pages
- * render as an alternate surface through `<Outlet />`; chat/code route views
- * are thin focus/open triggers with no chat host of their own.
+ * multi-context workspace host (`WorkspaceContexts`) as the chat surface layer
+ * and keeps it mounted across navigation to settings/scheduler/other pages —
+ * only visibility changes, so per-host runtimes, streams, composers and scroll
+ * state survive. Each top-level workspace context keeps its own Dockview
+ * layout parked inside it. Route pages render as an alternate surface through
+ * `<Outlet />`; chat/code route views are thin focus/open triggers with no chat
+ * host of their own.
  *
  * The root `AssistantRuntimeProvider` was removed in Phase E (see
  * `docs/workspace-redesign/PROVIDER_AUDIT.md`): every assistant-ui consumer is
@@ -212,12 +212,11 @@ export function AppShell() {
                     data-testid="workspace-surface"
                     aria-hidden={!isChatSurface}
                   >
-                    <DockviewWorkspace
+                    <WorkspaceContexts
                       handleRef={dockviewHandleRef}
-                      activeTabKey={localActiveKey}
-                      onPanelClose={onPanelClose}
                       onActivePanelChange={onDockviewActivePanelChange}
                       onHandleReady={refocus}
+                      onPanelClose={onPanelClose}
                     />
                   </div>
                   {/* Route pages: thin focus triggers for chat/code, real pages for

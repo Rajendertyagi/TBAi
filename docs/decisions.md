@@ -9630,3 +9630,16 @@ asserts otherwise.
   `tests/dom/workspace/context-tabs.test.tsx`, `tests/dom/right-panel/workbench-scope-pruning.test.tsx`
   and `tests/e2e/workspace/context-tabs.spec.ts` (two windows, history
   reconciliation, close/reopen, draft panel survival).
+
+## ADR: One Dockview layout per workspace context; per-context draft ownership (2026-12-23)
+
+- **Status:** Accepted foundation (owner-approved combined slice; R2b scoped-layout foundation + R2e draft identity).
+- **Context:** The dual-level tab contract has one top strip (project names + one `Chats`) and Dockview group tab bars below it. The single global Dockview mounted every open chat into one layout and owned one shared draft (`chat:new`) whose mutable welcome scope decided the first send's project. Switching the displayed context could therefore retarget an unsent draft, a materialization could bind to whatever tab was selected later, and closing the active project tab only changed the strip's highlight.
+- **Decision:**
+  1. `WorkspaceContexts` mounts ONE Dockview host per top-level context (`chats` or `project:<folderId>`), parked with `visibility: hidden` + `inert` (never React `<Activity>` around a live chat layout). Only the displayed context is visible.
+  2. A chat's context placement is probe-owned and STICKY for the window session; panel activation may remember the last chat but never rewrites placement. Layouts persist per window and context through the existing versioned envelope (`tbai:dockview-layout:v2:<windowId>:<context>`), falling back to the legacy global record for migration without deleting it.
+  3. Each context owns its draft identity (draft id, idempotency key, engine, materialized binding). The draft's create scope comes from its OWNING context, never from the shared welcome store. A materialization binds to the originating context's draft; a parked context's completion never moves the displayed selection.
+- **Why:** the runtime boundary is per panel, so context switching can only be lossless if the contexts, their drafts and their layouts stay mounted and independent. Deriving placement once from the authoritative row removes the feedback loop between two contexts (a real 100% CPU hang found while building this).
+- **Alternatives rejected:** one layout with panel swapping (destroys runtimes), per-standalone layouts (a second navigation system), shared draft scope with a context override adapter (the retargeting bug this replaces), window id in SQLite (new persistence contract for ephemeral identity).
+- **Consequences:** open contexts stay mounted for the window session (bounded by what the user opens; no LRU yet, per the plan's do-not-evict rule). Window-scoped layout keys use the existing session window id, so geometry survives reload but a full app restart starts from the legacy/default layout. Migrating a conversation's workspace binding mid-session remains R2g.
+- **Verification:** `tests/unit/web/workspace/{workspaceContext,contextTabsStore,layout-persistence}.test.ts`, `tests/e2e/workspace/context-tabs.spec.ts` (per-context draft text preserved, active-project-close navigation, two windows), `tests/e2e/workspace/context-switch-streaming.spec.ts` (live Direct stream completes across a project-context switch with zero lost tokens and no host remount).

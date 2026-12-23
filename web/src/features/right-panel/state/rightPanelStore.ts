@@ -166,6 +166,8 @@ export interface RightPanelState {
    * and clears a pin that points at one of them. Never call on a failed load.
    */
   pruneProjectScopes: (confirmedFolderIds: readonly string[]) => void;
+  /** Remove exactly one project scope (and its pin) after a confirmed deletion. */
+  pruneProjectScope: (folderId: string) => void;
   /**
    * CONFIRMED-ONLY pruning: call only when the server proved a conversation
    * gone (404). Removes THAT simple chat's bucket and pin; a project bucket is
@@ -806,6 +808,18 @@ export const useRightPanelStore = create<RightPanelState>()(
           return { scopes, pinnedScopeRef: pinnedStale ? null : pinned };
         });
       },
+
+      pruneProjectScope: (folderId) =>
+        set((state) => {
+          const key = `project:${folderId}`;
+          const hasBucket = key in state.scopes;
+          const pinnedHere =
+            state.pinnedScopeRef?.kind === "project" && state.pinnedScopeRef.folderId === folderId;
+          if (!hasBucket && !pinnedHere) return state;
+          const scopes = { ...state.scopes };
+          delete scopes[key];
+          return { scopes, pinnedScopeRef: pinnedHere ? null : state.pinnedScopeRef };
+        }),
 
       pruneConversationScope: (conversationId) => {
         const key = `conversation:${conversationId}`;

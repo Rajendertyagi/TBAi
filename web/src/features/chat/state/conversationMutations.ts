@@ -9,12 +9,15 @@ export interface SetConversationStatusOptions {
   status: "regular" | "archived";
 }
 
-type MutationListener = () => void;
+type MutationReason = "message" | "metadata";
+type MutationListener = (reason: MutationReason) => void;
 const mutationListeners = new Set<MutationListener>();
 
 /**
- * Subscribe to conversation mutations (renames, status updates, new messages/titles).
- * Consumed by sidebar conversation lists and header tabs to refresh immediately without a reload.
+ * Subscribe to conversation mutations. `message` means a message was persisted
+ * (scope metadata cannot have changed); `metadata` means a row's own fields
+ * (title, status, workspace binding) changed. Consumers that only need scope
+ * metadata must ignore `message`.
  */
 export function subscribeConversationMutations(listener: MutationListener): () => void {
   mutationListeners.add(listener);
@@ -24,12 +27,13 @@ export function subscribeConversationMutations(listener: MutationListener): () =
 }
 
 /**
- * Emit an invalidation event across the application.
+ * Emit an invalidation event across the application. Defaults to `message`:
+ * the common caller is message persistence.
  */
-export function notifyConversationMutations(): void {
+export function notifyConversationMutations(reason: MutationReason = "message"): void {
   mutationListeners.forEach((listener) => {
     try {
-      listener();
+      listener(reason);
     } catch (err) {
       logger.debug("chat", "conversation_mutation_listener_failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -62,7 +66,7 @@ export async function renameConversation(conversationId: string, title: string):
     throw new Error(`Failed to rename conversation (${res.status})`);
   }
 
-  notifyConversationMutations();
+  notifyConversationMutations("metadata");
 }
 
 /**
@@ -87,5 +91,5 @@ export async function setConversationStatus(
     throw new Error(`Failed to update conversation status (${res.status})`);
   }
 
-  notifyConversationMutations();
+  notifyConversationMutations("metadata");
 }

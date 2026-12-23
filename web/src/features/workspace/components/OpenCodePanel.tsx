@@ -15,6 +15,7 @@ import {
 } from "../state/workspaceActivation";
 import { usePanelVisibility } from "./usePanelVisibility";
 import { usePanelMountClaim } from "./usePanelMountClaim";
+import { useWorkspaceContextKey } from "../state/workspaceContextProvider";
 
 /** Render an OpenCode conversation host inside its Dockview panel. */
 export function OpenCodePanel(props: IDockviewPanelProps<PanelParams>) {
@@ -56,6 +57,7 @@ function BoundOpenCodePanel({
   visible: boolean;
 }) {
   const owned = usePanelMountClaim(tabKey);
+  const contextKey = useWorkspaceContextKey();
   const storeActivated = useIsWorkspacePanelStarted(tabKey);
   // A real Dockview panel's immutable id IS its canonical tab key
   // (dockviewController.addPanelForTabKey sets `id: tabKey`; OpenCode panels are
@@ -67,7 +69,7 @@ function BoundOpenCodePanel({
   // Genuine removal (including canonical reconciliation, which skips
   // onPanelClose) unmounts this component; hide/move do not. Pass the immutable
   // panel id so the resolver can map it to the canonical key at disposal.
-  useDisposeWorkspacePanelOnUnmount(panelId);
+  useDisposeWorkspacePanelOnUnmount(panelId, contextKey ?? undefined);
   return (
     <div
       className="flex h-full min-h-0 w-full flex-col overflow-hidden"

@@ -65,7 +65,8 @@ const CREATE_KEY_TTL_MS = 10 * 60 * 1000;
  */
 type CreateOutcome =
   | { row: Conversation; replayed: boolean }
-  | { missingId: string; replayed: boolean };
+  | { missingId: string; replayed: boolean }
+  | { rejected: string };
 
 const createInFlight = new Map<string, Promise<CreateOutcome>>();
 const createCompleted = new Map<string, { id: string; at: number }>();
@@ -119,18 +120,23 @@ app.post("/api/conversations", async (c) => {
     // folder id must reference a non-deleted regular (project) folder. A
     // stale/foreign id fails truthfully here instead of minting a row that
     // can never resolve its workspace.
-    if ((parsed.workspaceMode ?? "simple") === "project") {
+    //
+    // This runs ONLY on a fresh create (see the ordering below). A replay of an
+    // existing creation must never be re-validated: the folder may have been
+    // deleted since, and the row it created is still the truthful answer to the
+    // retried request.
+    const validateProjectFolder = async (): Promise<string | null> => {
+      if ((parsed.workspaceMode ?? "simple") !== "project") return null;
       const folder = parsed.workspaceFolderId
         ? await folderService.get(parsed.workspaceFolderId)
         : null;
-      if (!folder || folder.kind === "chat") {
-        logger.warn("workspace", "workspace.rejected", {
-          reason: "folder_not_available",
-          folderId: parsed.workspaceFolderId ?? null,
-        });
-        return c.json({ error: "Project folder is not available" }, 400);
-      }
-    }
+      if (folder && folder.kind !== "chat") return null;
+      logger.warn("workspace", "workspace.rejected", {
+        reason: "folder_not_available",
+        folderId: parsed.workspaceFolderId ?? null,
+      });
+      return "Project folder is not available";
+    };
 
     // Idempotent create (Phase 4): same clientRequestId resolves to the same
     // conversation. In-flight duplicates share one creation; completed keys
@@ -162,8 +168,6 @@ app.post("/api/conversations", async (c) => {
       return c.json(row);
     };
 
-    const idempotencyKey = parsed.clientRequestId ?? null;
-
     const createOne = async () => {
       return conversationService.create({
         title: parsed.title || "New Conversation",
@@ -182,43 +186,63 @@ app.post("/api/conversations", async (c) => {
       });
     };
 
+    const idempotencyKey = parsed.clientRequestId ?? null;
+
+    // Keyless creates have no identity to reconcile: they always take the
+    // fresh-create path, and therefore always validate the project folder.
     if (!idempotencyKey) {
+      const rejected = await validateProjectFolder();
+      if (rejected) return c.json({ error: rejected }, 400);
       return materialized(await createOne(), false);
     }
 
-    // The singleflight reservation is taken SYNCHRONOUSLY, before this handler's
-    // first `await`, and the promise it stores owns the whole decision (completed
-    // map → durable column → create). That ordering is the whole fix.
-    //
-    // Deciding needs awaits, so when the reservation was registered *after* them
-    // (the old order), a duplicate arriving during those awaits also concluded
-    // "no row carries this key" and called createOne() a second time. The loser's
-    // INSERT then hit the partial unique index on `client_request_id` and the
-    // route reported it as a 500 — a request the contract defines as a replay.
-    // The loser had also already created a chat workspace (dir + `folders` row)
-    // before the INSERT, so every rejected duplicate leaked one.
-    //
-    // Nothing is caught here on purpose: a genuine storage failure inside the
-    // creation still propagates (and still answers 5xx) to every request sharing
-    // the key. Only the duplicate INSERT is prevented, never an error.
-    const reserved = createInFlight.get(idempotencyKey);
-    const creation: Promise<CreateOutcome> =
-      reserved ??
-      (async () => {
-        // Replay of a key that already completed in this process.
-        const completed = createCompleted.get(idempotencyKey);
-        if (completed && Date.now() - completed.at <= CREATE_KEY_TTL_MS) {
-          const row = await conversationService.get(completed.id);
-          if (row) return { row, replayed: true };
-          createCompleted.delete(idempotencyKey);
-        }
+    const respond = (outcome: CreateOutcome) => {
+      if ("rejected" in outcome) return c.json({ error: outcome.rejected }, 400);
+      if ("missingId" in outcome) return conversationNotFound(c);
+      return materialized(outcome.row, outcome.replayed);
+    };
 
-        // Durable replay (Task 3): a restart between the commit and this retry
-        // loses both in-memory maps, so fall back to the SQLite column. If a
-        // row already carries this key, return it — never mint a second row.
-        const durable = await conversationService.findByClientRequestId(idempotencyKey);
-        if (durable) return { row: durable, replayed: true };
+    // ORDERING (R2e, owner-approved): durable replay FIRST, then in-flight
+    // reconciliation by key, then project-folder validation on the fresh-create
+    // path only. A retried key whose row already exists must return that row
+    // even when the project folder has since been deleted; a validation error
+    // is only meaningful for a create that has not happened yet.
 
+    // 1. Durable replay. The in-memory completed map is the fast path; the
+    //    `client_request_id` column is the cross-restart source of truth.
+    const completed = createCompleted.get(idempotencyKey);
+    if (completed && Date.now() - completed.at <= CREATE_KEY_TTL_MS) {
+      const row = await conversationService.get(completed.id);
+      if (row) return materialized(row, true);
+      createCompleted.delete(idempotencyKey);
+    }
+    const durable = await conversationService.findByClientRequestId(idempotencyKey);
+    if (durable) return materialized(durable, true);
+
+    // 2. In-flight reconciliation. The loop exists because reading a completed
+    //    id is async: after every await the in-memory state is re-checked, and
+    //    the final check-and-reserve below is synchronous, so two requests can
+    //    never both decide to create.
+    for (;;) {
+      const completedNow = createCompleted.get(idempotencyKey);
+      if (completedNow && Date.now() - completedNow.at <= CREATE_KEY_TTL_MS) {
+        const row = await conversationService.get(completedNow.id);
+        if (row) return materialized(row, true);
+        createCompleted.delete(idempotencyKey);
+        continue;
+      }
+      const reserved = createInFlight.get(idempotencyKey);
+      if (reserved) return respond(await reserved);
+
+      // 3. Fresh-create path: the singleflight reservation is taken
+      //    SYNCHRONOUSLY here (no await between the check above and the set
+      //    below), and the promise it stores owns folder validation and the
+      //    whole creation. Nothing is caught here on purpose: a genuine
+      //    storage failure still propagates (and answers 5xx) to every
+      //    request sharing the key.
+      const creation: Promise<CreateOutcome> = (async () => {
+        const rejected = await validateProjectFolder();
+        if (rejected) return { rejected };
         const created = await createOne();
         pruneCreateKeys(Date.now());
         createCompleted.set(idempotencyKey, { id: created.id, at: Date.now() });
@@ -228,16 +252,13 @@ app.post("/api/conversations", async (c) => {
         if (!row) return { missingId: created.id, replayed: false };
         return { row, replayed: false };
       })();
-    // Registered before the first `await` below, so a duplicate that arrives
-    // while this decision is still running joins it instead of starting its own.
-    if (!reserved) createInFlight.set(idempotencyKey, creation);
-    try {
-      const outcome = await creation;
-      if ("missingId" in outcome) return conversationNotFound(c);
-      return materialized(outcome.row, outcome.replayed);
-    } finally {
-      if (createInFlight.get(idempotencyKey) === creation) {
-        createInFlight.delete(idempotencyKey);
+      createInFlight.set(idempotencyKey, creation);
+      try {
+        return respond(await creation);
+      } finally {
+        if (createInFlight.get(idempotencyKey) === creation) {
+          createInFlight.delete(idempotencyKey);
+        }
       }
     }
   } catch (e) {

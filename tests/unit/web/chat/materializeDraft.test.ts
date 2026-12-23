@@ -12,6 +12,8 @@ import {
 import { useWelcomeScopeStore } from "@web/features/chat/state/welcomeScope.ts";
 import { useWelcomeEngineStore } from "@web/features/chat/state/welcomeEngine.ts";
 import { useSettingsStore } from "@web/features/providers/state/providersStore";
+import { resetContextTabsForTests } from "@web/features/workspace/state/contextTabsStore";
+import { projectContext } from "@web/features/workspace/state/workspaceContext";
 
 /**
  * Wave-2 Phase 4 — draft materialization owner (cases 4p, 5, 11p, 13, 14, 16p).
@@ -21,7 +23,7 @@ import { useSettingsStore } from "@web/features/providers/state/providersStore";
  *   - snapshot → POST body field pass-through (draft picks reach the request)
  *   - absent picks stay null, never global active values (case 14)
  *   - stable idempotency key per draft until success (cases 5 + 11)
- *   - project-fallback retry carries all fields with the SAME key
+ *   - a failed project create preserves scope and key (no standalone fallback)
  *   - take-once engine record for tab binding (case 15 half)
  *   - failure throws visibly, never an undefined id (case 11)
  *   - no timer-based waits in this module (case 16)
@@ -49,6 +51,7 @@ function failure(status: number, error: string): Response {
 }
 
 function resetDraftStores(): void {
+  resetContextTabsForTests();
   useWelcomeScopeStore.getState().setScope({ mode: "simple", folderId: null });
   useWelcomeEngineStore.setState({
     engine: "direct",
@@ -216,26 +219,34 @@ describe("materializeDraft — exactly-once key discipline (cases 5 + 11)", () =
     expect(currentDraftClientRequestId()).not.toBe(keyBefore);
   });
 
-  it("project-fallback retry carries the same fields with the SAME key", async () => {
-    useWelcomeScopeStore.getState().setScope({ mode: "project", folderId: "gone" });
+  it("a failed project create preserves scope AND key - no silent standalone fallback", async () => {
+    const contextId = projectContext("gone");
     useSettingsStore.getState().selectChatTarget("prov-retry", "model-retry");
     useSettingsStore.getState().setSelectedReasoningLevel("low");
-    const { bodies } = stubPost((_, call) =>
-      call === 1 ? failure(400, "stale folder") : okConversation("c-fallback-p4"),
-    );
+    const { bodies } = stubPost(() => failure(400, "Project folder is not available"));
 
-    const created = await materializeDraft(captureDraftSnapshot());
+    const snapshot = captureDraftSnapshot(contextId);
+    expect(snapshot.workspaceMode).toBe("project");
+    expect(snapshot.workspaceFolderId).toBe("gone");
 
-    expect(created).toEqual({ id: "c-fallback-p4" });
-    expect(bodies).toHaveLength(2);
+    let thrown: unknown;
+    try {
+      await materializeDraft(snapshot);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect(String((thrown as Error).message)).toContain("400");
+    expect(String((thrown as Error).message)).toContain("Project folder is not available");
+    // Exactly ONE request: the intended scope is never rewritten to simple.
+    expect(bodies).toHaveLength(1);
     expect(bodies[0].workspaceMode).toBe("project");
-    const retry = bodies[1];
-    expect(retry.workspaceMode).toBe("simple");
-    expect(retry.workspaceFolderId).toBeNull();
-    expect(retry.providerId).toBe("prov-retry");
-    expect(retry.modelId).toBe("model-retry");
-    expect(retry.reasoningLevel).toBe("low");
-    expect(retry.clientRequestId).toBe(bodies[0].clientRequestId);
+    expect(bodies[0].workspaceFolderId).toBe("gone");
+    expect(bodies[0].providerId).toBe("prov-retry");
+    expect(bodies[0].modelId).toBe("model-retry");
+    // The SAME idempotency key is replayed on the next attempt, so a create
+    // that committed before the failure reconciles to its row.
+    expect(currentDraftClientRequestId(contextId)).toBe(bodies[0].clientRequestId as string);
   });
 });
 

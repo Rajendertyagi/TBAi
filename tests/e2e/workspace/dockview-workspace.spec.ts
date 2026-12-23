@@ -370,7 +370,13 @@ test.describe("Dockview workspace (hermetic)", () => {
         async () =>
           page.evaluate(
             ({ aId, bId }) => {
-              const raw = localStorage.getItem("tbai:dockview-layout");
+              // Per-window, per-context layout key (R2b). The window id is the
+              // app's own session identity, so the spec reads the same record
+              // the app writes instead of hard-coding one.
+              const windowId = sessionStorage.getItem("tbai:window-id");
+              const raw = windowId
+                ? localStorage.getItem(`tbai:dockview-layout:v2:${windowId}:chats`)
+                : null;
               if (!raw) return false;
               try {
                 const rec = JSON.parse(raw);
@@ -522,7 +528,10 @@ test.describe("Dockview workspace (hermetic)", () => {
         async () =>
           page.evaluate(
             ({ aId, bId }) => {
-              const raw = localStorage.getItem("tbai:dockview-layout");
+              const windowId = sessionStorage.getItem("tbai:window-id");
+              const raw = windowId
+                ? localStorage.getItem(`tbai:dockview-layout:v2:${windowId}:chats`)
+                : null;
               if (!raw) return false;
               try {
                 const rec = JSON.parse(raw);
@@ -555,8 +564,13 @@ test.describe("Dockview workspace (hermetic)", () => {
     expect(ids).toContain(a.id);
     expect(ids).toContain(b.id);
 
-    // Corrupt the saved layout; the app must fall back without crashing.
-    await page.evaluate(() => localStorage.setItem("tbai:dockview-layout", "{not json"));
+    // Corrupt the saved layout for this window/context; the app must fall back
+    // to the legacy/default layout without crashing.
+    await page.evaluate(() => {
+      const windowId = sessionStorage.getItem("tbai:window-id");
+      if (windowId) localStorage.setItem(`tbai:dockview-layout:v2:${windowId}:chats`, "{not json");
+      localStorage.setItem("tbai:dockview-layout", "{not json");
+    });
     await page.reload();
     await expect(page.getByTestId("dockview-workspace")).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2, { timeout: 15000 });

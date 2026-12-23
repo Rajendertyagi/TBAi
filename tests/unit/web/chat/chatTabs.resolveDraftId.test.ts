@@ -1,8 +1,13 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { usePreferencesStore } from "@web/features/preferences/state/preferencesStore";
 import { agentKey, chatKey, useChatTabsStore } from "@web/features/chat/state/chatTabs";
+import {
+  resetContextTabsForTests,
+  useContextTabsStore,
+} from "@web/features/workspace/state/contextTabsStore";
 
 function reset() {
+  resetContextTabsForTests();
   useChatTabsStore.setState({
     localActiveKey: undefined,
     hasLocalDraft: false,
@@ -73,5 +78,16 @@ describe("resolveDraftId", () => {
     useChatTabsStore.getState().selectLocal(chatKey("keep"));
     useChatTabsStore.getState().resolveDraftId("real-3", "direct");
     expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("keep"));
+  });
+
+  it("binds a parked context's materialization without stealing the window selection", () => {
+    useChatTabsStore.getState().openNewDraft();
+    // The send ran in another context's draft: its completion binds THERE.
+    useChatTabsStore.getState().resolveDraftId("parked-conv", "direct", "project:other");
+    expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("new"));
+    expect(useChatTabsStore.getState().hasLocalDraft).toBe(true);
+    expect(useContextTabsStore.getState().draftsByContext["project:other"]?.materializedKey).toBe(
+      "parked-conv",
+    );
   });
 });

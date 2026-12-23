@@ -25,6 +25,15 @@ import { subscribeConversationMutations } from "./conversationMutations";
 export const CONVERSATION_META_TTL_MS = 60_000;
 /** Hard cap: the cache can never grow with the session. */
 export const CONVERSATION_META_MAX_ENTRIES = 500;
+/**
+ * Maximum probes on the wire at once.
+ *
+ * One request per open chat is correct (the batch endpoint is for boot
+ * reconciliation only), but a window with many shared tabs would otherwise
+ * open them all in one burst. Queued probes keep their place and share the
+ * same per-id promise.
+ */
+export const CONVERSATION_META_MAX_CONCURRENT = 6;
 
 interface CachedRow {
   row: ConversationRow;
@@ -33,13 +42,52 @@ interface CachedRow {
 
 const cache = new Map<string, CachedRow>();
 const inflight = new Map<string, Promise<ConversationProbe>>();
+const versionListeners = new Set<() => void>();
 let generation = 0;
 
-subscribeConversationMutations(() => invalidateConversationMeta());
+let activeProbes = 0;
+const probeQueue: Array<() => void> = [];
+
+/** Run a probe within the concurrency budget; the queue preserves order. */
+function runBounded(task: () => Promise<ConversationProbe>): Promise<ConversationProbe> {
+  return new Promise<ConversationProbe>((resolve, reject) => {
+    const start = () => {
+      activeProbes += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeProbes -= 1;
+          probeQueue.shift()?.();
+        });
+    };
+    if (activeProbes < CONVERSATION_META_MAX_CONCURRENT) start();
+    else probeQueue.push(start);
+  });
+}
+
+// Message persistence cannot change a row's scope metadata, so only
+// `metadata` mutations invalidate this cache (no refetch per streamed message).
+subscribeConversationMutations((reason) => {
+  if (reason === "metadata") invalidateConversationMeta();
+});
+
+/** Subscribe to metadata invalidations (for consumers holding local copies). */
+export function subscribeConversationMetaVersion(listener: () => void): () => void {
+  versionListeners.add(listener);
+  return () => {
+    versionListeners.delete(listener);
+  };
+}
+
+/** Monotonic invalidation version; a changed value means local copies are stale. */
+export function getConversationMetaVersion(): number {
+  return generation;
+}
 
 /** Drop cached rows (all, or the given ids) and reject stale in-flight results. */
 export function invalidateConversationMeta(ids?: readonly string[]): void {
   generation += 1;
+  for (const listener of versionListeners) listener();
   if (!ids) {
     cache.clear();
     return;
@@ -66,7 +114,7 @@ export function getConversationMeta(id: string): Promise<ConversationProbe> {
   if (running) return running;
 
   const startedAt = generation;
-  const promise = probeConversation(id)
+  const promise = runBounded(() => probeConversation(id))
     .then((probe) => {
       if (probe.status === "exists" && startedAt === generation) {
         // Delete-then-set keeps the Map's insertion order as recency order.

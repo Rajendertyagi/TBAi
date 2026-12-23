@@ -73,7 +73,7 @@ test("top context strip selects contexts, keeps drafts and survives a collapsed 
   test.setTimeout(180_000);
 
   const alpha = await createProject(request, "Alpha");
-  await createProject(request, "Beta");
+  const beta = await createProject(request, "Beta");
   const alphaChat = await createProjectChat(request, alpha, "Alpha open chat");
   const standalone = await seedConversation(request, { title: "Standalone open" });
   await addToSharedTabs(request, [alphaChat, standalone.id]);
@@ -104,13 +104,14 @@ test("top context strip selects contexts, keeps drafts and survives a collapsed 
   );
   expect(overflow).toBeLessThanOrEqual(5);
 
-  // An unsent NEW-chat draft must survive context switches: it lives in the
-  // stable `chat:new` panel, which context switching never replaces.
-  const draftPanel = page.locator(
-    '[data-testid="dockview-direct-panel"][data-conversation-id="new"]',
+  // An unsent draft belongs to its context: fill the Chats draft, switch to a
+  // project (which opens ITS OWN draft) and back, and the original text is
+  // still there. The panel never remounts because its context stays parked.
+  const chatsDraft = page.locator(
+    '[data-testid="workspace-context-chats"] [data-testid="dockview-direct-panel"][data-conversation-id="new"]',
   );
   const draftText = "unsent draft survives context switches";
-  await draftPanel.locator("textarea").first().fill(draftText);
+  await chatsDraft.locator("textarea").first().fill(draftText);
 
   // Project with an open chat: selects the context and activates that chat.
   await strip(page).getByRole("tab", { name: "Alpha" }).click();
@@ -120,13 +121,18 @@ test("top context strip selects contexts, keeps drafts and survives a collapsed 
   );
   await expect(page).toHaveURL(new RegExp(`#/chat/${alphaChat}$`));
 
-  // Project with zero chats: selects the context and lands on new chat.
+  // Project with zero chats: selects the context and lands on ITS draft.
   await strip(page).getByRole("tab", { name: "Beta" }).click();
   await expect(strip(page).getByRole("tab", { name: "Beta" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   await expect(page).toHaveURL(/#\/chat\/new$/);
+  // Beta owns its own context and its own draft runtime: the Chats draft text
+  // did not move into it.
+  const betaContext = page.locator(`[data-testid="workspace-context-project:${beta}"]`);
+  await expect(betaContext).toHaveCount(1);
+  await expect(betaContext.locator("textarea").first()).toHaveValue("");
 
   // Chats: selects standalone and returns to the active standalone chat.
   await strip(page).getByRole("tab", { name: "Chats" }).click();
@@ -135,15 +141,9 @@ test("top context strip selects contexts, keeps drafts and survives a collapsed 
     "true",
   );
   await expect(page).toHaveURL(new RegExp(`#/chat/${standalone.id}$`));
-  // The draft panel (and its runtime) stayed mounted across every switch.
-  await expect(draftPanel).toHaveCount(1);
-  // KNOWN DRAFT DEFECT (R2e-owned, reported not silently fixed): changing the
-  // welcome scope from the strip retargets the draft, so its unsent text is
-  // empty here. Recorded in the R2a report for approval to defer.
-  console.log(
-    "R2A draftTextAfterSwitch",
-    JSON.stringify(await draftPanel.locator("textarea").first().inputValue()),
-  );
+  // The originating draft panel, its runtime and its TEXT survived.
+  await expect(chatsDraft).toHaveCount(1);
+  await expect(chatsDraft.locator("textarea").first()).toHaveValue(draftText);
 
   // Collapsed-sidebar guardrail: the toggle and the strip stay usable.
   await expect(toggle).toBeVisible();
@@ -238,7 +238,10 @@ test("project tab close is a window-local dismissal, not a folder close, and reo
   test.setTimeout(180_000);
   const alpha = await createProject(request, "Alpha");
   const alphaChat = await createProjectChat(request, alpha, "Alpha close/reopen");
-  await addToSharedTabs(request, [alphaChat]);
+  const standalone = await seedConversation(request, { title: "Standalone close target" });
+  await addToSharedTabs(request, [alphaChat, standalone.id]);
+  // Visit the standalone first so it is the remembered Chats chat.
+  await openChat(page, standalone.id);
   await openChat(page, alphaChat);
   await expect(strip(page).getByRole("tab", { name: "Alpha" })).toHaveAttribute(
     "aria-selected",
@@ -247,6 +250,15 @@ test("project tab close is a window-local dismissal, not a folder close, and reo
 
   await page.getByRole("button", { name: "Hide Alpha tab" }).click();
   await expect(strip(page).getByRole("tab", { name: "Alpha" })).toHaveCount(0);
+  // Closing the ACTIVE project tab switches the workspace context: the window
+  // leaves the project conversation for the Chats context (its remembered
+  // standalone chat here) instead of showing a Chats-selected strip over a
+  // still-active project chat.
+  await expect(page).toHaveURL(new RegExp(`#/chat/${standalone.id}$`));
+  await expect(strip(page).getByRole("tab", { name: "Chats" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   // The registered folder and its conversation are untouched.
   const folders = (await (await request.get("/api/folders")).json()) as Array<{
     id: string;
@@ -259,4 +271,15 @@ test("project tab close is a window-local dismissal, not a folder close, and reo
   await strip(page).getByRole("button", { name: "Reopen project tab" }).click();
   await page.getByRole("menuitem", { name: "Alpha" }).click();
   await expect(strip(page).getByRole("tab", { name: "Alpha" })).toBeVisible();
+
+  // Reopening a dismissed project from history (deep link, no strip click)
+  // restores its tab too - a dismissed tab never becomes a phantom context.
+  await page.getByRole("button", { name: "Hide Alpha tab" }).click();
+  await expect(strip(page).getByRole("tab", { name: "Alpha" })).toHaveCount(0);
+  await page.goto(`/#/chat/${alphaChat}`);
+  await expect(strip(page).getByRole("tab", { name: "Alpha" })).toBeVisible({ timeout: 20000 });
+  await expect(strip(page).getByRole("tab", { name: "Alpha" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 });

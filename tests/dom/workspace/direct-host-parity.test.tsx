@@ -18,6 +18,8 @@ import { createRoot, type Root } from "react-dom/client";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../../helpers/repo-root";
+import { WorkspaceContextProvider } from "@web/features/workspace/state/workspaceContextProvider";
+import { projectContext } from "@web/features/workspace/state/workspaceContext";
 
 // --- Observable state captured from the faked modules -----------------------
 let runtimeCounter = 0;
@@ -285,17 +287,23 @@ describe("Draft-aware Direct host", () => {
   it("binds the materialized id exactly once with the engine the owner recorded", async () => {
     useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: "chat:new" });
     fakeMaterializedEngine = "direct";
-    const resolveSpy = mock((_id: string, _engine?: string) => {});
+    const resolveSpy = mock((_id: string, _engine?: string, _context?: string) => {});
     useChatTabsStore.setState({ resolveDraftId: resolveSpy });
 
-    const host = mountElement(<DraftChatHost />);
+    const host = mountElement(
+      <WorkspaceContextProvider contextKey={projectContext("p1")}>
+        <DraftChatHost />
+      </WorkspaceContextProvider>,
+    );
     await settle();
     expect(capturedOnThreadIdChange).toBeDefined();
 
     act(() => capturedOnThreadIdChange?.("new-conv-1"));
 
     expect(resolveSpy).toHaveBeenCalledTimes(1);
-    expect(resolveSpy).toHaveBeenCalledWith("new-conv-1", "direct");
+    // The ORIGINATING draft's context travels with the binding - never the
+    // currently selected tab.
+    expect(resolveSpy).toHaveBeenCalledWith("new-conv-1", "direct", "project:p1");
     expect(query(host, "chat-window")?.getAttribute("data-draft")).toBe("true");
     expect(query(host, "chat-header")?.getAttribute("data-thread-id")).toBe("new");
   });
@@ -304,7 +312,7 @@ describe("Draft-aware Direct host", () => {
     useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: "chat:new" });
     fakeMaterializedEngine = null;
     useWelcomeEngineStore.setState({ engine: "opencode" });
-    const resolveSpy = mock((_id: string, _engine?: string) => {});
+    const resolveSpy = mock((_id: string, _engine?: string, _context?: string) => {});
     useChatTabsStore.setState({ resolveDraftId: resolveSpy });
 
     mountElement(<DraftChatHost />);
@@ -312,7 +320,7 @@ describe("Draft-aware Direct host", () => {
     act(() => capturedOnThreadIdChange?.("new-conv-2"));
 
     expect(resolveSpy).toHaveBeenCalledTimes(1);
-    expect(resolveSpy).toHaveBeenCalledWith("new-conv-2", "opencode");
+    expect(resolveSpy).toHaveBeenCalledWith("new-conv-2", "opencode", undefined);
   });
 
   it("resolves the materialized id without stealing focus when the user switched tabs", async () => {

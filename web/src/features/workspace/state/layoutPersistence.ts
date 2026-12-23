@@ -16,8 +16,46 @@ import { desiredPanelKeys } from "../panelRegistry";
 
 export const DOCKVIEW_LAYOUT_STORAGE_KEY = "tbai:dockview-layout";
 export const DOCKVIEW_LAYOUT_VERSION = 1;
+/** Namespace of the per-window, per-context layout records. */
+export const DOCKVIEW_LAYOUT_SCOPED_PREFIX = "tbai:dockview-layout:v2";
 /** Coalesce the burst of layout-change reasons into one write. */
 export const DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS = 250;
+
+/**
+ * Storage key of one window's layout for one workspace context.
+ *
+ * Window-scoped on purpose: two windows showing the same project must be able
+ * to keep independent geometry, which a context-only localStorage key cannot
+ * express. The window id is the app's existing session window identity.
+ */
+export function scopedLayoutKey(windowId: string, contextKey: string): string {
+  return `${DOCKVIEW_LAYOUT_SCOPED_PREFIX}:${windowId}:${contextKey}`;
+}
+
+/**
+ * Load a context's layout: its own scoped record first, then the LEGACY global
+ * record as a one-way migration source. The legacy key is never deleted or
+ * rewritten here - a rollback (or an unparseable new record) must still find
+ * the previous layout intact.
+ */
+export function loadScopedLayout(
+  storageKey: string,
+  allowedTabKeys: readonly string[],
+  storage?: LayoutStorage,
+): SerializedDockview | null {
+  const scoped = loadLayout(storageKey, allowedTabKeys, storage);
+  if (scoped) return scoped;
+  return loadLayout(undefined, allowedTabKeys, storage);
+}
+
+/** Persist a context's layout under its window-scoped key. */
+export function saveScopedLayout(
+  layout: SerializedDockview,
+  storageKey: string,
+  storage?: LayoutStorage,
+): void {
+  saveLayout(layout, storageKey, storage);
+}
 
 export interface PersistedLayout {
   version: number;

@@ -178,6 +178,8 @@ function harness(opts: {
   initialPanels?: string[];
   /** Overrides the recording persist (e.g. to exercise a failing write). */
   persist?: (layout: SerializedLayout) => void;
+  /** Live key mapping, as the production draft alias supplies. */
+  mapPanelKey?: (key: string) => string;
 }): Harness {
   const api = new FakeApi();
   api.panels = (opts.initialPanels ?? []).map((id) => ({ id }));
@@ -189,6 +191,7 @@ function harness(opts: {
   const controller = new DockviewController({
     api,
     openTabKeys: opts.openTabKeys,
+    ...(opts.mapPanelKey ? { mapPanelKey: opts.mapPanelKey } : {}),
     onPanelClose: (tabKey) => closed.push(tabKey),
     persist: (layout) => {
       if (opts.persist) opts.persist(layout);
@@ -481,14 +484,27 @@ describe("DockviewController — imperative focus/open (Phase E route controller
     expect(h.api.addPanelCalls).toEqual([]);
   });
 
-  it("opens a missing panel then focuses it (deep link / draft focus)", () => {
-    const h = harness({ openTabKeys: [], initialPanels: [] });
+  it("opens a missing panel that belongs to this host, then focuses it (deep link / draft focus)", () => {
+    const h = harness({ openTabKeys: ["agent:deep"], initialPanels: [] });
     h.flushMicrotasks();
 
     h.controller.focusOrOpen("agent:deep");
 
     expect(h.api.addPanelCalls.map((c) => c.id)).toEqual(["agent:deep"]);
     expect(h.api.activePanelCalls).toEqual(["agent:deep"]);
+  });
+
+  it("never opens a panel outside this host's canonical set (no second host per conversation)", () => {
+    // The multi-context shell mounts one Dockview per workspace context. A
+    // focus call routed to the wrong context must not mint a rival host for a
+    // chat that belongs to another context - that was a real ping-pong loop.
+    const h = harness({ openTabKeys: [], initialPanels: [] });
+    h.flushMicrotasks();
+
+    h.controller.focusOrOpen("agent:other-context");
+
+    expect(h.api.addPanelCalls).toEqual([]);
+    expect(h.api.activePanelCalls).toEqual([]);
   });
 
   it("ignores a non-canonical key", () => {
@@ -512,5 +528,71 @@ describe("DockviewController — imperative focus/open (Phase E route controller
     // No conversation close, and reconciliation re-adds a fresh panel.
     expect(h.closed).toEqual([]);
     expect(h.api.addPanelCalls.map((c) => c.id)).toEqual(["chat:new"]);
+  });
+});
+
+describe("DockviewController - live key mapping (draft alias)", () => {
+  it("maps pushed keys at reconcile time, so a stale push never mounts a second panel", () => {
+    // The draft alias changes WITHOUT a React value change. A key array pushed
+    // before materialization still carries the canonical conversation id; by
+    // the time reconciliation runs the alias owns it. Mapping at the point of
+    // use is what prevents a second host - and a second runtime - for one chat.
+    let materialized: string | null = null;
+    const h = harness({
+      openTabKeys: ["chat:new"],
+      initialPanels: ["chat:new"],
+      mapPanelKey: (key) => (key === materialized ? "chat:new" : key),
+    });
+    h.flushMicrotasks();
+    h.api.addPanelCalls = [];
+
+    h.controller.setOpenTabKeys(["chat:new", "chat:conv-1"]);
+    // Materialization completes before the scheduled reconcile executes.
+    materialized = "chat:conv-1";
+    h.flushMicrotasks();
+
+    expect(h.api.addPanelCalls).toEqual([]);
+    expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:new"]);
+  });
+
+  it("still adds a genuinely new panel the mapping does not own", () => {
+    const h = harness({
+      openTabKeys: ["chat:new"],
+      initialPanels: ["chat:new"],
+      mapPanelKey: (key) => (key === "chat:conv-1" ? "chat:new" : key),
+    });
+    h.flushMicrotasks();
+    h.api.addPanelCalls = [];
+
+    h.controller.setOpenTabKeys(["chat:new", "chat:other"]);
+    h.flushMicrotasks();
+
+    expect(h.api.addPanelCalls.map((call) => call.id)).toEqual(["chat:other"]);
+  });
+});
+
+describe("DockviewController - duplicate-host convergence", () => {
+  it("removes a panel that the live mapping says is the same chat as a mounted one", () => {
+    // A stale reconciliation can mount the canonical panel beside the aliased
+    // draft panel for the same conversation. Two panels mean two runtimes.
+    const h = harness({
+      openTabKeys: ["chat:new"],
+      initialPanels: ["chat:new", "chat:conv-1"],
+      mapPanelKey: (key) => (key === "chat:conv-1" ? "chat:new" : key),
+    });
+    h.flushMicrotasks();
+
+    expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:new"]);
+    // The removal is a reconciliation removal, never a user close.
+    expect(h.closed).toEqual([]);
+  });
+
+  it("keeps both panels when the mapping is identity", () => {
+    const h = harness({
+      openTabKeys: ["chat:a", "chat:b"],
+      initialPanels: ["chat:a", "chat:b"],
+    });
+    h.flushMicrotasks();
+    expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:a", "chat:b"]);
   });
 });

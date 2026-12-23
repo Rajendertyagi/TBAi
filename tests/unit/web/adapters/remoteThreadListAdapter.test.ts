@@ -1,10 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { createRemoteThreadListAdapter } from "@web/adapters/remoteThreadListAdapter.tsx";
+import { currentDraftClientRequestId } from "@web/features/chat/state/materializeDraft";
+import { projectContext } from "@web/features/workspace/state/workspaceContext";
+import { resetContextTabsForTests } from "@web/features/workspace/state/contextTabsStore";
 import { useWelcomeScopeStore } from "@web/features/chat/state/welcomeScope.ts";
 import { useWelcomeEngineStore } from "@web/features/chat/state/welcomeEngine.ts";
 import { useSettingsStore } from "@web/features/providers/state/providersStore";
 
 const realFetch = globalThis.fetch;
+
+// Every case starts from a clean window-local context/draft state: a draft key
+// or materialized binding leaking across cases would make the idempotency
+// assertions meaningless.
+beforeEach(() => resetContextTabsForTests());
 
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown): void {
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
@@ -354,31 +362,34 @@ describe("adapter initialize() — Phase 2 one-shot draft carry", () => {
     expect(posted.reasoningLevel).toBeNull();
   });
 
-  it("[P2-06b] project fallback retry carries the same fields + opencodeAutoApprove", async () => {
-    useWelcomeScopeStore.getState().setScope({ mode: "project", folderId: "gone" });
+  it("[P2-06b] a failed project create preserves scope: one request, same fields, same key", async () => {
     useSettingsStore.getState().selectChatTarget("prov-retry", "model-retry");
     useSettingsStore.getState().setSelectedReasoningLevel("low");
     const bodies: unknown[] = [];
-    let calls = 0;
     globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
       if (String(url).endsWith("/api/conversations") && init?.method === "POST") {
-        calls += 1;
         bodies.push(JSON.parse(String(init.body)));
-        if (calls === 1) return failure(400, "stale folder");
+        return failure(400, "Project folder is not available");
       }
       return { ok: true, status: 200, json: async () => ({ id: "c-retry" }) } as Response;
     }) as typeof fetch;
 
-    const adapter = createRemoteThreadListAdapter();
-    await expect(adapter.initialize("__LOCALID_retry")).resolves.toEqual({
-      remoteId: "c-retry",
+    const adapter = createRemoteThreadListAdapter({
+      draftContext: () => projectContext("gone"),
     });
-    expect(bodies).toHaveLength(2);
-    const retry = bodies[1] as Record<string, unknown>;
-    expect(retry.workspaceMode).toBe("simple");
-    expect(retry.providerId).toBe("prov-retry");
-    expect(retry.modelId).toBe("model-retry");
-    expect(retry.reasoningLevel).toBe("low");
-    expect(retry.opencodeAutoApprove).toBe(false);
+    await expect(adapter.initialize("__LOCALID_retry")).rejects.toThrow(/400/);
+    // No silent fallback to a standalone chat: the intended scope is kept.
+    expect(bodies).toHaveLength(1);
+    const first = bodies[0] as Record<string, unknown>;
+    expect(first.workspaceMode).toBe("project");
+    expect(first.workspaceFolderId).toBe("gone");
+    expect(first.providerId).toBe("prov-retry");
+    expect(first.modelId).toBe("model-retry");
+    expect(first.reasoningLevel).toBe("low");
+    expect(first.opencodeAutoApprove).toBe(false);
+    // The draft kept its idempotency key for a retry of the same intent.
+    expect(currentDraftClientRequestId(projectContext("gone"))).toBe(
+      first.clientRequestId as string,
+    );
   });
 });

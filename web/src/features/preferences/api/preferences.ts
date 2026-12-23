@@ -1,5 +1,8 @@
 import { apiFetch } from "../../../lib/platform";
+import { originWindowId } from "../../../lib/window-id";
 import type { WorkspacePreferencesSnapshot } from "../state/types";
+
+export { originWindowId } from "../../../lib/window-id";
 
 export interface PreferencesConflictResponse {
   error: string;
@@ -19,25 +22,6 @@ export class PreferencesConflictError extends Error {
     this.snapshot = response.snapshot;
   }
 }
-
-function getOriginWindowId(): string {
-  if (typeof window === "undefined") return "server";
-  try {
-    const key = "tbai:window-id";
-    const existing = window.sessionStorage.getItem(key);
-    if (existing) return existing;
-    const id =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `w_${Math.random().toString(36).slice(2)}`;
-    window.sessionStorage.setItem(key, id);
-    return id;
-  } catch {
-    return `w_${Math.random().toString(36).slice(2)}`;
-  }
-}
-
-export const originWindowId = getOriginWindowId();
 
 async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;

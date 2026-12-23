@@ -18,6 +18,7 @@ import { logger } from "../lib/logger";
 import { useSettingsStore } from "@/features/providers/state/providersStore";
 import { useWelcomeEngineStore } from "../features/chat/state/welcomeEngine";
 import { useChatTabsStore } from "../features/chat/state/chatTabs";
+import { useWorkspaceContextKey } from "../features/workspace/state/workspaceContextProvider";
 import { captureDraftSnapshot, materializeDraft } from "../features/chat/state/materializeDraft";
 import { setPendingFirstMessage } from "../features/chat/state/pendingFirstMessage";
 import { useStreamRecoveryStore } from "../features/chat/state/streamRecovery";
@@ -416,9 +417,12 @@ function Composer({
   // error; offline is already gated by the inert button below.
   const [codeSending, setCodeSending] = useState(false);
   const [codeSendError, setCodeSendError] = useState<string | null>(null);
+  // The draft belongs to one workspace context; this host reads it from its
+  // owning Dockview context so a send can never retarget another tab's draft.
+  const workspaceContextKey = useWorkspaceContextKey();
   const sendOpenCodeDraft = async () => {
     if (codeSending || !composerText.trim()) return;
-    const snapshot = captureDraftSnapshot();
+    const snapshot = captureDraftSnapshot(workspaceContextKey ?? undefined);
     if (snapshot.engine !== "opencode") {
       // Engine flipped between render and click: fall back to the library
       // Direct send rather than dropping the user's click.
@@ -434,7 +438,9 @@ function Composer({
       // by materialize): revert so it cannot leak into a later Direct draft.
       useSettingsStore.getState().revertChatTarget();
       clearComposerDraft(threadKey);
-      useChatTabsStore.getState().resolveDraftId(created.id, snapshot.engine);
+      useChatTabsStore
+        .getState()
+        .resolveDraftId(created.id, snapshot.engine, workspaceContextKey ?? undefined);
       // Separate shared-membership operation after pending handoff is staged.
       // Non-awaited, failure-isolated: never blocks/clears/duplicates/resends
       // the first prompt and never reported as creation/send failure.

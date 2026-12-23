@@ -185,9 +185,15 @@ describe("workspace activation — wiring guards", () => {
     expect(source).toContain("activateWorkspacePanel(canonicalKey)");
     expect(source).toContain("activateWorkspacePanel(activeTabKey)");
     // The panel-id -> canonical-key mapping is registered on both activation
-    // paths so a materialized draft's disposal resolves `chat:<id>`.
-    expect(source).toContain("if (panelId) registerPanelCanonicalKey(panelId, canonicalKey)");
-    expect(source).toContain("registerPanelCanonicalKey(panelIdFor(activeTabKey), activeTabKey)");
+    // paths so a materialized draft's disposal resolves `chat:<id>`. The host
+    // scope is part of the call (each context has its own `chat:new` panel);
+    // matched by invariant, not by formatter line wrapping.
+    expect(source).toMatch(
+      /if \(panelId\) registerPanelCanonicalKey\(\s*panelId,\s*canonicalKey,\s*contextKey,?\s*\)/,
+    );
+    expect(source).toMatch(
+      /registerPanelCanonicalKey\(\s*panelIdFor\(activeTabKey\),\s*activeTabKey,\s*contextKey,?\s*\)/,
+    );
     // Direct history recovery stays chat-only and untouched.
     expect(source).toContain('parsed?.kind === "chat" && parsed.ref !== NEW_DRAFT_TAB_ID');
     expect(source).toContain("activateHistoryConversation(parsed.ref)");
@@ -199,7 +205,11 @@ describe("workspace activation — wiring guards", () => {
       "web/src/features/workspace/components/DirectPanel.tsx",
     ]) {
       const source = await Bun.file(path.join(REPO_ROOT, relative)).text();
-      expect(source).toContain("useDisposeWorkspacePanelOnUnmount(panelId)");
+      // Disposal is keyed by the immutable panel id plus the host context (the
+      // same `chat:new` id exists in every context). Whitespace-tolerant.
+      expect(source).toMatch(
+        /useDisposeWorkspacePanelOnUnmount\(\s*panelId,\s*contextKey \?\? undefined,?\s*\)/,
+      );
     }
   });
 });

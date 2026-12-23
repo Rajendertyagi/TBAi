@@ -1,8 +1,13 @@
 import { describe, it, expect, mock } from "bun:test";
 import {
+  notifyConversationMutations,
   renameConversation,
   setConversationStatus,
 } from "@web/features/chat/state/conversationMutations";
+import {
+  getConversationMetaVersion,
+  subscribeConversationMetaVersion,
+} from "@web/features/chat/state/conversationMeta";
 import { deleteConversation } from "@web/features/chat/state/deleteConversation.ts";
 
 describe("Conversation Mutations Domain Module", () => {
@@ -66,5 +71,26 @@ describe("Conversation Mutations Domain Module", () => {
     expect(calls.some((u) => u.includes("/api/conversations/c999"))).toBe(true);
 
     globalThis.fetch = originalFetch;
+  });
+
+  it("message persistence never invalidates scope metadata; metadata mutations do", () => {
+    // Every streamed/persisted message emits the default reason. Re-probing
+    // conversation metadata on those would be one request per message.
+    let notified = 0;
+    const unsubscribe = subscribeConversationMetaVersion(() => {
+      notified += 1;
+    });
+    try {
+      const before = getConversationMetaVersion();
+      notifyConversationMutations();
+      expect(getConversationMetaVersion()).toBe(before);
+      expect(notified).toBe(0);
+
+      notifyConversationMutations("metadata");
+      expect(getConversationMetaVersion()).toBeGreaterThan(before);
+      expect(notified).toBe(1);
+    } finally {
+      unsubscribe();
+    }
   });
 });

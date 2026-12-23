@@ -258,12 +258,21 @@ async function startRunningTurn(harness: Harness): Promise<Mounted> {
 
 describe("stale-running recovery reaches the runtime", () => {
   it("clears the spinner and restores Send when an idle probe settles the turn", async () => {
-    const harness = createHarness(async (call) => (call === 1 ? "running" : "not-running"));
+    // The turn's `running` state is TRANSIENT: the silence probes answer on a
+    // 25/50/100 ms schedule, so a fixed answer sequence can settle the turn
+    // between two 10 ms poll ticks under load - the assertion then waits for a
+    // state that already came and went (observed as a 10.4 s parallel-only
+    // timeout). The probe answer is therefore gated: it stays `running` until
+    // this test has observed the running state, then the idle answer is
+    // released. The behavior asserted is unchanged; only the race is removed.
+    let probeAnswer: V2ActivityState = "running";
+    const harness = createHarness(async () => probeAnswer);
     try {
       const scene = await startRunningTurn(harness);
       expect((testId(scene, "send") as HTMLButtonElement).disabled).toBe(true);
       expect(scene.container.querySelector("[data-primary-status]")).not.toBeNull();
 
+      probeAnswer = "not-running";
       await waitFor(() => testId(scene, "running").textContent === "false");
 
       expect((testId(scene, "send") as HTMLButtonElement).disabled).toBe(false);

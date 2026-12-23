@@ -57,7 +57,7 @@ describe("DockviewWorkspace adapter contract", () => {
     // must observe the restored layout. Swapping these two statements regresses
     // the deep-link-before-hydration case.
     const startAt = source.indexOf("controller.start()");
-    const readyAt = source.indexOf("onHandleReady?.()");
+    const readyAt = source.indexOf("onHandleReadyRef.current?.()");
     expect(startAt).toBeGreaterThan(-1);
     expect(readyAt).toBeGreaterThan(-1);
     expect(startAt).toBeLessThan(readyAt);
