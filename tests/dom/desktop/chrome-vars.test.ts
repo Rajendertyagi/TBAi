@@ -131,17 +131,24 @@ describe("the top window bar owns the chrome", () => {
   const shell = readFileSync(repoPath("web", "src", "app", "layout", "AppShell.tsx"), "utf8");
   const columnRow = shell.indexOf("<ActivityBar />");
 
-  it("renders every chrome cluster in the bar above the columns", () => {
+  it("renders every chrome cluster in the title bar beside the full-height left column", () => {
     expect(columnRow).toBeGreaterThan(-1);
+    // R2a (owner-approved 2026-12-21): the sidebar column runs full height and
+    // the title strip starts at its right edge, so the bar is NOT above the
+    // columns anymore - it follows the left column in source order.
+    const titleBar = shell.indexOf("--title-bar-height");
+    expect(titleBar).toBeGreaterThan(-1);
+    expect(columnRow).toBeLessThan(titleBar);
     for (const cluster of [
       "<LeftEdgeChrome />",
+      "<ContextTabs />",
       "<TabStrip />",
       "<RightEdgeChrome />",
       "<WindowControls />",
     ]) {
       const at = shell.indexOf(cluster);
       expect(at, `${cluster} must be rendered`).toBeGreaterThan(-1);
-      expect(at, `${cluster} must precede the column row`).toBeLessThan(columnRow);
+      expect(at, `${cluster} must live in the title bar`).toBeGreaterThan(titleBar);
     }
   });
 

@@ -133,7 +133,29 @@ function pressShortcut(): void {
   });
 }
 
+const realFetch = globalThis.fetch;
+let folderStatuses: Record<string, number> = {};
+
+/** Folder registry probe: the pruning authority is GET /api/folders/:id. */
+function installFolderProbeStub(): void {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    for (const [id, status] of Object.entries(folderStatuses)) {
+      if (url.includes(`/api/folders/${id}`)) {
+        return new Response(status === 404 ? "missing" : "ok", { status });
+      }
+    }
+    // The folder LIST endpoint must parse as JSON (the store assigns it).
+    if (/\/api\/folders(\?|$)/.test(url)) {
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("ok", { status: 200 });
+  }) as typeof fetch;
+}
+
 beforeEach(() => {
+  folderStatuses = {};
+  installFolderProbeStub();
   nextProbe = { status: "unknown", data: null };
   probeResults = {};
   probeCalls = [];
@@ -155,6 +177,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  globalThis.fetch = realFetch;
   if (root) act(() => root.unmount());
   container?.remove();
 });
@@ -617,21 +640,26 @@ describe("pin vs follow", () => {
     expect(pin.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("clears a stale project pin once the folder registry confirms the list", async () => {
+  it("clears a stale project pin once the folder probe confirms deletion", async () => {
+    folderStatuses = { "folder-gone": 404 };
+    installFolderProbeStub();
     useRightPanelStore.setState({
       pinnedScopeRef: { kind: "project", folderId: "folder-gone" },
     });
-    useFoldersStore.setState({ foldersLoaded: true, folders: [] });
     mount();
     await settle();
 
     expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
   });
 
-  it("keeps a project pin while the folder list is unloaded or still contains it", async () => {
+  it("keeps a project pin while the folder probe reports existing or unavailable", async () => {
+    folderStatuses = { "folder-1": 200 };
+    installFolderProbeStub();
     useRightPanelStore.setState({
       pinnedScopeRef: { kind: "project", folderId: "folder-1" },
     });
+    // The OPEN list is irrelevant to pruning authority: unloaded or missing
+    // from it does not mean deleted.
     useFoldersStore.setState({ foldersLoaded: false, folders: [] });
     mount();
     await settle();
@@ -640,23 +668,7 @@ describe("pin vs follow", () => {
       folderId: "folder-1",
     });
 
-    useFoldersStore.setState({
-      foldersLoaded: true,
-      folders: [
-        {
-          id: "folder-1",
-          name: "Project A",
-          alias: null,
-          path: "D:/Temp/project-a",
-          color: "#ef4444",
-          isOpen: true,
-          sortOrder: 0,
-          kind: "regular",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
-      ],
-    });
+    useFoldersStore.setState({ foldersLoaded: true, folders: [] });
     await settle();
     expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
       kind: "project",

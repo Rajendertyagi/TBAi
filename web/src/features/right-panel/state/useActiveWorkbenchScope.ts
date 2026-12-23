@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkspaceRef } from "@shared/workspaceRef";
+import { apiFetch } from "../../../lib/platform";
 import { NEW_DRAFT_TAB_ID, parseTabKey, useChatTabsStore } from "../../chat/state/chatTabs";
 import { probeConversation } from "../../chat/state/conversationExistence";
 import { useFoldersStore } from "../../folders/state/foldersStore";
@@ -231,52 +232,152 @@ function conversationSweepIds(
  *   a deleted conversation that was not the active tab survived every restart.
  */
 export function useWorkbenchScopePruning(): void {
-  const foldersLoaded = useFoldersStore((s) => s.foldersLoaded);
-  const folders = useFoldersStore((s) => s.folders);
   const scopes = useRightPanelStore((s) => s.scopes);
   const pinnedScopeRef = useRightPanelStore((s) => s.pinnedScopeRef);
   const activeConversationRef = useChatTabsStore((s) => {
     const parsed = s.localActiveKey ? parseTabKey(s.localActiveKey) : null;
     return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   });
-  const sweepKey = conversationSweepIds(scopes, pinnedScopeRef, activeConversationRef).join("\n");
+  const conversationSweep = conversationSweepIds(
+    scopes,
+    pinnedScopeRef,
+    activeConversationRef,
+  ).join("\n");
+  const projectSweep = projectSweepIds(scopes, pinnedScopeRef).join("\n");
 
   useEffect(() => {
-    if (!foldersLoaded) return;
-    useRightPanelStore.getState().pruneProjectScopes(folders.map((folder) => folder.id));
-  }, [foldersLoaded, folders]);
+    if (!conversationSweep) return undefined;
+    return sweepConfirmedGone(
+      conversationSweep.split("\n"),
+      async (id) => (await probeConversation(id)).status,
+      (id) => useRightPanelStore.getState().pruneConversationScope(id),
+    );
+  }, [conversationSweep]);
 
+  // Project scopes are pruned ONLY on a confirmed 404 from the folder registry -
+  // never from an open-only list. "Remove from workspace" closes a folder
+  // (is_open = 0); the folder and its saved workbench state must survive that,
+  // and a network failure is not evidence of deletion.
   useEffect(() => {
-    if (!sweepKey) return;
-    let cancelled = false;
-    const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+    if (!projectSweep) return undefined;
+    return sweepProjectScopes(projectSweep.split("\n"));
+  }, [projectSweep]);
+}
 
-    const attempt = (id: string, retryIndex: number): void => {
-      void probeConversation(id).then((probe) => {
-        if (cancelled) return;
-        if (probe.status === "unknown") {
-          const delay = PROBE_RETRY_DELAYS_MS[retryIndex];
-          if (delay !== undefined) {
-            const timer = setTimeout(() => {
-              retryTimers.delete(timer);
-              attempt(id, retryIndex + 1);
-            }, delay);
-            retryTimers.add(timer);
-          }
-          return;
-        }
-        // Confirmed 404 only: an existing row keeps its bucket and pin.
-        if (probe.status === "gone") {
-          useRightPanelStore.getState().pruneConversationScope(id);
-        }
-      });
-    };
+/**
+ * Confirm-only project sweep.
+ *
+ * `pruneProjectScopes` takes the CONFIRMED-EXISTING set and drops every stored
+ * project scope outside it, so each probe's verdict is accumulated and the call
+ * is made with every id except confirmed-gone ones: a pending or unknown probe
+ * keeps its scope. A closed folder answers 2xx and is kept.
+ */
+function sweepProjectScopes(ids: readonly string[]): () => void {
+  let cancelled = false;
+  const verdicts = new Map<string, ProbeVerdict>();
+  const retryTimers = new Set<ReturnType<typeof setTimeout>>();
 
-    for (const id of sweepKey.split("\n")) attempt(id, 0);
-    return () => {
-      cancelled = true;
-      for (const timer of retryTimers) clearTimeout(timer);
-      retryTimers.clear();
-    };
-  }, [sweepKey]);
+  const settle = (): void => {
+    const keep = ids.filter((id) => verdicts.get(id) !== "gone");
+    useRightPanelStore.getState().pruneProjectScopes(keep);
+  };
+
+  const attempt = (id: string, retryIndex: number): void => {
+    void probeFolderExistence(id).then((verdict) => {
+      if (cancelled) return;
+      if (verdict === "unknown") {
+        const delay = PROBE_RETRY_DELAYS_MS[retryIndex];
+        if (delay !== undefined) {
+          const timer = setTimeout(() => {
+            retryTimers.delete(timer);
+            attempt(id, retryIndex + 1);
+          }, delay);
+          retryTimers.add(timer);
+        }
+        return;
+      }
+      verdicts.set(id, verdict);
+      settle();
+    });
+  };
+
+  for (const id of ids) attempt(id, 0);
+  return () => {
+    cancelled = true;
+    for (const timer of retryTimers) clearTimeout(timer);
+    retryTimers.clear();
+  };
+}
+
+/**
+ * Project scope ids the workbench still holds state for (stored buckets or the
+ * pin), sorted for a stable effect key.
+ */
+function projectSweepIds(
+  scopes: Readonly<Record<string, unknown>>,
+  pinned: WorkspaceRef | null,
+): string[] {
+  const ids = new Set<string>();
+  for (const key of Object.keys(scopes)) {
+    const ref = parseWorkspaceRefKey(key);
+    if (ref?.kind === "project") ids.add(ref.folderId);
+  }
+  if (pinned?.kind === "project") ids.add(pinned.folderId);
+  return [...ids].sort();
+}
+
+/** Existence probe for one registered folder: 2xx exists, 404 confirmed gone. */
+async function probeFolderExistence(folderId: string): Promise<ProbeVerdict> {
+  try {
+    const res = await apiFetch(`/api/folders/${encodeURIComponent(folderId)}`);
+    if (res.ok) return "exists";
+    if (res.status === 404) return "gone";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+type ProbeVerdict = "exists" | "gone" | "unknown";
+
+/**
+ * Bounded confirm-only sweep shared by the conversation and project halves.
+ *
+ * `unknown` (5xx, transport failure, abort, unreadable body) retries with the
+ * documented backoff and then leaves the state in place: a fetch failure is
+ * never an authoritative empty answer. Only a confirmed `gone` invokes
+ * `onGone`. Returns the canceller for the effect cleanup.
+ */
+function sweepConfirmedGone(
+  ids: readonly string[],
+  probe: (id: string) => Promise<ProbeVerdict>,
+  onGone: (id: string) => void,
+): () => void {
+  let cancelled = false;
+  const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  const attempt = (id: string, retryIndex: number): void => {
+    void probe(id).then((verdict) => {
+      if (cancelled) return;
+      if (verdict === "unknown") {
+        const delay = PROBE_RETRY_DELAYS_MS[retryIndex];
+        if (delay !== undefined) {
+          const timer = setTimeout(() => {
+            retryTimers.delete(timer);
+            attempt(id, retryIndex + 1);
+          }, delay);
+          retryTimers.add(timer);
+        }
+        return;
+      }
+      if (verdict === "gone") onGone(id);
+    });
+  };
+
+  for (const id of ids) attempt(id, 0);
+  return () => {
+    cancelled = true;
+    for (const timer of retryTimers) clearTimeout(timer);
+    retryTimers.clear();
+  };
 }

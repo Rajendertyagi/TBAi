@@ -11,6 +11,8 @@ import type { Folder, FolderGroup, FolderLink } from "../../../types/index";
 interface FoldersState {
   folders: Folder[];
   folderGroups: FolderGroup[];
+  /** Full registry including closed (is_open = 0) and hidden chat folders. */
+  allFolders: Folder[];
   /** Globally-selected folder for navigation/UI (shared portable). */
   selectedFolderId: string | null;
   /** Per-folder expand/collapse state (shared portable). */
@@ -18,6 +20,10 @@ interface FoldersState {
   loading: boolean;
   foldersLoaded: boolean;
   loadFolders: () => Promise<void>;
+  /** Load the full registry (closed + hidden rows) - never used as a prune authority. */
+  loadAllFolders: () => Promise<void>;
+  /** Reopen a closed registered folder (POST /api/folders/:id/open). */
+  reopenFolder: (id: string) => Promise<void>;
   /**
    * Mount-time loader for normal consumers. Reuses already-loaded folders and
    * joins a concurrent load so per-panel mounts do not issue duplicate fetches.
@@ -80,6 +86,7 @@ let ensureInFlight: Promise<void> | null = null;
 export const useFoldersStore = create<FoldersState>((set, get) => ({
   folders: [],
   folderGroups: [],
+  allFolders: [],
   selectedFolderId: null,
   folderExpanded: {},
   loading: false,
@@ -107,6 +114,16 @@ export const useFoldersStore = create<FoldersState>((set, get) => ({
       });
     ensureInFlight = promise;
     return promise;
+  },
+
+  loadAllFolders: async () => {
+    set({ allFolders: await apiJson<Folder[]>("/api/folders/all") });
+  },
+
+  reopenFolder: async (id) => {
+    await apiJson(`/api/folders/${id}/open`, { method: "POST" });
+    await get().loadFolders();
+    await get().loadAllFolders();
   },
 
   loadGroups: async () => {

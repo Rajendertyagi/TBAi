@@ -9598,3 +9598,35 @@ asserts otherwise.
   (Tailwind script gating: TSX with the global, plain/SVG HTML without,
   Tailwind-bearing HTML with) and the preview-libs build tests that copy the
   global when installed.
+
+## ADR: Window-local workspace context selection (2026-12-21)
+
+- **Status:** Accepted (R2a correction; owner-approved plan 2026-12-21)
+- **Context:** The first R2a strip reused `foldersStore.selectedFolderId` and the
+  welcome scope, both of which are shared-portable preferences synced to every
+  window. Two windows could fight over the displayed context, and the strip's
+  selection was not reconciled with the active conversation opened from
+  history/sidebar/deep links.
+- **Decision:** the top context strip's selection is window-local Zustand state
+  (`web/src/features/workspace/state/contextTabsStore.ts`) with no persist
+  middleware; `sessionStorage` (`tbai:context-tabs:v1`) survives a window reload
+  but not an app restart, where the URL/route is authoritative. The displayed
+  context is derived from the active conversation's metadata when known, else
+  from that store. Shared folder registry and conversation membership are never
+  written by the strip.
+- **Why:** window-local UI state is per JS context by construction; the repo's
+  own contract (`chatTabs`) already says each window owns local selection/route.
+  Deriving from the conversation row keeps one navigation authority instead of
+  duplicating selection in each caller.
+- **Alternatives rejected:** per-window rows in SQLite (new persistence contract
+  for ephemeral window identity); `localStorage` (shared across windows of one
+  origin - recreates the bug); encoding context in draft URLs (new route
+  contract duplicating the conversation's own scope).
+- **Consequences:** a reload restores the strip selection; a restart starts from
+  the route and shared membership. Project tab dismissal is window-local and is
+  not a folder close; reopening a registered folder stays the Folders page's
+  `POST /api/folders/:id/open`.
+- **Verification:** `tests/unit/web/workspace/contextTabsSelection.test.ts`,
+  `tests/dom/workspace/context-tabs.test.tsx`, `tests/dom/right-panel/workbench-scope-pruning.test.tsx`
+  and `tests/e2e/workspace/context-tabs.spec.ts` (two windows, history
+  reconciliation, close/reopen, draft panel survival).

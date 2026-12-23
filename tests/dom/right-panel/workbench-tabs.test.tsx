@@ -113,7 +113,29 @@ function tabLabels(): string[] {
   );
 }
 
+const realFetch = globalThis.fetch;
+let folderStatuses: Record<string, number> = {};
+
+/** Folder registry probe: the pruning authority is GET /api/folders/:id. */
+function installFolderProbeStub(): void {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    for (const [id, status] of Object.entries(folderStatuses)) {
+      if (url.includes(`/api/folders/${id}`)) {
+        return new Response(status === 404 ? "missing" : "ok", { status });
+      }
+    }
+    // The folder LIST endpoint must parse as JSON (the store assigns it).
+    if (/\/api\/folders(\?|$)/.test(url)) {
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("ok", { status: 200 });
+  }) as typeof fetch;
+}
+
 beforeEach(() => {
+  folderStatuses = {};
+  installFolderProbeStub();
   nextProbe = { status: "unknown", data: null };
   deferredProbe = null;
   focusPanel = null;
@@ -135,6 +157,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  globalThis.fetch = realFetch;
   if (root) act(() => root.unmount());
   container?.remove();
 });
@@ -320,7 +343,9 @@ describe("confirmed-only pruning through the panel", () => {
     expect(useRightPanelStore.getState().scopes["project:folder-a"]).toBeDefined();
   });
 
-  it("prunes a project scope only once the confirmed list omits it", async () => {
+  it("keeps a project scope when the folder merely leaves the OPEN list (closed, not deleted)", async () => {
+    folderStatuses = { "folder-a": 200, "folder-b": 200 };
+    installFolderProbeStub();
     useFoldersStore.setState({ folders: [FOLDER_A, FOLDER_B], foldersLoaded: true });
     openWorkbenchContent(projectA, { kind: "browser", url: "https://a.example/" });
     openWorkbenchContent(projectB, { kind: "browser", url: "https://b.example/" });
@@ -329,9 +354,22 @@ describe("confirmed-only pruning through the panel", () => {
     expect(useRightPanelStore.getState().scopes["project:folder-a"]).toBeDefined();
     expect(useRightPanelStore.getState().scopes["project:folder-b"]).toBeDefined();
 
+    // "Remove from workspace" hides the folder from /api/folders (is_open = 0).
     act(() => useFoldersStore.setState({ folders: [FOLDER_A], foldersLoaded: true }));
     await settle();
-    // folder-b is absent from the confirmed list -> pruned; folder-a stays.
+    // Both buckets survive: a closed folder is not a deleted folder.
+    expect(useRightPanelStore.getState().scopes["project:folder-a"]).toBeDefined();
+    expect(useRightPanelStore.getState().scopes["project:folder-b"]).toBeDefined();
+  });
+
+  it("prunes a project scope on a confirmed 404 folder probe", async () => {
+    folderStatuses = { "folder-a": 200, "folder-b": 404 };
+    installFolderProbeStub();
+    useFoldersStore.setState({ folders: [FOLDER_A, FOLDER_B], foldersLoaded: true });
+    openWorkbenchContent(projectA, { kind: "browser", url: "https://a.example/" });
+    openWorkbenchContent(projectB, { kind: "browser", url: "https://b.example/" });
+    mount();
+    await settle();
     expect(useRightPanelStore.getState().scopes["project:folder-a"]).toBeDefined();
     expect(useRightPanelStore.getState().scopes["project:folder-b"]).toBeUndefined();
   });

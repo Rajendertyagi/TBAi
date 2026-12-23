@@ -15,16 +15,19 @@ This document records the classification; the workflow owns the list.
 | **quarantined-flaky** | Known-unstable in this environment. Not a gate; named here so it is not mistaken for coverage. |
 | **unclassified** | On disk, collected by `e2e-full` on dispatch, gated nowhere on push. Pre-existing work in progress. |
 
-## The push-CI list (9 specs)
+## The push-CI list (11 specs)
 
 `p2-history-load-recovery`, `p2-direct-history-window`, `p2-paging`,
 `p2-live-runtime`, `p2-tool-result-persistence`, `phase-8-tabs-navigation`,
-`opencode-v2-code-route`, `appearance-scaling`, `typography-standardization`.
+`opencode-v2-code-route`, `appearance-scaling`, `typography-standardization`,
+`dockview-workspace`, `context-tabs`.
 
 The first six are the conversation-history and tool-persistence specs, where a
 silent stale-bundle run does the most damage. `opencode-v2-code-route` is the
 only browser-level coverage of the OpenCode runtime. The last two are the
-typography/scaling rendered-behaviour specs.
+typography/scaling rendered-behaviour specs. `dockview-workspace` covers chat
+panel lifetime and layout restore; `context-tabs` covers the top workspace
+context strip (window-local selection, close/reopen, multi-window).
 
 ## Widening the push-CI list
 
@@ -62,6 +65,11 @@ Widening the list remains a deliberate decision.
 | Spec | Class | Notes |
 |---|---|---|
 | `appearance-scaling.spec.ts` | push CI | Typography/scaling rendered behaviour |
+| `context-tabs.spec.ts` | push CI | Top workspace context strip: window-local selection, close/reopen, multi-window, draft panel survival |
+| `dockview-workspace.spec.ts` | push CI | Chat panel lifetime, split/move identity, hidden streaming, layout restore |
+| `r1a-app-contexts.spec.ts` | unclassified | Opt-in (`TBAI_E2E_R1A=1`): real app chat hosts in 3 parked contexts, scope isolation, thresholds |
+| `r1a-real-content-measurement.spec.ts` | unclassified | Opt-in (`TBAI_E2E_R1A=1`): 6 real chat panels performance baseline |
+| `r1a-workspace-spike.spec.ts` | unclassified | Dual-level tabs, context parking, standalone scoping, switch/CPU thresholds |
 | `components/composer-bar.spec.ts` | unclassified | |
 | `components/context-menu-spellcheck.spec.ts` | unclassified | |
 | `components/edit-preview.spec.ts` | unclassified | |

@@ -1,6 +1,7 @@
 /**
  * Context strip presentation: project tabs + one Chats entry, active state,
- * click routing and no window-drag region on interactive controls.
+ * close/reopen affordances, retry state, click routing and no window-drag
+ * region on interactive controls.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
@@ -18,6 +19,8 @@ function render(element: React.ReactElement): HTMLDivElement {
   return container;
 }
 
+const noop = () => {};
+
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
@@ -33,9 +36,14 @@ describe("ContextTabsView", () => {
           { id: "a", label: "Alpha" },
           { id: "b", label: "Beta" },
         ]}
+        dismissedProjects={[]}
         selectedFolderId="b"
-        onSelectProject={() => {}}
-        onSelectChats={() => {}}
+        folderError={false}
+        onSelectProject={noop}
+        onSelectChats={noop}
+        onCloseProject={noop}
+        onReopenProject={noop}
+        onRetryFolders={noop}
       />,
     );
     const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
@@ -51,29 +59,67 @@ describe("ContextTabsView", () => {
     const el = render(
       <ContextTabsView
         projects={[{ id: "a", label: "Alpha" }]}
+        dismissedProjects={[]}
         selectedFolderId={null}
-        onSelectProject={() => {}}
-        onSelectChats={() => {}}
+        folderError={false}
+        onSelectProject={noop}
+        onSelectChats={noop}
+        onCloseProject={noop}
+        onReopenProject={noop}
+        onRetryFolders={noop}
       />,
     );
-    const chats = el.querySelector<HTMLElement>('[role="tab"]')!;
-    expect(chats.getAttribute("aria-selected")).toBe("true");
+    expect(el.querySelector<HTMLElement>('[role="tab"]')!.getAttribute("aria-selected")).toBe(
+      "true",
+    );
   });
 
-  it("routes clicks and never carries a window-drag region", () => {
+  it("routes selection, close and reopen without a window-drag region", () => {
     const calls: string[] = [];
     const el = render(
       <ContextTabsView
         projects={[{ id: "a", label: "Alpha" }]}
+        dismissedProjects={[{ id: "b", label: "Beta" }]}
         selectedFolderId={null}
+        folderError={false}
         onSelectProject={(id) => calls.push(`project:${id}`)}
         onSelectChats={() => calls.push("chats")}
+        onCloseProject={(id) => calls.push(`close:${id}`)}
+        onReopenProject={(id) => calls.push(`reopen:${id}`)}
+        onRetryFolders={noop}
       />,
     );
-    const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
     expect(el.querySelectorAll("[data-tauri-drag-region]").length).toBe(0);
+    const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
     act(() => tabs[0]!.click());
     act(() => tabs[1]!.click());
-    expect(calls).toEqual(["chats", "project:a"]);
+    act(() => el.querySelector<HTMLElement>('[aria-label="Hide Alpha tab"]')!.click());
+    expect(calls).toEqual(["chats", "project:a", "close:a"]);
+    // A dismissed project has a reopen path (menu trigger); none exists otherwise.
+    expect(el.querySelector('[aria-label="Reopen project tab"]')).not.toBeNull();
+  });
+
+  it("surfaces a folder-list failure with a retry instead of an empty strip", () => {
+    let retried = 0;
+    const el = render(
+      <ContextTabsView
+        projects={[]}
+        dismissedProjects={[]}
+        selectedFolderId={null}
+        folderError={true}
+        onSelectProject={noop}
+        onSelectChats={noop}
+        onCloseProject={noop}
+        onReopenProject={noop}
+        onRetryFolders={() => retried++}
+      />,
+    );
+    act(() => el.querySelector<HTMLElement>("button")!.click());
+    // First button is Chats; the retry control is the error one.
+    const retry = [...el.querySelectorAll<HTMLElement>("button")].find((button) =>
+      button.textContent?.includes("Retry projects"),
+    )!;
+    act(() => retry.click());
+    expect(retried).toBe(1);
   });
 });

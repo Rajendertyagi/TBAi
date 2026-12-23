@@ -46,6 +46,9 @@ import type { Folder } from "@/types";
  */
 export function FoldersPage() {
   const folders = useFoldersStore((s) => s.folders);
+  const allFolders = useFoldersStore((s) => s.allFolders);
+  const loadAllFolders = useFoldersStore((s) => s.loadAllFolders);
+  const reopenFolder = useFoldersStore((s) => s.reopenFolder);
   const groups = useFoldersStore((s) => s.folderGroups);
   const ensureFoldersLoaded = useFoldersStore((s) => s.ensureFoldersLoaded);
   const loadGroups = useFoldersStore((s) => s.loadGroups);
@@ -74,7 +77,12 @@ export function FoldersPage() {
   useEffect(() => {
     void ensureFoldersLoaded();
     void loadGroups();
-  }, [ensureFoldersLoaded, loadGroups]);
+    void loadAllFolders();
+  }, [ensureFoldersLoaded, loadGroups, loadAllFolders]);
+
+  // Closed projects are registered rows the user removed from the workspace -
+  // distinct from hidden per-chat folders.
+  const closedProjects = allFolders.filter((folder) => folder.kind !== "chat" && !folder.isOpen);
 
   const handleOpenAlias = (folder: Folder) => {
     setAliasFolder(folder);
@@ -253,6 +261,38 @@ export function FoldersPage() {
               </div>
             ))}
             {ungrouped.map(renderFolder)}
+          </div>
+        )}
+      </SettingsSection>
+
+      <SettingsSection
+        title="Closed projects"
+        description="Projects removed from the workspace. Reopening restores the same registered folder and its saved workspace state."
+      >
+        {closedProjects.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No closed projects.</p>
+        ) : (
+          <div className="space-y-2">
+            {closedProjects.map((folder) => (
+              <div
+                key={folder.id}
+                className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="truncate text-sm">{folder.alias || folder.name}</div>
+                  <div className="truncate text-xs text-muted-foreground">{folder.path}</div>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void reopenFolder(folder.id).catch(() => setError("Failed to reopen project"))
+                  }
+                >
+                  Reopen
+                </Button>
+              </div>
+            ))}
           </div>
         )}
       </SettingsSection>

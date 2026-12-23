@@ -105,6 +105,7 @@ export function LeftEdgeChrome() {
         side="bottom"
         onClick={toggleSidebar}
         aria-pressed={sidebarShown}
+        data-testid="sidebar-toggle"
       >
         <PanelLeft className="size-3.5" />
       </TooltipIconButton>
