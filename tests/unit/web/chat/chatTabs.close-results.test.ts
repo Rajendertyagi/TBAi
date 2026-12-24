@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { usePreferencesStore } from "@web/features/preferences/state/preferencesStore";
 import { useChatTabsStore, chatKey } from "@web/features/chat/state/chatTabs";
+import { useContextTabsStore } from "@web/features/workspace/state/contextTabsStore";
+import { CHATS_CONTEXT } from "@web/features/workspace/state/workspaceContext";
 
 const originalCloseSharedTab = usePreferencesStore.getState().closeSharedTab;
 const originalCloseSharedTabsBatch = usePreferencesStore.getState().closeSharedTabsBatch;
@@ -40,6 +42,12 @@ function reset() {
     detachedRefs: {},
     membershipFailures: {},
     suppressedDelayedAdds: {},
+  });
+  // Close-neighbour selection is fail-closed on placement: seed a/b in the
+  // displayed (Chats) context, as the real workspace does from probes.
+  useContextTabsStore.setState({
+    activeContextId: null,
+    chatContextById: { a: CHATS_CONTEXT, b: CHATS_CONTEXT },
   });
   usePreferencesStore.setState({
     snapshot: snap(

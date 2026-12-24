@@ -14,6 +14,7 @@ import {
   projectContext,
   scopeForContext,
   storedFromContext,
+  tabBelongsToContext,
 } from "@web/features/workspace/state/workspaceContext";
 
 describe("workspace context identity", () => {
@@ -70,5 +71,24 @@ describe("workspace context identity", () => {
     );
     // Nothing known at all defaults to Chats.
     expect(deriveDisplayedContext(undefined, null)).toBe(CHATS_CONTEXT);
+  });
+
+  it("fails closed on unknown placement except for the active tab", () => {
+    const alpha = "project:alpha";
+    // Known placement decides.
+    expect(
+      tabBelongsToContext({ placedContextId: alpha, contextKey: alpha, isActive: false }),
+    ).toBe(true);
+    expect(
+      tabBelongsToContext({ placedContextId: "project:beta", contextKey: alpha, isActive: false }),
+    ).toBe(false);
+    // Unknown placement: never a candidate for another tab...
+    expect(
+      tabBelongsToContext({ placedContextId: undefined, contextKey: alpha, isActive: false }),
+    ).toBe(false);
+    // ...except the active tab, which is by definition the displayed one.
+    expect(
+      tabBelongsToContext({ placedContextId: undefined, contextKey: alpha, isActive: true }),
+    ).toBe(true);
   });
 });

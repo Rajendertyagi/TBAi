@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { useLocation, useNavigate, type Location } from "react-router";
+import { useEffect } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { threadListAdapter } from "../../../app/adapter";
 import { threadEngine } from "../../../adapters/remoteThreadListAdapter";
 import { ConversationNotFoundError } from "./conversationExistence";
@@ -9,6 +9,7 @@ import { usePreferencesStore } from "../../preferences/state/preferencesStore";
 import { evictIfGone } from "./tabReconciliation";
 import {
   NEW_DRAFT_TAB_ID,
+  displayedContextKey,
   routeStillReferencesRef,
   threadUrl,
   urlForTab,
@@ -17,37 +18,8 @@ import {
 } from "./chatTabs";
 import { useWelcomeEngineStore } from "./welcomeEngine";
 import { resetDraftPickForDisplayedContext } from "../../workspace/state/draftEngineSync";
+import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
 import { markValidationRedirect } from "../../workspace/routeFocus";
-
-/**
- * One-shot navigation intent for a draft reached because a missing Code/agent
- * conversation had no surviving tab. Scoped to this navigation entry and
- * consumed during draft initialization; never persisted as a user preference.
- */
-const DRAFT_FALLBACK_INTENT_KEY = "tbaiDraftFallback" as const;
-const DRAFT_FALLBACK_CONSUMED_KEY = "tbaiDraftFallbackConsumed" as const;
-
-type DraftFallbackIntent = { engine: "opencode" };
-
-function readDraftFallbackIntent(location: Location): DraftFallbackIntent | null {
-  const state = location.state as Record<string, unknown> | null | undefined;
-  const intent = state?.[DRAFT_FALLBACK_INTENT_KEY] as DraftFallbackIntent | undefined;
-  return intent?.engine === "opencode" ? intent : null;
-}
-
-function hasConsumedDraftFallbackIntent(location: Location): boolean {
-  const state = location.state as Record<string, unknown> | null | undefined;
-  return state?.[DRAFT_FALLBACK_CONSUMED_KEY] === "opencode";
-}
-
-function consumeDraftFallbackIntentState(state: unknown): Record<string, unknown> | null {
-  if (!state || typeof state !== "object") return null;
-  const rest = { ...(state as Record<string, unknown>) };
-  if (!(DRAFT_FALLBACK_INTENT_KEY in rest)) return rest;
-  delete rest[DRAFT_FALLBACK_INTENT_KEY];
-  rest[DRAFT_FALLBACK_CONSUMED_KEY] = "opencode";
-  return rest;
-}
 
 /**
  * Route?tab presentation binding with existence validation.
@@ -65,7 +37,6 @@ export function useConversationTab(
   const navigate = useNavigate();
   const location = useLocation();
   const isDraft = kind === "chat" && (!ref || ref === NEW_DRAFT_TAB_ID);
-  const consumedFallbackKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (isDraft) {
@@ -131,28 +102,35 @@ export function useConversationTab(
         logger.info("chat", "tab_reconcile_gone", { threadId: ref, kind });
         evictIfGone(ref, "gone");
         if (routeStillReferencesRef(location.pathname, ref)) {
-          const tabs = visibleTabs(useChatTabsStore.getState());
+          // The draft is the FALLBACK, not a neighbour: a close that already
+          // opened a draft must still let the agent intent branch decide.
+          const tabs = visibleTabs(useChatTabsStore.getState()).filter(
+            (t) => t.ref !== NEW_DRAFT_TAB_ID,
+          );
           const next = tabs.find((t) => t.ref !== ref);
           if (next) {
             const target = urlForTab(next);
             markValidationRedirect(ref, target);
             navigate(target, { replace: true });
           } else if (kind === "agent") {
-            // Preserve Code/OpenCode intent for the fallback draft without
-            // persisting it as the user's default engine preference.
-            useWelcomeEngineStore.setState({
+            // Preserve Code/OpenCode intent for the fallback draft ON ITS OWN
+            // context draft record (window-local): the draft effect restores
+            // that pick when the draft mounts, so no route state or
+            // module-global handoff is needed - and the intent can never leak
+            // into another context's draft or a later unrelated draft (the
+            // record is discarded/reset with the draft itself).
+            const contextKey = displayedContextKey();
+            const contexts = useContextTabsStore.getState();
+            contexts.ensureDraft(contextKey);
+            contexts.setDraftPick(contextKey, {
               engine: "opencode",
               agent: "",
               model: "",
               variant: "",
+              autoApprove: useWelcomeEngineStore.getState().autoApprove,
             });
             markValidationRedirect(ref, ROUTES.CHAT_NEW);
-            navigate(ROUTES.CHAT_NEW, {
-              replace: true,
-              state: {
-                [DRAFT_FALLBACK_INTENT_KEY]: { engine: "opencode" } satisfies DraftFallbackIntent,
-              },
-            });
+            navigate(ROUTES.CHAT_NEW, { replace: true });
           } else {
             markValidationRedirect(ref, ROUTES.CHAT_NEW);
             navigate(ROUTES.CHAT_NEW, { replace: true });
@@ -167,43 +145,12 @@ export function useConversationTab(
 
   useEffect(() => {
     if (!(kind === "chat" && isDraft)) return;
-    const fallback = readDraftFallbackIntent(location);
-    if (fallback) {
-      if (consumedFallbackKeyRef.current !== location.key) {
-        consumedFallbackKeyRef.current = location.key;
-        // One-shot fallback from a missing Code conversation: preserve OpenCode
-        // intent for this draft entry only (no preference persistence).
-        useWelcomeEngineStore.setState({
-          engine: "opencode",
-          agent: "",
-          model: "",
-          variant: "",
-        });
-        const consumedState = consumeDraftFallbackIntentState(location.state);
-        if (consumedState) {
-          navigate(location.pathname, { replace: true, state: consumedState });
-        }
-      }
-      return;
-    }
-    if (hasConsumedDraftFallbackIntent(location)) {
-      // Intent was already consumed for this draft history entry; preserve the
-      // initialized OpenCode draft without re-triggering from a stale marker.
-      consumedFallbackKeyRef.current = location.key;
-      useWelcomeEngineStore.setState({
-        engine: "opencode",
-        agent: "",
-        model: "",
-        variant: "",
-      });
-      return;
-    }
-    consumedFallbackKeyRef.current = null;
-    // Reset the picker for a fresh draft - except when this context's draft
-    // already owns a pick (per-context draft identity): switching contexts must
-    // not wipe the engine/model the draft was configured with.
+    // Restore this context draft's own pick - including a validation-fallback
+    // OpenCode pick recorded on its record - or reset a fresh draft clean.
+    // Context switches while staying on the draft route are handled by
+    // WorkspaceContexts restoring the newly displayed context's pick.
     resetDraftPickForDisplayedContext();
-  }, [kind, isDraft, location, location.key, location.pathname, location.state, navigate]);
+  }, [kind, isDraft]);
 
   return { isDraft };
 }

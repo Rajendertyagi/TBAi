@@ -22,6 +22,8 @@ import {
   visibleTabs,
 } from "@web/features/chat/state/chatTabs.ts";
 import { getRailNav, getSettingsNav } from "@web/config/navigation.ts";
+import { useContextTabsStore } from "@web/features/workspace/state/contextTabsStore.ts";
+import { CHATS_CONTEXT } from "@web/features/workspace/state/workspaceContext.ts";
 import type { WorkspacePreferencesSnapshot } from "@web/features/preferences/state/types";
 
 function baseSnapshot(
@@ -92,6 +94,12 @@ function setSharedTabs(ids: string[], activeLocal?: string): void {
       sharedTabs: ids.map((id) => ({ kind: "chat" as const, ref: id })),
     }),
   );
+  // Close-neighbour selection is fail-closed on placement: seed every tab in
+  // the displayed (Chats) context, as the real workspace does from probes.
+  useContextTabsStore.setState({
+    activeContextId: null,
+    chatContextById: Object.fromEntries(ids.map((id) => [id, CHATS_CONTEXT])),
+  });
   if (activeLocal) useChatTabsStore.setState({ localActiveKey: chatKey(activeLocal) });
 }
 

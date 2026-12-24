@@ -1,3 +1,12 @@
+/**
+ * Draft fallback intent is owned by the ORIGINATING context's draft record.
+ *
+ * A missing Code conversation falls back to a draft with OpenCode intent. The
+ * intent is written as that context draft's pick (window-local record), never
+ * as route state or a module-global handoff, so it cannot leak into another
+ * context's draft or a later unrelated draft: discarding/resetting the record
+ * discards the intent with it.
+ */
 import { describe, it, expect, beforeEach, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,14 +35,12 @@ const { useConversationTab } = await import("@web/features/chat/state/useConvers
 const { useWelcomeEngineStore } = await import("@web/features/chat/state/welcomeEngine.ts");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
-const { resetContextTabsForTests } = await import(
+const { resetContextTabsForTests, useContextTabsStore } = await import(
   "@web/features/workspace/state/contextTabsStore.ts"
 );
+const { CHATS_CONTEXT } = await import("@web/features/workspace/state/workspaceContext.ts");
 
 function resetStores() {
-  // Draft pick state is per workspace context now; a record left by another
-  // case would be restored into the shared picker and make this file
-  // order-dependent.
   resetContextTabsForTests();
   useWelcomeEngineStore.setState({
     engine: "direct",
@@ -51,11 +58,23 @@ function resetStores() {
   usePreferencesStore.setState({ snapshot: null } as any);
 }
 
+/** Record a validation-fallback OpenCode pick on a context's draft (as the hook does). */
+function seedFallbackIntent(contextId: string): void {
+  const contexts = useContextTabsStore.getState();
+  contexts.ensureDraft(contextId);
+  contexts.setDraftPick(contextId, {
+    engine: "opencode",
+    agent: "",
+    model: "",
+    variant: "",
+    autoApprove: useWelcomeEngineStore.getState().autoApprove,
+  });
+}
+
 function DraftProbe() {
   useConversationTab(undefined, "chat");
   const location = useLocation();
   const welcome = useWelcomeEngineStore();
-  const state = (location.state ?? null) as Record<string, unknown> | null;
   return (
     <div
       data-testid="probe"
@@ -65,9 +84,6 @@ function DraftProbe() {
       data-variant={welcome.variant}
       data-auto={String(welcome.autoApprove)}
       data-path={location.pathname}
-      data-has-fallback={String(Boolean(state?.tbaiDraftFallback))}
-      data-consumed={String(state?.tbaiDraftFallbackConsumed ?? "")}
-      data-other={String(state?.other ?? "")}
     />
   );
 }
@@ -96,20 +112,15 @@ function mount(initialEntries: Array<string | { pathname: string; state?: unknow
   };
 }
 
-describe("useConversationTab draft fallback intent", () => {
+describe("useConversationTab draft fallback intent (record-owned)", () => {
   beforeEach(() => {
     resetStores();
   });
 
-  it("preserves OpenCode fallback intent for the draft, consumes marker, and keeps autoApprove/unrelated state", async () => {
+  it("restores the originating context draft's OpenCode pick and preserves autoApprove", async () => {
     useWelcomeEngineStore.setState({ autoApprove: true });
-    const { container, unmount } = mount([
-      {
-        pathname: "/chat/new",
-        state: { tbaiDraftFallback: { engine: "opencode" }, other: "keep" },
-      },
-    ]);
-    await act(async () => {});
+    seedFallbackIntent(CHATS_CONTEXT);
+    const { container, unmount } = mount(["/chat/new"]);
     await act(async () => {});
     const probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
     expect(probe.dataset.engine).toBe("opencode");
@@ -117,9 +128,6 @@ describe("useConversationTab draft fallback intent", () => {
     expect(probe.dataset.model).toBe("");
     expect(probe.dataset.variant).toBe("");
     expect(probe.dataset.auto).toBe("true");
-    expect(probe.dataset.hasFallback).toBe("false");
-    expect(probe.dataset.consumed).toBe("opencode");
-    expect(probe.dataset.other).toBe("keep");
     unmount();
   });
 
@@ -142,76 +150,38 @@ describe("useConversationTab draft fallback intent", () => {
     unmount();
   });
 
-  it("does not reapply stale fallback intent after remount on the consumed draft entry", async () => {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    let root: Root;
-    let show = true;
-    function Toggle() {
-      return show ? <DraftProbe /> : <div data-testid="gone" />;
-    }
-    act(() => {
-      root = createRoot(container);
-      root.render(
-        <MemoryRouter
-          initialEntries={
-            [{ pathname: "/chat/new", state: { tbaiDraftFallback: { engine: "opencode" } } }] as any
-          }
-        >
-          <Routes>
-            <Route path="/chat/new" element={<Toggle />} />
-          </Routes>
-        </MemoryRouter>,
-      );
-    });
-    await act(async () => {});
+  it("never leaks one context's fallback intent into another context's draft", async () => {
+    // Intent recorded for Alpha's draft...
+    seedFallbackIntent("project:alpha");
+    // ...but the displayed context is Chats: its draft must start Direct.
+    useContextTabsStore.setState({ activeContextId: null });
+    const { container, unmount } = mount(["/chat/new"]);
     await act(async () => {});
     let probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
-    expect(probe.dataset.engine).toBe("opencode");
-    expect(probe.dataset.hasFallback).toBe("false");
-    expect(probe.dataset.consumed).toBe("opencode");
+    expect(probe.dataset.engine).toBe("direct");
+    unmount();
 
-    show = false;
-    act(() => {
-      root!.render(
-        <MemoryRouter
-          initialEntries={
-            [{ pathname: "/chat/new", state: { tbaiDraftFallbackConsumed: "opencode" } }] as any
-          }
-        >
-          <Routes>
-            <Route path="/chat/new" element={<Toggle />} />
-          </Routes>
-        </MemoryRouter>,
-      );
-    });
+    // Switching the displayed context to Alpha restores Alpha's own intent.
+    useContextTabsStore.setState({ activeContextId: "project:alpha" });
+    const again = mount(["/chat/new"]);
     await act(async () => {});
-    // Remount probe on an already-consumed draft history entry: must preserve OpenCode, not reset to Direct.
-    show = true;
-    act(() => {
-      root!.render(
-        <MemoryRouter
-          initialEntries={
-            [{ pathname: "/chat/new", state: { tbaiDraftFallbackConsumed: "opencode" } }] as any
-          }
-        >
-          <Routes>
-            <Route path="/chat/new" element={<Toggle />} />
-          </Routes>
-        </MemoryRouter>,
-      );
-    });
-    await act(async () => {});
-    probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
+    probe = again.container.querySelector('[data-testid="probe"]') as HTMLElement;
     expect(probe.dataset.engine).toBe("opencode");
-    expect(probe.dataset.hasFallback).toBe("false");
-    expect(probe.dataset.consumed).toBe("opencode");
-
-    act(() => root!.unmount());
-    container.remove();
+    again.unmount();
   });
 
-  it("preserves consumed fallback draft across navigation history (back/forward)", async () => {
+  it("discarding the draft record discards its fallback intent with it", async () => {
+    seedFallbackIntent(CHATS_CONTEXT);
+    useContextTabsStore.getState().discardDraft(CHATS_CONTEXT);
+    const { container, unmount } = mount(["/chat/new"]);
+    await act(async () => {});
+    const probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
+    expect(probe.dataset.engine).toBe("direct");
+    unmount();
+  });
+
+  it("preserves the fallback pick across remount and back/forward navigation", async () => {
+    seedFallbackIntent(CHATS_CONTEXT);
     const container = document.createElement("div");
     document.body.appendChild(container);
     let root: Root;
@@ -231,15 +201,7 @@ describe("useConversationTab draft fallback intent", () => {
     act(() => {
       root = createRoot(container);
       root.render(
-        <MemoryRouter
-          initialEntries={
-            [
-              { pathname: "/chat/new", state: { tbaiDraftFallback: { engine: "opencode" } } },
-              "/chat/abc",
-            ] as any
-          }
-          initialIndex={0}
-        >
+        <MemoryRouter initialEntries={["/chat/new", "/chat/abc"]} initialIndex={0}>
           <Routes>
             <Route
               path="/chat/new"
@@ -264,32 +226,24 @@ describe("useConversationTab draft fallback intent", () => {
       );
     });
     await act(async () => {});
-    await act(async () => {});
     let probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
     expect(probe.dataset.path).toBe("/chat/new");
     expect(probe.dataset.engine).toBe("opencode");
-    expect(probe.dataset.hasFallback).toBe("false");
-    expect(probe.dataset.consumed).toBe("opencode");
 
-    const toChat = container.querySelector('[data-testid="to-chat"]') as HTMLButtonElement;
     act(() => {
-      toChat.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="to-chat"]')!.click();
     });
     await act(async () => {});
     probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
     expect(probe.dataset.path).toBe("/chat/abc");
 
-    const back = container.querySelector('[data-testid="back"]') as HTMLButtonElement;
     act(() => {
-      back.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="back"]')!.click();
     });
-    await act(async () => {});
     await act(async () => {});
     probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
     expect(probe.dataset.path).toBe("/chat/new");
     expect(probe.dataset.engine).toBe("opencode");
-    expect(probe.dataset.hasFallback).toBe("false");
-    expect(probe.dataset.consumed).toBe("opencode");
 
     act(() => root!.unmount());
     container.remove();

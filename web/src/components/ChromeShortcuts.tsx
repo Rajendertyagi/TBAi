@@ -2,15 +2,48 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { isTauri } from "../lib/platform";
 import { isComposing } from "../lib/ime";
-import { urlForTab, useChatTabsStore, visibleTabs } from "../features/chat/state/chatTabs";
+import {
+  NEW_DRAFT_TAB_ID,
+  urlForTab,
+  useChatTabsStore,
+  visibleTabs,
+  type Tab,
+} from "../features/chat/state/chatTabs";
+import { useContextTabsStore } from "../features/workspace/state/contextTabsStore";
+import { CHATS_CONTEXT, tabBelongsToContext } from "../features/workspace/state/workspaceContext";
+import { useDesktopLayout } from "../features/desktop/state/desktopLayout";
 import { ROUTES } from "../config/navigation";
 
 /**
+ * Tabs of the DISPLAYED workspace context, in strip order.
+ *
+ * Ctrl+Tab and Ctrl+1..9 are about what the user is looking at: a global list
+ * would make Ctrl+2 in project Alpha jump to a chat of project Beta. Placement
+ * is the same window-local authority the multi-context workspace uses; the
+ * draft tab belongs to the displayed context by construction.
+ */
+function displayedContextTabs(): Tab[] {
+  const contexts = useContextTabsStore.getState();
+  const displayed = contexts.activeContextId ?? CHATS_CONTEXT;
+  const activeKey = useChatTabsStore.getState().localActiveKey;
+  return visibleTabs(useChatTabsStore.getState()).filter(
+    (tab) =>
+      tab.ref === NEW_DRAFT_TAB_ID ||
+      tabBelongsToContext({
+        placedContextId: contexts.chatContextById[tab.ref],
+        contextKey: displayed,
+        isActive: tab.key === activeKey,
+      }),
+  );
+}
+
+/**
  * Desktop keyboard shortcut controller (mounted only in the Tauri shell):
+ *   Ctrl/Cmd+B  toggle sidebar
  *   Ctrl/Cmd+T  new chat tab
  *   Ctrl/Cmd+W  close active tab
- *   Ctrl/Cmd+Tab / Shift+Tab  next / previous tab
- *   Ctrl/Cmd+1..9  jump to tab by index
+ *   Ctrl/Cmd+Tab / Shift+Tab  next / previous tab of the displayed context
+ *   Ctrl/Cmd+1..9  jump to tab by index of the displayed context
  * These are desktop-only; the browser keeps its native shortcuts untouched.
  */
 export function ChromeShortcuts() {
@@ -23,9 +56,12 @@ export function ChromeShortcuts() {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const store = useChatTabsStore.getState();
-      const tabs = visibleTabs(store);
+      const tabs = displayedContextTabs();
 
-      if (e.key === "t" || e.key === "T") {
+      if ((e.key === "b" || e.key === "B") && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        useDesktopLayout.getState().toggleSidebar();
+      } else if (e.key === "t" || e.key === "T") {
         e.preventDefault();
         store.openNewDraft();
         navigate(ROUTES.CHAT_NEW);

@@ -16,7 +16,7 @@
  *
  * `ContextTabsView` is presentational; `ContextTabs` wires stores + router.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Folder, MessageSquare, Plus, RefreshCw, X } from "lucide-react";
 import { contextTabsConfig } from "../../../config/contextTabs";
@@ -63,6 +63,7 @@ export function ContextTabsView({
   projects,
   dismissedProjects,
   selectedFolderId,
+  pendingProjectId,
   folderError,
   metadataError,
   onSelectProject,
@@ -75,6 +76,7 @@ export function ContextTabsView({
   projects: readonly ContextProject[];
   dismissedProjects: readonly ContextProject[];
   selectedFolderId: string | null;
+  pendingProjectId: string | null;
   folderError: boolean;
   metadataError: boolean;
   onSelectProject: (folderId: string) => void;
@@ -102,6 +104,7 @@ export function ContextTabsView({
         <ContextTab
           key={project.id}
           active={selectedFolderId === project.id}
+          pending={pendingProjectId === project.id}
           icon={<Folder className="size-3.5" />}
           label={project.label}
           title={copy.projectTitle(project.label)}
@@ -158,6 +161,7 @@ export function ContextTabsView({
 
 function ContextTab({
   active,
+  pending = false,
   icon,
   label,
   title,
@@ -166,6 +170,7 @@ function ContextTab({
   closeLabel,
 }: {
   active: boolean;
+  pending?: boolean;
   icon: ReactNode;
   label: string;
   title: string;
@@ -186,12 +191,14 @@ function ContextTab({
         type="button"
         role="tab"
         aria-selected={active}
+        aria-busy={pending || undefined}
+        data-pending={pending ? "true" : undefined}
         title={title}
         onClick={onClick}
         className="flex h-full min-w-0 items-center gap-1 rounded px-1.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <span aria-hidden="true" className="shrink-0">
-          {icon}
+          {pending ? <RefreshCw className="size-3.5 animate-spin" /> : icon}
         </span>
         <span className="truncate">{label}</span>
       </button>
@@ -201,7 +208,12 @@ function ContextTab({
           aria-label={closeLabel}
           title={closeLabel}
           onClick={onClose}
-          className="mr-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 outline-none hover:bg-[var(--sidebar-row-hover-soft)] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100"
+          className={cn(
+            "mr-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-[var(--sidebar-row-hover-soft)] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring",
+            // The active tab's close is always visible; inactive tabs reveal it
+            // on hover/focus so the strip stays quiet.
+            active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          )}
         >
           <X aria-hidden="true" className="size-3" />
         </button>
@@ -218,6 +230,8 @@ export function ContextTabs() {
   const foldersLoaded = useFoldersStore((s) => s.foldersLoaded);
   const ensureFoldersLoaded = useFoldersStore((s) => s.ensureFoldersLoaded);
   const [folderError, setFolderError] = useState(false);
+  const pendingContextId = useContextTabsStore((s) => s.pendingContextId);
+  const setPendingContext = useContextTabsStore((s) => s.setPendingContext);
   const localActiveKey = useChatTabsStore((s) => s.localActiveKey);
   const hasLocalDraft = useChatTabsStore((s) => s.hasLocalDraft);
   const detachedRefs = useChatTabsStore((s) => s.detachedRefs);
@@ -264,7 +278,10 @@ export function ContextTabs() {
   // The discriminator is workspaceMode, never folder-id nullability: a simple
   // chat also carries a hidden per-chat folder id. Unsettled metadata keeps the
   // remembered selection instead of claiming a context.
-  const displayedContextId = deriveDisplayedContext(activeProbe, activeContextId);
+  // An explicit pending project click selects that context while its chat
+  // metadata is unresolved; otherwise the active conversation derives it.
+  const displayedContextId =
+    pendingContextId ?? deriveDisplayedContext(activeProbe, activeContextId);
   // A window-local dismissal is presentation only: the context keeps its chats,
   // but the strip shows Chats instead of a phantom selected project tab.
   const effectiveContextId = dismissedContextIds.includes(displayedContextId)
@@ -315,17 +332,20 @@ export function ContextTabs() {
    * would derive the previous context during the navigation gap and undo the
    * click (the strip would show the old context on the new route).
    */
-  const activateChat = (chat: { id: string; engine?: "direct" | "opencode" }) => {
-    if (chat.engine === "opencode") useChatTabsStore.getState().presentAgent(chat.id);
-    else useChatTabsStore.getState().presentChat(chat.id);
-    navigate(threadUrl(chat.id, chat.engine));
-  };
+  const activateChat = useCallback(
+    (chat: { id: string; engine?: "direct" | "opencode" }) => {
+      if (chat.engine === "opencode") useChatTabsStore.getState().presentAgent(chat.id);
+      else useChatTabsStore.getState().presentChat(chat.id);
+      navigate(threadUrl(chat.id, chat.engine));
+    },
+    [navigate],
+  );
 
   /** Select the displayed context's draft (creating it there) and navigate. */
-  const activateDraft = () => {
+  const activateDraft = useCallback(() => {
     useChatTabsStore.getState().openNewDraft();
     navigate(ROUTES.CHAT_NEW);
-  };
+  }, [navigate]);
 
   /**
    * Leave the current conversation for the Chats context.
@@ -337,6 +357,7 @@ export function ContextTabs() {
    * the hole on the active-project-close path.
    */
   const switchToChats = () => {
+    setPendingContext(null);
     setActiveContext(CHATS_CONTEXT);
     // The remembered standalone comes FIRST: it is where the user last was in
     // the Chats context. Only a CONFIRMED row is navigated to.
@@ -368,14 +389,21 @@ export function ContextTabs() {
         probe.data.workspaceMode === "project" &&
         probe.data.workspaceFolderId === folderId
       ) {
+        setPendingContext(null);
         setActiveContext(contextKey);
         activateChat({ id: remembered, engine: probe.data.engine });
         return;
       }
     }
     const target = resolveProjectTarget(folderId, openRefs, probes);
-    // Pending/unknown: do not claim the context or navigate.
-    if (target.status === "pending") return;
+    if (target.status === "pending") {
+      // Never a silent no-op: the click is acknowledged (context selected,
+      // tab busy) but nothing navigates on unresolved metadata.
+      setActiveContext(contextKey);
+      setPendingContext(contextKey);
+      return;
+    }
+    setPendingContext(null);
     setActiveContext(contextKey);
     if (target.chat) {
       activateChat(target.chat);
@@ -385,6 +413,40 @@ export function ContextTabs() {
     // selection is window-local and never written to shared preferences).
     activateDraft();
   };
+
+  // Complete a pending project selection once its metadata resolves. Bounded by
+  // the probe itself (one request per open chat, cached), and cancelled if the
+  // user moves to another context or dismisses the tab meanwhile.
+  useEffect(() => {
+    if (!pendingContextId) return;
+    if (activeContextId !== pendingContextId) {
+      setPendingContext(null);
+      return;
+    }
+    if (dismissedContextIds.includes(pendingContextId)) {
+      setPendingContext(null);
+      return;
+    }
+    const folderId = folderIdOfContext(pendingContextId);
+    if (!folderId) {
+      setPendingContext(null);
+      return;
+    }
+    const target = resolveProjectTarget(folderId, openRefs, probes);
+    if (target.status === "pending") return;
+    setPendingContext(null);
+    if (target.chat) activateChat(target.chat);
+    else activateDraft();
+  }, [
+    pendingContextId,
+    activeContextId,
+    dismissedContextIds,
+    openRefs,
+    probes,
+    activateChat,
+    activateDraft,
+    setPendingContext,
+  ]);
 
   const selectChats = () => {
     openContext(CHATS_CONTEXT);
@@ -414,6 +476,7 @@ export function ContextTabs() {
       projects={foldersLoaded ? visible.map(toProject) : []}
       dismissedProjects={foldersLoaded ? dismissed.map(toProject) : []}
       selectedFolderId={effectiveContextId ? folderIdOfContext(effectiveContextId) : null}
+      pendingProjectId={pendingContextId ? folderIdOfContext(pendingContextId) : null}
       folderError={folderError}
       metadataError={failedRefs.length > 0}
       onSelectProject={selectProject}

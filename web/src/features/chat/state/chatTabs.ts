@@ -4,7 +4,7 @@ import { ROUTES } from "../../../config/routes";
 import { usePreferencesStore } from "../../preferences/state/preferencesStore";
 import { PreferencesConflictError } from "../../preferences/api/preferences";
 import type { SharedTabRef } from "../../preferences/state/types";
-import { CHATS_CONTEXT } from "../../workspace/state/workspaceContext";
+import { CHATS_CONTEXT, tabBelongsToContext } from "../../workspace/state/workspaceContext";
 import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
 import { peekDraftOrigin } from "./materializeDraft";
 
@@ -12,8 +12,37 @@ export const NEW_DRAFT_TAB_ID = "new";
 const DEFAULT_GROUP_ID = "main";
 
 /** Context owning the draft composer currently displayed in this window. */
-function displayedContextKey(): string {
+export function displayedContextKey(): string {
   return useContextTabsStore.getState().activeContextId ?? CHATS_CONTEXT;
+}
+
+/**
+ * Shared tabs placed in the DISPLAYED workspace context, in membership order.
+ * Closing a chat must never select a neighbour from another project, so this
+ * uses the same fail-closed predicate as keyboard cycling
+ * (`tabBelongsToContext`): a tab with unknown placement is a candidate only
+ * when it is the active tab - and the active tab is the one being closed, so
+ * neighbours are always confirmed members of this context.
+ */
+function displayedContextSharedTabs(
+  sharedTabs: readonly SharedTabRef[],
+  activeRef?: string | null,
+): SharedTabRef[] {
+  const contexts = useContextTabsStore.getState();
+  const displayed = contexts.activeContextId ?? CHATS_CONTEXT;
+  return sharedTabs.filter((tab) =>
+    tabBelongsToContext({
+      placedContextId: contexts.chatContextById[tab.ref],
+      contextKey: displayed,
+      isActive: tab.ref === activeRef,
+    }),
+  );
+}
+
+/** Stay in the displayed context by selecting (and creating) its draft. */
+function selectDisplayedDraft(): void {
+  useContextTabsStore.getState().ensureDraft(displayedContextKey());
+  useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: chatKey(NEW_DRAFT_TAB_ID) });
 }
 
 /**
@@ -265,7 +294,9 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
     const keyAgent = agentKey(conversationId);
     const wasActive = get().localActiveKey === keyChat || get().localActiveKey === keyAgent;
     const sharedBefore = usePreferencesStore.getState().snapshot?.sharedTabs ?? [];
-    const closedIndex = sharedBefore.findIndex((t) => t.ref === conversationId);
+    const closedIndex = displayedContextSharedTabs(sharedBefore, conversationId).findIndex(
+      (t) => t.ref === conversationId,
+    );
     const result = await usePreferencesStore.getState().closeSharedTab(conversationId);
     if (result.ok === false) {
       logger.debug("chat", "shared_tab_close_failed", {
@@ -282,14 +313,16 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
     // (this path is used by the legacy strip, which never touches drafts).
     useContextTabsStore.getState().discardDraftsForConversations([conversationId]);
     if (wasActive) {
-      // Local close behavior: select right neighbor (or last), else fresh local draft.
-      const remaining = result.snapshot.sharedTabs;
+      // Local close behavior, scoped to the displayed context: select its next
+      // neighbour, and when none remains there stay in that context with a
+      // fresh draft (never jump to another project's chat).
+      const remaining = displayedContextSharedTabs(result.snapshot.sharedTabs, conversationId);
       if (remaining.length > 0) {
         const nextIndex = Math.min(Math.max(closedIndex, 0), remaining.length - 1);
         const next = remaining[nextIndex] ?? remaining[remaining.length - 1]!;
         set({ localActiveKey: tabKey(next.kind, next.ref) });
       } else {
-        set({ hasLocalDraft: true, localActiveKey: chatKey(NEW_DRAFT_TAB_ID) });
+        selectDisplayedDraft();
       }
     }
   },
@@ -348,10 +381,15 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
         set((s) => ({ detachedRefs: { ...s.detachedRefs, [activeRef]: true } }));
       } else if (input.anchorConversationId === activeRef && input.mode === "others") {
         // kept
-      } else if (shared[0]) {
-        set({ localActiveKey: tabKey(shared[0].kind, shared[0].ref) });
       } else {
-        set({ hasLocalDraft: true, localActiveKey: chatKey(NEW_DRAFT_TAB_ID) });
+        const inContext = displayedContextSharedTabs(shared, activeRef);
+        const next = inContext[0];
+        if (next) {
+          set({ localActiveKey: tabKey(next.kind, next.ref) });
+        } else {
+          // Stay in the displayed context with its draft.
+          selectDisplayedDraft();
+        }
       }
     }
   },
@@ -512,22 +550,41 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
 
   closeLocal: (key) => {
     const parsed = parseTabKey(key);
-    if (key === chatKey(NEW_DRAFT_TAB_ID)) {
+    const closingDraft = key === chatKey(NEW_DRAFT_TAB_ID);
+    if (closingDraft) {
       // Closing the unsent draft is explicit: its identity goes with it.
       useContextTabsStore.getState().discardDraft(displayedContextKey());
     }
+    const wasActive = get().localActiveKey === key;
+    const shared = displayedContextSharedTabs(
+      usePreferencesStore.getState().snapshot?.sharedTabs ?? [],
+      parsed?.ref,
+    ).filter((tab) => tab.ref !== parsed?.ref);
+    // Decide the fallback OUTSIDE the updater: creating the draft is a store
+    // action, not state computation.
+    const stayOnDraft = wasActive && !shared[0] && !closingDraft;
+    if (stayOnDraft) useContextTabsStore.getState().ensureDraft(displayedContextKey());
+    const fallback: Partial<ChatTabsState> | null = !wasActive
+      ? null
+      : shared[0]
+        ? { localActiveKey: tabKey(shared[0].kind, shared[0].ref) }
+        : closingDraft
+          ? { localActiveKey: undefined }
+          : null;
     set((s) => {
       const next: Partial<ChatTabsState> = {};
-      if (key === chatKey(NEW_DRAFT_TAB_ID)) next.hasLocalDraft = false;
+      if (closingDraft) next.hasLocalDraft = false;
       if (parsed && parsed.ref !== NEW_DRAFT_TAB_ID) {
         const detached = { ...s.detachedRefs };
         delete detached[parsed.ref];
         next.detachedRefs = detached;
       }
-      if (s.localActiveKey === key) {
-        const shared = usePreferencesStore.getState().snapshot?.sharedTabs ?? [];
-        if (shared[0]) next.localActiveKey = tabKey(shared[0].kind, shared[0].ref);
-        else next.localActiveKey = undefined;
+      if (fallback) Object.assign(next, fallback);
+      if (stayOnDraft) {
+        // No chat left in the displayed context: stay there on its draft, in
+        // the same update (the draft record was ensured above).
+        next.hasLocalDraft = true;
+        next.localActiveKey = chatKey(NEW_DRAFT_TAB_ID);
       }
       return next;
     });

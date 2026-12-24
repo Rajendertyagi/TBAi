@@ -66,6 +66,28 @@ export function contextFromStored(stored: string | null): string {
   return stored ?? CHATS_CONTEXT;
 }
 
+/**
+ * Whether a tab belongs to a workspace context, for shortcut cycling and
+ * close-neighbour selection. ONE predicate for both, so they can never
+ * disagree:
+ *
+ * - a KNOWN placement decides (`placed === contextKey`);
+ * - an UNKNOWN placement fails closed - the tab is not a candidate - EXCEPT
+ *   the active tab, which is by definition the one being displayed.
+ *
+ * Unknown placement therefore can never make a shortcut or a close jump
+ * across a project boundary; it only becomes reachable once its metadata
+ * probe resolves and placement is recorded.
+ */
+export function tabBelongsToContext(input: {
+  placedContextId: string | undefined;
+  contextKey: string;
+  isActive: boolean;
+}): boolean {
+  if (input.placedContextId !== undefined) return input.placedContextId === input.contextKey;
+  return input.isActive;
+}
+
 /** Context key to the stored strip selection (`Chats` is stored as null). */
 export function storedFromContext(contextKey: string | null): string | null {
   return !contextKey || contextKey === CHATS_CONTEXT ? null : contextKey;
