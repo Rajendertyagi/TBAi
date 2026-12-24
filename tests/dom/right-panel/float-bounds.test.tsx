@@ -124,9 +124,7 @@ function click(element: HTMLElement): void {
 
 function pressShortcut(): void {
   act(() => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "b", ctrlKey: true, shiftKey: true, bubbles: true }),
-    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true }));
   });
 }
 
@@ -359,7 +357,7 @@ describe("the workbench toggle restores a suppressed workbench in one click", ()
     expect(persistedLayout().narrowPriority).toBeUndefined();
   });
 
-  it("restores it with one Ctrl+Shift+B press", () => {
+  it("restores it with one Ctrl+E press", () => {
     mountSuppressed();
 
     pressShortcut();

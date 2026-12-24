@@ -32,7 +32,7 @@ export const rightPanelConfig = {
     collapse: "Collapse workbench",
     toggle: "Toggle workbench",
     resize: "Resize workbench",
-    shortcut: "Ctrl+Shift+B",
+    shortcut: "Ctrl+E",
     /** Empty workbench (no tabs in this scope). */
     emptyTitle: "No workbench tabs",
     emptyDescription: "Open a link from chat or start a new Browser tab.",

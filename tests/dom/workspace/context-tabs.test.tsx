@@ -39,6 +39,7 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId="b"
         folderError={false}
+        pendingProjectId={null}
         metadataError={false}
         onSelectProject={noop}
         onSelectChats={noop}
@@ -64,6 +65,7 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId={null}
         folderError={false}
+        pendingProjectId={null}
         metadataError={false}
         onSelectProject={noop}
         onSelectChats={noop}
@@ -86,6 +88,7 @@ describe("ContextTabsView", () => {
         dismissedProjects={[{ id: "b", label: "Beta" }]}
         selectedFolderId={null}
         folderError={false}
+        pendingProjectId={null}
         metadataError={false}
         onSelectProject={(id) => calls.push(`project:${id}`)}
         onSelectChats={() => calls.push("chats")}
@@ -105,6 +108,35 @@ describe("ContextTabsView", () => {
     expect(el.querySelector('[aria-label="Reopen project tab"]')).not.toBeNull();
   });
 
+  it("keeps the active project tab's close visible and reveals inactive ones on hover/focus", () => {
+    const el = render(
+      <ContextTabsView
+        projects={[
+          { id: "a", label: "Alpha" },
+          { id: "b", label: "Beta" },
+        ]}
+        dismissedProjects={[]}
+        selectedFolderId="a"
+        folderError={false}
+        pendingProjectId={null}
+        metadataError={false}
+        onSelectProject={noop}
+        onSelectChats={noop}
+        onCloseProject={noop}
+        onReopenProject={noop}
+        onRetryFolders={noop}
+        onRetryMetadata={noop}
+      />,
+    );
+    const closeA = el.querySelector<HTMLElement>('[aria-label="Hide Alpha tab"]')!;
+    const closeB = el.querySelector<HTMLElement>('[aria-label="Hide Beta tab"]')!;
+    // Active: always visible. Inactive: quiet until hover/focus.
+    expect(closeA.className).toContain("opacity-100");
+    expect(closeB.className).toContain("opacity-0");
+    expect(closeB.className).toContain("group-hover:opacity-100");
+    expect(closeB.className).toContain("focus-visible:opacity-100");
+  });
+
   it("surfaces a folder-list failure with a retry instead of an empty strip", () => {
     let retried = 0;
     const el = render(
@@ -113,6 +145,7 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId={null}
         folderError={true}
+        pendingProjectId={null}
         metadataError={false}
         onSelectProject={noop}
         onSelectChats={noop}
@@ -139,6 +172,7 @@ describe("ContextTabsView", () => {
         dismissedProjects={[]}
         selectedFolderId="a"
         folderError={false}
+        pendingProjectId={null}
         metadataError={true}
         onSelectProject={noop}
         onSelectChats={noop}

@@ -58,7 +58,7 @@ export function RightEdgeChrome() {
           title={`${rightPanelConfig.copy.toggle} (${rightPanelConfig.copy.shortcut})`}
           aria-label={rightPanelConfig.copy.toggle}
           aria-pressed={workbenchVisible}
-          aria-keyshortcuts="Control+Shift+B Meta+Shift+B"
+          aria-keyshortcuts="Control+E Meta+E"
           className={cn(
             "rounded p-1 transition-colors hover:bg-muted",
             workbenchVisible ? "text-foreground" : "text-muted-foreground",

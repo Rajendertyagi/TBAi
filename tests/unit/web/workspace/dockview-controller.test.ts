@@ -169,6 +169,8 @@ interface Harness {
   closed: string[];
   persisted: SerializedLayout[];
   flushMicrotasks(): void;
+  /** Number of queued microtasks (reconciliation work) not yet flushed. */
+  microtaskCount(): number;
   flushTimers(): void;
 }
 
@@ -222,6 +224,7 @@ function harness(opts: {
         next?.();
       }
     },
+    microtaskCount: () => microtasks.length,
     flushTimers: () => {
       const pending = timers.splice(0, timers.length);
       for (const fn of pending) fn?.();
@@ -594,5 +597,27 @@ describe("DockviewController - duplicate-host convergence", () => {
     });
     h.flushMicrotasks();
     expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:a", "chat:b"]);
+  });
+});
+
+describe("DockviewController - setOpenTabKeys idempotency", () => {
+  it("schedules no reconciliation when the mapped desired keys are unchanged", () => {
+    const h = harness({
+      openTabKeys: ["chat:new"],
+      initialPanels: ["chat:new"],
+      mapPanelKey: (key) => (key === "chat:conv-1" ? "chat:new" : key),
+    });
+    h.flushMicrotasks();
+    expect(h.microtaskCount()).toBe(0);
+
+    // A raw key that maps onto the already-mounted panel: nothing to reconcile.
+    h.controller.setOpenTabKeys(["chat:new", "chat:conv-1"]);
+    expect(h.microtaskCount()).toBe(0);
+
+    // A genuinely new panel does schedule reconciliation.
+    h.controller.setOpenTabKeys(["chat:new", "chat:conv-1", "chat:other"]);
+    expect(h.microtaskCount()).toBeGreaterThan(0);
+    h.flushMicrotasks();
+    expect(h.api.addPanelCalls.map((call) => call.id)).toEqual(["chat:other"]);
   });
 });

@@ -4,7 +4,7 @@
  * The workbench intentionally unmounts while hidden: the Browser relay is
  * disposed (a clean 1000 close, never a protocol `close`) and a remount opens
  * exactly one fresh socket. This test drives the REAL RightPanel through the
- * whole user flow - switch tab, resize, hide with Ctrl+Shift+B, show, close -
+ * whole user flow - switch tab, resize, hide with Ctrl+E, show, close -
  * against a fake WebSocket, and pins the two things that must never regress:
  *
  * - hiding unmounts ONLY the panel subtree (the chat route, chatTabs and the
@@ -166,9 +166,7 @@ function routePath(): string | null {
 
 function pressShortcut(): void {
   act(() => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "b", ctrlKey: true, shiftKey: true, bubbles: true }),
-    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true }));
   });
 }
 
@@ -280,7 +278,7 @@ describe("browser workbench hide/show lifecycle", () => {
     expect(useDesktopLayout.getState().rightPanelWidth).toBe(widthBefore + RIGHT_PANEL_RESIZE_STEP);
     expect(FakeWebSocket.instances).toHaveLength(1);
 
-    // -- hide (Ctrl+Shift+B) ----------------------------------------------
+    // -- hide (Ctrl+E) ----------------------------------------------
     jest.useFakeTimers();
     pressShortcut();
 

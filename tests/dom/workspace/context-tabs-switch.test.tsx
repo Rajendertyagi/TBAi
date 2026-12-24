@@ -50,13 +50,13 @@ function LocationProbe() {
   return <div data-testid="path" data-path={location.pathname} />;
 }
 
-function mount(): void {
+function mount(initialPath: string = `/chat/${ALPHA_CHAT}`): void {
   container = document.createElement("div");
   document.body.appendChild(container);
   act(() => {
     root = createRoot(container!);
     root.render(
-      <MemoryRouter initialEntries={[`/chat/${ALPHA_CHAT}`]}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <ContextTabs />
         <LocationProbe />
       </MemoryRouter>,
@@ -257,5 +257,99 @@ describe("context strip always switches context", () => {
 
     expect(path()).toBe(`/chat/${REMEMBERED}`);
     expect(tabSelected("Chats")).toBe("true");
+  });
+});
+
+describe("pending project selection", () => {
+  it("selects the clicked project, marks it busy and never navigates on unresolved metadata", async () => {
+    let resolveAlpha!: (response: Response) => void;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`/api/conversations/${ALPHA_CHAT}`)) {
+        return new Promise<Response>((resolve) => {
+          resolveAlpha = resolve;
+        });
+      }
+      if (url.includes("/api/conversations/standalone-1")) {
+        return new Response(
+          JSON.stringify({
+            id: "standalone-1",
+            title: "standalone",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "simple",
+            workspaceFolderId: "hidden",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    invalidateConversationMeta();
+    usePreferencesStore.setState({
+      snapshot: {
+        ...(usePreferencesStore.getState().snapshot as object),
+        sharedTabs: [
+          { kind: "chat", ref: ALPHA_CHAT },
+          { kind: "chat", ref: "standalone-1" },
+        ],
+      },
+    } as never);
+    useChatTabsStore.setState({ localActiveKey: "chat:standalone-1" });
+    useContextTabsStore.setState({
+      activeContextId: "chats",
+      lastChatByContext: {},
+      chatContextById: {},
+    });
+
+    mount("/chat/standalone-1");
+    await settle();
+    expect(path()).toBe("/chat/standalone-1");
+
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Alpha"))!
+        .click();
+    });
+    await settle();
+
+    // Acknowledged, busy, but not navigated while the metadata is unresolved.
+    expect(tabSelected("Alpha")).toBe("true");
+    const alphaTab = [...container!.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) =>
+      tab.textContent?.includes("Alpha"),
+    )!;
+    expect(alphaTab.getAttribute("aria-busy")).toBe("true");
+    expect(path()).toBe("/chat/standalone-1");
+
+    // Once the row resolves, the click completes.
+    await act(async () => {
+      resolveAlpha(
+        new Response(
+          JSON.stringify({
+            id: ALPHA_CHAT,
+            title: "alpha",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "project",
+            workspaceFolderId: "alpha",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await expect.poll(() => path(), { timeout: 5000 }).toBe(`/chat/${ALPHA_CHAT}`);
   });
 });

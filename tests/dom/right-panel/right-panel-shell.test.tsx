@@ -1,5 +1,5 @@
 /**
- * Right workbench shell (P1): render/hide, the Ctrl+Shift+B toggle, tab
+ * Right workbench shell (P1): render/hide, the Ctrl+E toggle, tab
  * switching, the project scope pill, resize wiring and the "no second thread
  * surface" boundary.
  *
@@ -127,9 +127,7 @@ function scopePill(): HTMLElement | null {
 
 function pressShortcut(): void {
   act(() => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "b", ctrlKey: true, shiftKey: true, bubbles: true }),
-    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true }));
   });
 }
 
@@ -241,7 +239,7 @@ describe("the workbench renders and hides", () => {
   });
 });
 
-describe("Ctrl+Shift+B toggles visibility without touching chat state", () => {
+describe("Ctrl+E toggles visibility without touching chat state", () => {
   it("hides and restores the panel", () => {
     mount();
     expect(panel()).not.toBeNull();

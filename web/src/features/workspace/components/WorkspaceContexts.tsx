@@ -117,6 +117,7 @@ export function WorkspaceContexts({
   const preferencesReady = usePreferencesStore((s) => s.hydration === "ready");
 
   const activeContextId = useContextTabsStore((s) => s.activeContextId);
+  const pendingContextId = useContextTabsStore((s) => s.pendingContextId);
   const openContextIds = useContextTabsStore((s) => s.openContextIds);
   const chatContextById = useContextTabsStore((s) => s.chatContextById);
   const draftsByContext = useContextTabsStore((s) => s.draftsByContext);
@@ -160,7 +161,9 @@ export function WorkspaceContexts({
     return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   }, [localActiveKey]);
   const activeProbe = activeRef ? probes[activeRef] : undefined;
-  const displayedContext = deriveDisplayedContext(activeProbe, activeContextId);
+  // An explicit pending project click is the displayed context while its chat
+  // metadata is unresolved; the active conversation derives it otherwise.
+  const displayedContext = pendingContextId ?? deriveDisplayedContext(activeProbe, activeContextId);
 
   // Keep the window-local mirror equal to the derived display, and let the
   // draft flag describe the displayed context (legacy strip + draft hosts).

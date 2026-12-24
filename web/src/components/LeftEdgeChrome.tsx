@@ -105,6 +105,7 @@ export function LeftEdgeChrome() {
         side="bottom"
         onClick={toggleSidebar}
         aria-pressed={sidebarShown}
+        aria-keyshortcuts="Control+B Meta+B"
         data-testid="sidebar-toggle"
       >
         <PanelLeft className="size-3.5" />

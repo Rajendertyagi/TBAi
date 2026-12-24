@@ -94,6 +94,33 @@ test("top context strip selects contexts, keeps drafts and survives a collapsed 
   await expect(page.getByRole("tablist", { name: "Chat tabs" })).toHaveCount(0);
   await expect(page.locator(".dv-tabs-container").first()).toBeVisible();
 
+  // Title-bar geometry: the empty middle is a window-drag region and the right
+  // chrome group is flush with the viewport's right edge. WindowControls is
+  // Tauri-only (WindowControls.tsx returns null in the browser), so the group
+  // it sits in is what can be measured here.
+  const viewport = page.viewportSize()!;
+  const rightBox = (await page.getByTestId("title-bar-right").boundingBox())!;
+  expect(Math.abs(rightBox.x + rightBox.width - viewport.width)).toBeLessThanOrEqual(1);
+  const middle = await page.evaluate(() => {
+    const strip = document.querySelector('[data-testid="context-tabs"]');
+    const bar = strip?.parentElement;
+    const children = [...(bar?.children ?? [])];
+    const index = children.findIndex(
+      (child) => child.getAttribute("data-testid") === "context-tabs",
+    );
+    const spacer = children[index + 1] as HTMLElement | undefined;
+    if (!spacer) return null;
+    return {
+      drag: spacer.hasAttribute("data-tauri-drag-region"),
+      width: spacer.getBoundingClientRect().width,
+      // No interactive title-bar control is inside a drag region.
+      interactiveInDrag: [...spacer.querySelectorAll("button, [role='tab'], a, input")].length,
+    };
+  });
+  expect(middle?.drag).toBe(true);
+  expect(middle!.width).toBeGreaterThan(0);
+  expect(middle!.interactiveInDrag).toBe(0);
+
   // Rendered geometry (not a source-text assertion): the title strip starts at
   // the sidebar's right edge, in the top band, and never overflows the page.
   const toggle = page.getByTestId("sidebar-toggle");

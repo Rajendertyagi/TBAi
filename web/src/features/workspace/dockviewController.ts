@@ -141,6 +141,8 @@ export class DockviewController {
   private readonly disposables: Disposable[] = [];
 
   private openTabKeys: string[];
+  /** Last mapped desired set pushed to reconciliation (idempotency guard). */
+  private lastDesiredKeys: string[] | null = null;
   /**
    * True from construction until the initial restore settles. Key updates that
    * arrive before `start()` must not reconcile panels into the empty Dockview:
@@ -167,6 +169,9 @@ export class DockviewController {
     this.clearTimeoutFn =
       deps.clearTimeoutFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.debounceMs = deps.debounceMs ?? 250;
+    // The initial set is already reconciled by `start()`; the first
+    // `setOpenTabKeys` of an equivalent mapped set needs no second pass.
+    this.lastDesiredKeys = this.desiredKeys();
   }
 
   /** Canonical panel keys for the current tab set, mapped live. */
@@ -218,6 +223,18 @@ export class DockviewController {
     for (const id of [...this.closedByUser]) {
       if (!desired.has(id)) this.closedByUser.delete(id);
     }
+    // Idempotent: compare the MAPPED desired keys (the draft alias can collapse
+    // several raw keys onto one panel), so a re-push of the same set - the
+    // every-render effect does exactly that - schedules no reconciliation.
+    const mapped = this.desiredKeys();
+    if (
+      this.lastDesiredKeys !== null &&
+      mapped.length === this.lastDesiredKeys.length &&
+      mapped.every((key, index) => key === this.lastDesiredKeys![index])
+    ) {
+      return;
+    }
+    this.lastDesiredKeys = mapped;
     // A canonical-key change (e.g. a conversation added to shared membership)
     // must reconcile the panel set. No Dockview event fires for a store change,
     // so without this the newly-open conversation never gets a panel.

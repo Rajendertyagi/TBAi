@@ -198,7 +198,16 @@ export function AppShell() {
               <LeftEdgeChrome />
             </div>
             <ContextTabs />
-            <div className="flex h-full min-w-[var(--right-chrome-reserve)] shrink-0 items-stretch">
+            {/* Empty title-bar space: window drag / double-click maximize on
+                Windows WebView2. It grows so the right chrome stays flush
+                right. Interactive controls never carry the attribute (Tauri v2
+                window customization: `data-tauri-drag-region` is
+                presence-based). */}
+            <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
+            <div
+              data-testid="title-bar-right"
+              className="flex h-full min-w-[var(--right-chrome-reserve)] shrink-0 items-stretch"
+            >
               <RightEdgeChrome />
               <WindowControls />
             </div>

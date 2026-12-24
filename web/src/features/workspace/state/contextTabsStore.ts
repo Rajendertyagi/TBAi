@@ -41,6 +41,13 @@ export interface ContextTabsState {
   dismissedContextIds: string[];
   /** Per-context draft identity (one draft per context). */
   draftsByContext: Record<string, ContextDraft>;
+  /**
+   * Project whose selection is acknowledged but not yet navigable because its
+   * chat metadata is unresolved. Transient window-local state (never persisted):
+   * the top strip displays it while the workspace waits for a confirmed row.
+   */
+  pendingContextId: string | null;
+  setPendingContext: (contextId: string | null) => void;
   setActiveContext: (contextId: string | null) => void;
   /** Ensure a context is mounted/open in this window. */
   openContext: (contextId: string) => void;
@@ -101,6 +108,13 @@ function freshDraft(): ContextDraft {
 
 export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
   ...readContextTabsRecord(),
+  pendingContextId: null,
+
+  setPendingContext: (contextId) => {
+    if (get().pendingContextId === contextId) return;
+    // Transient by design: not part of the persisted record.
+    set({ pendingContextId: contextId });
+  },
 
   setActiveContext: (contextId) => {
     if (get().activeContextId === contextId) return;
@@ -269,5 +283,5 @@ export function displayedContextKey(): string {
 /** Reset window-local context state (tests only). */
 export function resetContextTabsForTests(): void {
   clearContextTabsRecord();
-  useContextTabsStore.setState({ ...DEFAULT_CONTEXT_TABS });
+  useContextTabsStore.setState({ ...DEFAULT_CONTEXT_TABS, pendingContextId: null });
 }
