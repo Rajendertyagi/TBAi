@@ -10,7 +10,11 @@ import {
   type Tab,
 } from "../features/chat/state/chatTabs";
 import { useContextTabsStore } from "../features/workspace/state/contextTabsStore";
-import { CHATS_CONTEXT, tabBelongsToContext } from "../features/workspace/state/workspaceContext";
+import {
+  CHATS_CONTEXT,
+  getContextTabOrder,
+  tabBelongsToContext,
+} from "../features/workspace/state/workspaceContext";
 import { useDesktopLayout } from "../features/desktop/state/desktopLayout";
 import { ROUTES } from "../config/navigation";
 
@@ -26,7 +30,7 @@ function displayedContextTabs(): Tab[] {
   const contexts = useContextTabsStore.getState();
   const displayed = contexts.activeContextId ?? CHATS_CONTEXT;
   const activeKey = useChatTabsStore.getState().localActiveKey;
-  return visibleTabs(useChatTabsStore.getState()).filter(
+  const filtered = visibleTabs(useChatTabsStore.getState()).filter(
     (tab) =>
       tab.ref === NEW_DRAFT_TAB_ID ||
       tabBelongsToContext({
@@ -35,6 +39,21 @@ function displayedContextTabs(): Tab[] {
         isActive: tab.key === activeKey,
       }),
   );
+  // Dockview is the sole visual tab-order authority: a drag reorder is
+  // window-local layout state, so cycling follows the live Dockview order
+  // when the displayed context's provider is mounted. Tabs the provider does
+  // not know (e.g. a detached presentation) keep membership order after it.
+  const order = getContextTabOrder(displayed);
+  if (!order || order.length === 0) return filtered;
+  const index = new Map(order.map((key, position) => [key, position]));
+  return filtered
+    .map((tab, position) => ({ tab, position }))
+    .sort((a, b) => {
+      const ai = index.get(a.tab.key) ?? Number.POSITIVE_INFINITY;
+      const bi = index.get(b.tab.key) ?? Number.POSITIVE_INFINITY;
+      return ai === bi ? a.position - b.position : ai - bi;
+    })
+    .map((entry) => entry.tab);
 }
 
 /**

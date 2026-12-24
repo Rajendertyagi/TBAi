@@ -352,8 +352,14 @@ test("Slice C live: close stays in project, pending click, no duplicate panels",
   await expect(strip(page)).toBeVisible({ timeout: 20000 });
   await strip(page).getByRole("tab", { name: "Beta" }).click();
   const betaTab = strip(page).getByRole("tab", { name: "Beta" });
-  await expect(betaTab).toHaveAttribute("aria-selected", "true");
+  // No split-brain: the PREVIOUS context stays selected while Beta is busy;
+  // selection and navigation move together only once the target resolves.
+  await expect(betaTab).toHaveAttribute("aria-selected", "false");
   await expect(betaTab).toHaveAttribute("aria-busy", "true");
+  await expect(strip(page).getByRole("tab", { name: "Alpha" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(page).not.toHaveURL(new RegExp(`#/chat/${beta1}$`));
   console.log(
     "SLICE_C_PENDING",
@@ -372,10 +378,8 @@ test("Slice C live: close stays in project, pending click, no duplicate panels",
   await expect(retry).toBeVisible({ timeout: 20000 });
   await retry.click();
   await expect(page).toHaveURL(new RegExp(`#/chat/${beta1}$`), { timeout: 30000 });
-  await expect(strip(page).getByRole("tab", { name: "Beta" })).not.toHaveAttribute(
-    "aria-busy",
-    "true",
-  );
+  await expect(betaTab).toHaveAttribute("aria-selected", "true");
+  await expect(betaTab).not.toHaveAttribute("aria-busy", "true");
 
   // ── close the last Beta chat: stay in Beta on a draft ───────────────────
   await page.locator(`.dv-tab[data-tab-panel-id="chat:${beta1}"] .dv-default-tab-action`).click();

@@ -16,7 +16,7 @@
  *
  * `ContextTabsView` is presentational; `ContextTabs` wires stores + router.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Folder, MessageSquare, Plus, RefreshCw, X } from "lucide-react";
 import { contextTabsConfig } from "../../../config/contextTabs";
@@ -275,13 +275,17 @@ export function ContextTabs() {
     return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   }, [localActiveKey]);
   const activeProbe = activeRef ? probes[activeRef] : undefined;
+  // The active conversation that was current when a pending project click was
+  // acknowledged. If the user navigates elsewhere before the probe resolves,
+  // the pending selection is cancelled instead of yanking them away later.
+  const pendingBaseRef = useRef<string | null>(null);
   // The discriminator is workspaceMode, never folder-id nullability: a simple
   // chat also carries a hidden per-chat folder id. Unsettled metadata keeps the
-  // remembered selection instead of claiming a context.
-  // An explicit pending project click selects that context while its chat
-  // metadata is unresolved; otherwise the active conversation derives it.
-  const displayedContextId =
-    pendingContextId ?? deriveDisplayedContext(activeProbe, activeContextId);
+  // remembered selection instead of claiming a context. A PENDING click does
+  // not change the displayed context either: the previous context stays
+  // selected (and owns the right panel) until the target resolves and the
+  // navigation happens atomically with the selection change.
+  const displayedContextId = deriveDisplayedContext(activeProbe, activeContextId);
   // A window-local dismissal is presentation only: the context keeps its chats,
   // but the strip shows Chats instead of a phantom selected project tab.
   const effectiveContextId = dismissedContextIds.includes(displayedContextId)
@@ -397,9 +401,11 @@ export function ContextTabs() {
     }
     const target = resolveProjectTarget(folderId, openRefs, probes);
     if (target.status === "pending") {
-      // Never a silent no-op: the click is acknowledged (context selected,
-      // tab busy) but nothing navigates on unresolved metadata.
-      setActiveContext(contextKey);
+      // Never a silent no-op, and never a split-brain: the clicked tab shows
+      // busy, but the PREVIOUS context stays selected (and keeps owning the
+      // right panel) until the target resolves. Selection and navigation
+      // then happen together in the resolution effect.
+      pendingBaseRef.current = activeRef;
       setPendingContext(contextKey);
       return;
     }
@@ -416,10 +422,13 @@ export function ContextTabs() {
 
   // Complete a pending project selection once its metadata resolves. Bounded by
   // the probe itself (one request per open chat, cached), and cancelled if the
-  // user moves to another context or dismisses the tab meanwhile.
+  // user navigates elsewhere or dismisses the tab meanwhile. Selection and
+  // navigation happen atomically here - never before the target is confirmed.
   useEffect(() => {
     if (!pendingContextId) return;
-    if (activeContextId !== pendingContextId) {
+    if (activeRef !== pendingBaseRef.current) {
+      // The user moved on (sidebar/history/keyboard) while the probe was in
+      // flight: cancel instead of yanking them to the pending project later.
       setPendingContext(null);
       return;
     }
@@ -435,17 +444,19 @@ export function ContextTabs() {
     const target = resolveProjectTarget(folderId, openRefs, probes);
     if (target.status === "pending") return;
     setPendingContext(null);
+    setActiveContext(pendingContextId);
     if (target.chat) activateChat(target.chat);
     else activateDraft();
   }, [
     pendingContextId,
-    activeContextId,
+    activeRef,
     dismissedContextIds,
     openRefs,
     probes,
     activateChat,
     activateDraft,
     setPendingContext,
+    setActiveContext,
   ]);
 
   const selectChats = () => {

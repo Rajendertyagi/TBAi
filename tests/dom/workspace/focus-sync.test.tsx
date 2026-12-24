@@ -19,12 +19,13 @@ const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts"
 
 interface FakeHandle {
   focusOrOpen(tabKey: string): void;
+  orderedTabKeys(): string[];
 }
 
 let focusCalls: string[] = [];
 let latestSync: ReturnType<typeof useWorkspaceFocusSync> | null = null;
 const handleRef: { current: FakeHandle | null } = {
-  current: { focusOrOpen: (tabKey) => focusCalls.push(tabKey) },
+  current: { focusOrOpen: (tabKey) => focusCalls.push(tabKey), orderedTabKeys: () => [] },
 };
 
 function Probe() {
@@ -58,7 +59,10 @@ function path(): string | null {
 beforeEach(() => {
   focusCalls = [];
   latestSync = null;
-  handleRef.current = { focusOrOpen: (tabKey) => focusCalls.push(tabKey) };
+  handleRef.current = {
+    focusOrOpen: (tabKey) => focusCalls.push(tabKey),
+    orderedTabKeys: () => [],
+  };
   useChatTabsStore.setState({
     localActiveKey: undefined,
     hasLocalDraft: false,
@@ -103,7 +107,10 @@ describe("localActiveKey -> Dockview focus + URL (plan §6 tests 10, 15)", () =>
     act(() => useChatTabsStore.getState().selectLocal("chat:deep"));
     expect(focusCalls).toEqual([]); // skipped while handle was null
 
-    handleRef.current = { focusOrOpen: (tabKey) => focusCalls.push(tabKey) };
+    handleRef.current = {
+      focusOrOpen: (tabKey) => focusCalls.push(tabKey),
+      orderedTabKeys: () => [],
+    };
     act(() => latestSync!.refocus());
     expect(focusCalls).toEqual(["chat:deep"]);
   });

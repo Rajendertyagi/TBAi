@@ -133,7 +133,7 @@ the kind of check that passes while the thing it names has drifted.
 The E2E job is separate and deliberately has no `needs:` on it, so an E2E failure
 cannot be misread as a backend or typecheck failure. Because jobs do not share a
 filesystem, that job builds for itself rather than relying on the `verify` job's
-artifact. **The `e2e` job is scoped to fifteen specs**, listed explicitly in
+artifact. **The `e2e` job is scoped to seventeen specs**, listed explicitly in
 `.github/workflows/tests.yml` (the file that owns the list):
 `p2-history-load-recovery.spec.ts`, `p2-direct-history-window.spec.ts`,
 `p2-paging.spec.ts`, `p2-live-runtime.spec.ts`, `p2-tool-result-persistence.spec.ts`,
@@ -141,7 +141,8 @@ artifact. **The `e2e` job is scoped to fifteen specs**, listed explicitly in
 `appearance-scaling.spec.ts`, `typography-standardization.spec.ts`,
 `dockview-workspace.spec.ts`, `context-tabs.spec.ts`,
 `context-switch-streaming.spec.ts`, `draft-identity.spec.ts`,
-`window-identity.spec.ts` and `layout-restore-uncertainty.spec.ts`.
+`window-identity.spec.ts`, `layout-restore-uncertainty.spec.ts`,
+`slice-abc-real-app.spec.ts` and `dockview-tab-reorder.spec.ts`.
 The first six are the conversation-history and tool-persistence specs, where a
 silent stale-bundle run does the most damage. The Code-mode spec is the only
 browser-level coverage of the OpenCode runtime: it drives the real managed
@@ -158,8 +159,8 @@ a live Direct stream across a project-context switch, and the materialized
 draft host through send/reload/close/reopen).
 The remaining specs on disk are pre-existing work in progress and are not gated
 here; widening this list is a deliberate decision, not an oversight. The
-scoped list is **not** the full E2E suite: 73 specs live on disk
-(66 non-live + 7 `*-live`), and the `e2e` job runs only the fifteen above.
+scoped list is **not** the full E2E suite: 74 specs live on disk
+(67 non-live + 7 `*-live`), and the `e2e` job runs only the seventeen above.
 `docs/e2e-spec-inventory.md` records the per-spec classification and the rule
 for widening the list.
 

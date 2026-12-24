@@ -36,6 +36,8 @@ import {
   CHATS_CONTEXT,
   contextForConversation,
   deriveDisplayedContext,
+  registerContextTabOrderProvider,
+  unregisterContextTabOrderProvider,
 } from "../state/workspaceContext";
 import { scopedLayoutKey } from "../state/layoutPersistence";
 import { recordDisplayedDraftPick, restoreDraftPick } from "../state/draftEngineSync";
@@ -117,7 +119,6 @@ export function WorkspaceContexts({
   const preferencesReady = usePreferencesStore((s) => s.hydration === "ready");
 
   const activeContextId = useContextTabsStore((s) => s.activeContextId);
-  const pendingContextId = useContextTabsStore((s) => s.pendingContextId);
   const openContextIds = useContextTabsStore((s) => s.openContextIds);
   const chatContextById = useContextTabsStore((s) => s.chatContextById);
   const draftsByContext = useContextTabsStore((s) => s.draftsByContext);
@@ -161,9 +162,10 @@ export function WorkspaceContexts({
     return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   }, [localActiveKey]);
   const activeProbe = activeRef ? probes[activeRef] : undefined;
-  // An explicit pending project click is the displayed context while its chat
-  // metadata is unresolved; the active conversation derives it otherwise.
-  const displayedContext = pendingContextId ?? deriveDisplayedContext(activeProbe, activeContextId);
+  // A pending project click does NOT switch the displayed context: the active
+  // conversation (or the stored selection) owns it until the pending target
+  // resolves and navigates. The strip shows the pending tab as busy only.
+  const displayedContext = deriveDisplayedContext(activeProbe, activeContextId);
 
   // Keep the window-local mirror equal to the derived display, and let the
   // draft flag describe the displayed context (legacy strip + draft hosts).
@@ -276,8 +278,14 @@ export function WorkspaceContexts({
   }, [displayedContext, handleRef, onHandleReady]);
 
   const handleChangeFor = (context: string) => (handle: DockviewWorkspaceHandle | null) => {
-    if (handle) handlesRef.current.set(context, handle);
-    else handlesRef.current.delete(context);
+    if (handle) {
+      handlesRef.current.set(context, handle);
+      // Live Dockview order provider for keyboard cycling (no duplicated state).
+      registerContextTabOrderProvider(context, () => handle.orderedTabKeys());
+    } else {
+      handlesRef.current.delete(context);
+      unregisterContextTabOrderProvider(context);
+    }
     if (displayedRef.current === context) {
       handleRef.current = handle;
       if (handle) onHandleReady();

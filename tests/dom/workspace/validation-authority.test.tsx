@@ -33,10 +33,14 @@ const { useWorkspaceFocusSync } = await import(
 );
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { useWelcomeEngineStore } = await import("@web/features/chat/state/welcomeEngine.ts");
+const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
+const { useContextTabsStore } = await import("@web/features/workspace/state/contextTabsStore.ts");
 const { clearValidationRedirects } = await import("@web/features/workspace/routeFocus.ts");
 
 let focusCalls: string[] = [];
-const handleRef = { current: { focusOrOpen: (key: string) => focusCalls.push(key) } };
+const handleRef = {
+  current: { focusOrOpen: (key: string) => focusCalls.push(key), orderedTabKeys: () => [] },
+};
 
 function Probe({ refId, kind }: { refId?: string; kind: "chat" | "agent" }) {
   useConversationTab(refId, kind);
@@ -139,5 +143,36 @@ describe("validation owns route corrections (audit M3)", () => {
 
     expect(path()).toBe("/chat/new");
     expect(useWelcomeEngineStore.getState().engine).toBe("opencode");
+  });
+
+  it("confirmed-gone fallback stays in the displayed project, never jumps to another project's chat", async () => {
+    fetchImpl = async (id) => {
+      if (id === "gone-alpha") throw new ConversationNotFoundError(id);
+      return { custom: { engine: "direct" } };
+    };
+    // Beta's chat is FIRST in membership order; Alpha's neighbour is second.
+    usePreferencesStore.setState({
+      snapshot: {
+        revision: 2,
+        sharedTabs: [
+          { kind: "chat", ref: "beta-1" },
+          { kind: "chat", ref: "alpha-neighbour" },
+          { kind: "chat", ref: "gone-alpha" },
+        ],
+        preferences: {},
+      },
+    } as never);
+    useContextTabsStore.setState({
+      activeContextId: "project:alpha",
+      chatContextById: {
+        "beta-1": "project:beta",
+        "alpha-neighbour": "project:alpha",
+        "gone-alpha": "project:alpha",
+      },
+    });
+    mount("/chat/gone-alpha");
+    await settle();
+
+    expect(path()).toBe("/chat/alpha-neighbour");
   });
 });

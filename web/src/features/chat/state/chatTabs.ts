@@ -312,7 +312,11 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
     // The conversation is gone: any draft host aliased to it is finished too
     // (this path is used by the legacy strip, which never touches drafts).
     useContextTabsStore.getState().discardDraftsForConversations([conversationId]);
-    if (wasActive) {
+    // The user may have switched tabs while the close was in flight: only
+    // apply the neighbour/draft fallback when the closing tab is STILL the
+    // active one. A newer selection is never overridden by a stale close.
+    const stillActive = get().localActiveKey === keyChat || get().localActiveKey === keyAgent;
+    if (wasActive && stillActive) {
       // Local close behavior, scoped to the displayed context: select its next
       // neighbour, and when none remains there stay in that context with a
       // fresh draft (never jump to another project's chat).
@@ -330,6 +334,7 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
   requestSharedCloseBatch: async (input) => {
     // Suppress delayed membership additions for tabs being removed (race: delayed add may enter after batch close).
     const sharedBefore = usePreferencesStore.getState().snapshot?.sharedTabs ?? [];
+    const activeAtStart = get().localActiveKey;
     let toSuppress: string[] = [];
     if (input.mode === "all") {
       toSuppress = sharedBefore.map((t) => t.ref);
@@ -372,6 +377,9 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
     const parsed = active ? parseTabKey(active) : null;
     const activeRef = parsed?.ref;
     const stillMember = activeRef ? shared.some((t) => t.ref === activeRef) : false;
+    // The user selected a surviving chat while the batch close was in flight:
+    // never override that newer selection with a stale fallback.
+    if (active !== activeAtStart && stillMember) return;
     if (activeRef && activeRef !== NEW_DRAFT_TAB_ID && !stillMember) {
       // If this window was viewing an affected conversation, it becomes detached (preserve route/view).
       if (

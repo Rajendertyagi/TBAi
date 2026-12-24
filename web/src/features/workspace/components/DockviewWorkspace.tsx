@@ -70,6 +70,12 @@ const WORKSPACE_KEYS_PENDING = "Workspace loading — checking open chats…";
 export interface DockviewWorkspaceHandle {
   /** Focus the panel for a canonical tab key, opening it when absent. */
   focusOrOpen(tabKey: string): void;
+  /**
+   * Canonical tab keys in live Dockview visual order (groups in order, panels
+   * in tab order within each group), mapped through the draft alias. This is
+   * the sole visual tab-order authority for keyboard cycling.
+   */
+  orderedTabKeys(): string[];
 }
 
 export interface DockviewWorkspaceProps {
@@ -170,6 +176,7 @@ export function DockviewWorkspace({
   waitForKeys,
 }: DockviewWorkspaceProps) {
   const controllerRef = useRef<DockviewController | null>(null);
+  const apiRef = useRef<DockviewApi | null>(null);
   const startedRef = useRef(false);
   const canonicalKeys = useCanonicalOpenTabKeys();
 
@@ -260,21 +267,30 @@ export function DockviewWorkspace({
     controller.start();
     // Expose the handle only AFTER start: a focus call arriving at onHandleReady
     // must see the restored layout, not an empty one.
-    if (handleRef) {
-      handleRef.current = { focusOrOpen: (tabKey) => controller.focusOrOpen(panelIdFor(tabKey)) };
-    }
-    onHandleChangeRef.current?.({
+    const handle: DockviewWorkspaceHandle = {
       focusOrOpen: (tabKey) => controller.focusOrOpen(panelIdFor(tabKey)),
-    });
+      orderedTabKeys: () => {
+        const api = apiRef.current;
+        if (!api) return [];
+        return api.groups.flatMap((group) =>
+          group.panels.map((panel) => canonicalKeyFor(panel.id)),
+        );
+      },
+    };
+    if (handleRef) {
+      handleRef.current = handle;
+    }
+    onHandleChangeRef.current?.(handle);
     onHandleReadyRef.current?.();
     // A deep link may have set localActiveKey before the Dockview API existed.
     // Converge the restored layout onto that selection after restoration.
     const initial = activeTabKeyRef.current;
     if (initial) controller.focusOrOpen(panelIdFor(initial));
-  }, [openTabKeysProp, waitForHydration, waitForKeys, handleRef, panelIdFor]);
+  }, [openTabKeysProp, waitForHydration, waitForKeys, handleRef, panelIdFor, canonicalKeyFor]);
 
   const onReady = useCallback(
     (event: DockviewReadyEvent) => {
+      apiRef.current = event.api;
       const controller = new DockviewController({
         api: toControllerApi(event.api),
         openTabKeys: openTabKeysRef.current,

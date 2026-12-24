@@ -319,8 +319,12 @@ describe("pending project selection", () => {
     });
     await settle();
 
-    // Acknowledged, busy, but not navigated while the metadata is unresolved.
-    expect(tabSelected("Alpha")).toBe("true");
+    // Acknowledged and busy, but the PREVIOUS context stays selected (and
+    // keeps owning the right panel) while the metadata is unresolved: no
+    // split-brain, no navigation.
+    expect(tabSelected("Alpha")).toBe("false");
+    expect(tabSelected("Chats")).toBe("true");
+    expect(useContextTabsStore.getState().activeContextId).toBe("chats");
     const alphaTab = [...container!.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) =>
       tab.textContent?.includes("Alpha"),
     )!;
@@ -351,5 +355,100 @@ describe("pending project selection", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await expect.poll(() => path(), { timeout: 5000 }).toBe(`/chat/${ALPHA_CHAT}`);
+    expect(tabSelected("Alpha")).toBe("true");
+  });
+
+  it("cancels a pending selection when the user navigates elsewhere meanwhile", async () => {
+    let resolveAlpha!: (response: Response) => void;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`/api/conversations/${ALPHA_CHAT}`)) {
+        return new Promise<Response>((resolve) => {
+          resolveAlpha = resolve;
+        });
+      }
+      if (url.includes("/api/conversations/standalone-1")) {
+        return new Response(
+          JSON.stringify({
+            id: "standalone-1",
+            title: "standalone",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "simple",
+            workspaceFolderId: "hidden",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    invalidateConversationMeta();
+    usePreferencesStore.setState({
+      snapshot: {
+        ...(usePreferencesStore.getState().snapshot as object),
+        sharedTabs: [
+          { kind: "chat", ref: ALPHA_CHAT },
+          { kind: "chat", ref: "standalone-1" },
+        ],
+      },
+    } as never);
+    useChatTabsStore.setState({ localActiveKey: "chat:standalone-1" });
+    useContextTabsStore.setState({
+      activeContextId: "chats",
+      lastChatByContext: {},
+      chatContextById: {},
+    });
+
+    mount("/chat/standalone-1");
+    await settle();
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Alpha"))!
+        .click();
+    });
+    await settle();
+    expect(useContextTabsStore.getState().pendingContextId).toBe("project:alpha");
+
+    // The user clicks Chats meanwhile: pending is overwritten/cleared.
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Chats"))!
+        .click();
+    });
+    await settle();
+    expect(useContextTabsStore.getState().pendingContextId).toBeNull();
+
+    // The slow probe resolves late: it must NOT yank the user to Alpha.
+    await act(async () => {
+      resolveAlpha(
+        new Response(
+          JSON.stringify({
+            id: ALPHA_CHAT,
+            title: "alpha",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "project",
+            workspaceFolderId: "alpha",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    expect(path()).toBe("/chat/standalone-1");
+    expect(tabSelected("Alpha")).toBe("false");
   });
 });

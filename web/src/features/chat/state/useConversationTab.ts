@@ -19,6 +19,7 @@ import {
 import { useWelcomeEngineStore } from "./welcomeEngine";
 import { resetDraftPickForDisplayedContext } from "../../workspace/state/draftEngineSync";
 import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
+import { tabBelongsToContext } from "../../workspace/state/workspaceContext";
 import { markValidationRedirect } from "../../workspace/routeFocus";
 
 /**
@@ -104,10 +105,22 @@ export function useConversationTab(
         if (routeStillReferencesRef(location.pathname, ref)) {
           // The draft is the FALLBACK, not a neighbour: a close that already
           // opened a draft must still let the agent intent branch decide.
+          // Neighbours come ONLY from the displayed context (same fail-closed
+          // predicate as shortcuts/close): a confirmed-gone chat must never
+          // yank the window into another project.
+          const contexts = useContextTabsStore.getState();
+          const displayed = displayedContextKey();
           const tabs = visibleTabs(useChatTabsStore.getState()).filter(
-            (t) => t.ref !== NEW_DRAFT_TAB_ID,
+            (t) =>
+              t.ref !== NEW_DRAFT_TAB_ID &&
+              t.ref !== ref &&
+              tabBelongsToContext({
+                placedContextId: contexts.chatContextById[t.ref],
+                contextKey: displayed,
+                isActive: false,
+              }),
           );
-          const next = tabs.find((t) => t.ref !== ref);
+          const next = tabs[0];
           if (next) {
             const target = urlForTab(next);
             markValidationRedirect(ref, target);

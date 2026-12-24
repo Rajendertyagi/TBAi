@@ -113,6 +113,25 @@ describe("closing a chat stays in the displayed context", () => {
     expect(useContextTabsStore.getState().draftsByContext["project:alpha"]).toBeDefined();
   });
 
+  it("an async close never overrides a newer user selection", async () => {
+    let resolveClose!: (value: { ok: true; snapshot: never }) => void;
+    usePreferencesStore.setState({
+      closeSharedTab: () =>
+        new Promise((resolve) => {
+          resolveClose = resolve;
+        }),
+    } as never);
+
+    const closing = useChatTabsStore.getState().requestSharedClose("a");
+    // The user switches to Beta's chat while the close is in flight.
+    useChatTabsStore.setState({ localActiveKey: chatKey("b") });
+    resolveClose({ ok: true, snapshot: snap([{ kind: "chat", ref: "b" }]) });
+    await closing;
+
+    // The stale close must not yank the user back to Alpha's draft/neighbour.
+    expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("b"));
+  });
+
   it("still selects the next neighbour within the same context", async () => {
     usePreferencesStore.setState({
       snapshot: snap([

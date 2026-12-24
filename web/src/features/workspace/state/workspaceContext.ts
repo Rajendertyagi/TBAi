@@ -88,6 +88,39 @@ export function tabBelongsToContext(input: {
   return input.isActive;
 }
 
+/**
+ * Live Dockview tab-order providers, one per mounted workspace context.
+ *
+ * Dockview is the sole visual tab-order authority: a drag reorder is
+ * window-local layout state, never written to shared membership. Keyboard
+ * cycling reads the displayed context's provider so Ctrl+Tab/Ctrl+1..9 follow
+ * what the user sees. This is a live view, not duplicated state: providers
+ * read the mounted Dockview API on every call and are cleared on unmount.
+ */
+const tabOrderProviders = new Map<string, () => readonly string[]>();
+
+/** Register (or replace) a context's live tab-order provider. */
+export function registerContextTabOrderProvider(
+  contextKey: string,
+  provider: () => readonly string[],
+): void {
+  tabOrderProviders.set(contextKey, provider);
+}
+
+/** Drop a context's provider (only when it is still the registered one). */
+export function unregisterContextTabOrderProvider(
+  contextKey: string,
+  provider?: () => readonly string[],
+): void {
+  if (provider && tabOrderProviders.get(contextKey) !== provider) return;
+  tabOrderProviders.delete(contextKey);
+}
+
+/** Canonical tab keys in Dockview visual order, or undefined when unavailable. */
+export function getContextTabOrder(contextKey: string): readonly string[] | undefined {
+  return tabOrderProviders.get(contextKey)?.();
+}
+
 /** Context key to the stored strip selection (`Chats` is stored as null). */
 export function storedFromContext(contextKey: string | null): string | null {
   return !contextKey || contextKey === CHATS_CONTEXT ? null : contextKey;

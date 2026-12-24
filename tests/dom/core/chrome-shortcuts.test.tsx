@@ -22,6 +22,9 @@ const { useContextTabsStore, resetContextTabsForTests } = await import(
 );
 const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
 const { useDesktopLayout } = await import("@web/features/desktop/state/desktopLayout.ts");
+const { registerContextTabOrderProvider, unregisterContextTabOrderProvider } = await import(
+  "@web/features/workspace/state/workspaceContext.ts"
+);
 
 function RightPanelShortcutProbe() {
   useRightPanelShortcut();
@@ -126,6 +129,21 @@ describe("desktop keyboard shortcuts", () => {
     expect(useChatTabsStore.getState().localActiveKey).toBe("chat:a1");
     press("Tab", { shiftKey: true });
     expect(useChatTabsStore.getState().localActiveKey).toBe("chat:a2");
+  });
+
+  it("Ctrl+1 follows the live Dockview visual order, not membership order", () => {
+    // Dockview drag-reorder is window-local: the provider reports a2 first.
+    const provider = () => ["chat:a2", "chat:a1"];
+    registerContextTabOrderProvider("project:alpha", provider);
+    try {
+      mount();
+      press("1");
+      expect(useChatTabsStore.getState().localActiveKey).toBe("chat:a2");
+      press("Tab");
+      expect(useChatTabsStore.getState().localActiveKey).toBe("chat:a1");
+    } finally {
+      unregisterContextTabOrderProvider("project:alpha", provider);
+    }
   });
 
   it("Ctrl+B toggles the sidebar", () => {

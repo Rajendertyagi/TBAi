@@ -32,6 +32,7 @@ Branch: `ui-foundation-upgrade`. This file is a status snapshot only; the worksp
 
 ## Named follow-ups (not absorbed into a slice)
 
+- **Packaged Windows interaction verification is pending.** CI's `tauri` job installs `tauri-driver` + matching `msedgedriver` and runs the G1 packaged-origin gate (packaged launch + origin), but title-bar drag/maximize and desktop shortcuts have not been driven in the real Tauri window. Locally `msedgedriver` is not installed, so it cannot be verified on this box; browser-mode evidence (including the simulated Tauri marker) is not packaged proof.
 - Recovery stub does not recognize OpenCode's checkpoint-update summary prompt.
 - `EXPECTED_OPENCODE_VERSION = "2.2.6"` in `scripts/run-managed-restart-e2e.ts` is stale (CI 2.6.4, local 2.6.6); log-only.
 - Typography page's own scroll container can still scroll horizontally at 24px root (pre-existing squeeze, not document overflow).

@@ -15,13 +15,14 @@ This document records the classification; the workflow owns the list.
 | **quarantined-flaky** | Known-unstable in this environment. Not a gate; named here so it is not mistaken for coverage. |
 | **unclassified** | On disk, collected by `e2e-full` on dispatch, gated nowhere on push. Pre-existing work in progress. |
 
-## The push-CI list (15 specs)
+## The push-CI list (17 specs)
 
 `p2-history-load-recovery`, `p2-direct-history-window`, `p2-paging`,
 `p2-live-runtime`, `p2-tool-result-persistence`, `phase-8-tabs-navigation`,
 `opencode-v2-code-route`, `appearance-scaling`, `typography-standardization`,
 `dockview-workspace`, `context-tabs`, `context-switch-streaming`,
-`draft-identity`, `window-identity`, `layout-restore-uncertainty`.
+`draft-identity`, `window-identity`, `layout-restore-uncertainty`,
+`slice-abc-real-app`, `dockview-tab-reorder`.
 
 The first six are the conversation-history and tool-persistence specs, where a
 silent stale-bundle run does the most damage. `opencode-v2-code-route` is the
@@ -79,6 +80,8 @@ Widening the list remains a deliberate decision.
 | `workspace/window-identity.spec.ts` | push CI | Simultaneous windows, duplicated tab, closed-window slot reuse (Web Locks) |
 | `workspace/layout-restore-uncertainty.spec.ts` | push CI | A failed metadata probe never prunes the saved layout; retry restores it |
 | `dockview-workspace.spec.ts` | push CI | Chat panel lifetime, split/move identity, hidden streaming, layout restore |
+| `workspace/slice-abc-real-app.spec.ts` | push CI | Live title-bar geometry/drag spacer, real keyboard shortcuts, close isolation, pending click, live health |
+| `components/dockview-tab-reorder.spec.ts` | push CI | Dockview tab drag reorder (window-local) and no-op drag |
 | `r1a-app-contexts.spec.ts` | unclassified | Opt-in (`TBAI_E2E_R1A=1`): real app chat hosts in 3 parked contexts, scope isolation, thresholds |
 | `r1a-real-content-measurement.spec.ts` | unclassified | Opt-in (`TBAI_E2E_R1A=1`): 6 real chat panels performance baseline |
 | `r1a-workspace-spike.spec.ts` | unclassified | Dual-level tabs, context parking, standalone scoping, switch/CPU thresholds |
