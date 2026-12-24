@@ -17,7 +17,7 @@
  * `ContextTabsView` is presentational; `ContextTabs` wires stores + router.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { Folder, MessageSquare, Plus, RefreshCw, X } from "lucide-react";
 import { contextTabsConfig } from "../../../config/contextTabs";
 import { ROUTES } from "../../../config/navigation";
@@ -226,6 +226,7 @@ function ContextTab({
 
 export function ContextTabs() {
   const navigate = useNavigate();
+  const location = useLocation();
   const folders = useFoldersStore((s) => s.folders);
   const foldersLoaded = useFoldersStore((s) => s.foldersLoaded);
   const ensureFoldersLoaded = useFoldersStore((s) => s.ensureFoldersLoaded);
@@ -279,6 +280,9 @@ export function ContextTabs() {
   // acknowledged. If the user navigates elsewhere before the probe resolves,
   // the pending selection is cancelled instead of yanking them away later.
   const pendingBaseRef = useRef<string | null>(null);
+  // The route the pending click was made from. Leaving it (e.g. opening
+  // Settings) cancels the pending selection for the same reason.
+  const pendingBasePathRef = useRef<string | null>(null);
   // The discriminator is workspaceMode, never folder-id nullability: a simple
   // chat also carries a hidden per-chat folder id. Unsettled metadata keeps the
   // remembered selection instead of claiming a context. A PENDING click does
@@ -406,6 +410,7 @@ export function ContextTabs() {
       // right panel) until the target resolves. Selection and navigation
       // then happen together in the resolution effect.
       pendingBaseRef.current = activeRef;
+      pendingBasePathRef.current = location.pathname;
       setPendingContext(contextKey);
       return;
     }
@@ -432,6 +437,12 @@ export function ContextTabs() {
       setPendingContext(null);
       return;
     }
+    if (location.pathname !== pendingBasePathRef.current) {
+      // The user left the route the click was made from (e.g. opened
+      // Settings): cancel instead of navigating them away from it later.
+      setPendingContext(null);
+      return;
+    }
     if (dismissedContextIds.includes(pendingContextId)) {
       setPendingContext(null);
       return;
@@ -450,6 +461,7 @@ export function ContextTabs() {
   }, [
     pendingContextId,
     activeRef,
+    location.pathname,
     dismissedContextIds,
     openRefs,
     probes,

@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-const { MemoryRouter, useLocation } = await import("react-router");
+const { MemoryRouter, useLocation, useNavigate } = await import("react-router");
 const { ContextTabs } = await import("@web/features/workspace/components/ContextTabs.tsx");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { useContextTabsStore, resetContextTabsForTests } = await import(
@@ -50,6 +50,15 @@ function LocationProbe() {
   return <div data-testid="path" data-path={location.pathname} />;
 }
 
+function GoSettingsButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" data-testid="go-settings" onClick={() => navigate("/settings")}>
+      Settings
+    </button>
+  );
+}
+
 function mount(initialPath: string = `/chat/${ALPHA_CHAT}`): void {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -59,6 +68,7 @@ function mount(initialPath: string = `/chat/${ALPHA_CHAT}`): void {
       <MemoryRouter initialEntries={[initialPath]}>
         <ContextTabs />
         <LocationProbe />
+        <GoSettingsButton />
       </MemoryRouter>,
     );
   });
@@ -450,5 +460,97 @@ describe("pending project selection", () => {
     await settle();
     expect(path()).toBe("/chat/standalone-1");
     expect(tabSelected("Alpha")).toBe("false");
+  });
+
+  it("cancels a pending selection when the user leaves the route (e.g. opens Settings)", async () => {
+    let resolveAlpha!: (response: Response) => void;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`/api/conversations/${ALPHA_CHAT}`)) {
+        return new Promise<Response>((resolve) => {
+          resolveAlpha = resolve;
+        });
+      }
+      if (url.includes("/api/conversations/standalone-1")) {
+        return new Response(
+          JSON.stringify({
+            id: "standalone-1",
+            title: "standalone",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "simple",
+            workspaceFolderId: "hidden",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    invalidateConversationMeta();
+    usePreferencesStore.setState({
+      snapshot: {
+        ...(usePreferencesStore.getState().snapshot as object),
+        sharedTabs: [
+          { kind: "chat", ref: ALPHA_CHAT },
+          { kind: "chat", ref: "standalone-1" },
+        ],
+      },
+    } as never);
+    useChatTabsStore.setState({ localActiveKey: "chat:standalone-1" });
+    useContextTabsStore.setState({
+      activeContextId: "chats",
+      lastChatByContext: {},
+      chatContextById: {},
+    });
+
+    mount("/chat/standalone-1");
+    await settle();
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Alpha"))!
+        .click();
+    });
+    await settle();
+    expect(useContextTabsStore.getState().pendingContextId).toBe("project:alpha");
+
+    // The user opens Settings while the probe is still in flight.
+    act(() => {
+      container!.querySelector<HTMLElement>('[data-testid="go-settings"]')!.click();
+    });
+    await settle();
+    expect(path()).toBe("/settings");
+    expect(useContextTabsStore.getState().pendingContextId).toBeNull();
+
+    // The delayed probe resolves: it must NOT navigate away from Settings.
+    await act(async () => {
+      resolveAlpha(
+        new Response(
+          JSON.stringify({
+            id: ALPHA_CHAT,
+            title: "alpha",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "project",
+            workspaceFolderId: "alpha",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    expect(path()).toBe("/settings");
   });
 });
