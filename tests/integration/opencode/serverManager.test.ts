@@ -507,9 +507,12 @@ describe("waitForHttpReady", () => {
     // A deliberately LARGE poll interval makes the invariant discriminating
     // without being load-sensitive: the correct loop resolves right after the
     // slow probe (~300 ms), while a loop that wrongly waits one interval FIRST
-    // would take >= 300 + 800 ms. The 800 ms bound therefore tolerates several
-    // hundred ms of runner jitter and still fails on the defect.
-    const SLOW_POLL_MS = 800;
+    // would take >= 300 + 2000 ms. The 2000 ms bound therefore tolerates well
+    // over a second of runner jitter (the quarantine rerun under load exceeded
+    // the previous 800 ms bound) and still fails on the defect. The readiness
+    // timeout is raised so the defect path RESOLVES and fails the bound
+    // assertion instead of timing out.
+    const SLOW_POLL_MS = 2000;
     const port = allocateTestLoopbackPort();
     let first = true;
     const server = Bun.serve({
@@ -534,7 +537,7 @@ describe("waitForHttpReady", () => {
           port,
           probePath: OPENCODE_CONFIG.readinessProbePath,
           ...AUTHENTICATED_READINESS,
-          timeoutMs: 2000,
+          timeoutMs: 6000,
           pollMs: SLOW_POLL_MS,
           getStopping: () => false,
           exited: neverExits,
