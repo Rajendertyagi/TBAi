@@ -3,8 +3,7 @@ import type { WorkspaceRef } from "@shared/workspaceRef";
 import { logger } from "../../../lib/logger";
 import { openExternalUrl } from "../../../lib/platform";
 import { probeConversation } from "../../chat/state/conversationExistence";
-import { useRightPanelStore } from "./rightPanelStore";
-import { workspaceRefFromConversation, workspaceRefKey } from "./scopeRef";
+import { workspaceRefFromConversation } from "./scopeRef";
 import { openWorkbenchContent } from "./workbenchContent";
 
 /**
@@ -19,9 +18,8 @@ import { openWorkbenchContent } from "./workbenchContent";
  * - When the origin scope cannot be resolved (draft chat, confirmed-gone
  *   conversation, unreadable probe) the link falls back to the OS browser:
  *   a click is never a dead end, and no scope is ever guessed.
- * - An explicit click may retarget the DISPLAY: if the workbench is pinned to
- *   another scope, the pin is released so the opened tab is visible. Background
- *   callers go through `focusPanel()`, which never touches the pin.
+ * - The tab is opened in the ORIGINATING chat's scope bucket. Background
+ *   callers go through `focusPanel()`, which only acts for the displayed scope.
  */
 
 /** True for the schemes the workbench Browser may display. */
@@ -97,16 +95,7 @@ export function openChatLink(url: string, options: ChatLinkOptions = {}): void {
   }
   void resolveConversationScope(conversationId).then((scopeRef) => {
     if (scopeRef) {
-      const tabId = openWorkbenchContent(scopeRef, { kind: "browser", url });
-      if (tabId) {
-        // An explicit user click may retarget the DISPLAY: a pin on another
-        // scope would hide the tab that was just opened. Background callers
-        // use `focusPanel()`, which never touches the pin.
-        const pinned = useRightPanelStore.getState().pinnedScopeRef;
-        if (pinned && workspaceRefKey(pinned) !== workspaceRefKey(scopeRef)) {
-          useRightPanelStore.getState().unpinScope();
-        }
-      }
+      openWorkbenchContent(scopeRef, { kind: "browser", url });
       return;
     }
     logger.debug("right-panel", "chat_link_scope_unresolved", {

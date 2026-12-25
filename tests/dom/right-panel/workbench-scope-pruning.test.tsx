@@ -1,7 +1,7 @@
 /**
  * Workbench scope pruning authority: a project scope is removed ONLY on a
  * confirmed 404 from the folder registry. A closed folder (2xx, is_open = 0)
- * and a temporary failure (5xx/network) must keep the bucket and the pin.
+ * and a temporary failure (5xx/network) must keep the bucket.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act } from "react";
@@ -46,7 +46,6 @@ beforeEach(() => {
       "project:deleted": bucket(),
       "project:flaky": bucket(),
     },
-    pinnedScopeRef: { kind: "project", folderId: "closed" },
   });
 
   container = document.createElement("div");
@@ -84,7 +83,5 @@ describe("workbench project scope pruning", () => {
     expect(state.scopes["project:flaky"]).toBeDefined();
     expect(state.scopes["project:new"]).toBeDefined();
     expect(state.scopes["project:deleted"]).toBeUndefined();
-    // The pin on the closed project survives.
-    expect(state.pinnedScopeRef).toEqual({ kind: "project", folderId: "closed" });
   });
 });

@@ -44,7 +44,7 @@ function sync(scope: WorkspaceRef, tabs: NativeBrowserTab[]): void {
 }
 
 beforeEach(() => {
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
 });
 
 describe("syncBrowserTabs mirrors the live native list", () => {

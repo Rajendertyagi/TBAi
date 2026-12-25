@@ -150,7 +150,6 @@ beforeEach(() => {
     scopes: {
       "project:folder-a": { tabs: [liveTab], activeTabId: liveTab.id },
     },
-    pinnedScopeRef: null,
   });
 });
 

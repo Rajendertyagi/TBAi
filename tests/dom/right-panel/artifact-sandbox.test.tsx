@@ -90,7 +90,6 @@ function makeTab(overrides: Partial<ArtifactTabRecord> = {}): ArtifactTabRecord 
 function seed(tabs: ArtifactTabRecord[]): void {
   useRightPanelStore.setState({
     scopes: { [SCOPE_KEY]: { tabs, activeTabId: tabs[0]?.id ?? null } },
-    pinnedScopeRef: null,
   });
 }
 
@@ -268,7 +267,6 @@ describe("iframe reuse", () => {
             activeTabId: tab.id,
           },
         },
-        pinnedScopeRef: null,
       });
     });
     // Loading the next version: the same iframe keeps the previous document.

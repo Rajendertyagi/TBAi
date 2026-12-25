@@ -124,20 +124,14 @@ function WorkbenchTabButton({
 }
 
 /**
- * Browser-style workbench chrome: `[Scope pill + Pin] [Tabs ×] [+] [Collapse]`.
+ * Browser-style workbench chrome: `[Scope pill] [Tabs ×] [+] [Collapse]`.
  *
  * The tab strip is this feature's own small model over `rightPanelStore` - not
  * a second layout engine and not a second Dockview. Collapsing only flips
  * `rightPanelVisible`; it never closes a browser daemon, discards tab state or
  * touches the chat, and no tab action writes `chatTabs` or the chat route.
  */
-export function RightPanelChrome({
-  scope,
-  pinned,
-}: {
-  scope: ActiveWorkbenchScope;
-  pinned: boolean;
-}) {
+export function RightPanelChrome({ scope }: { scope: ActiveWorkbenchScope }) {
   const setRightPanelVisible = useDesktopLayout((s) => s.setRightPanelVisible);
   const scopeKey = scopeKeyOf(scope);
   const scopeRef = scopeRefOf(scope);
@@ -246,7 +240,7 @@ export function RightPanelChrome({
 
   return (
     <header className="flex h-[var(--title-bar-height)] shrink-0 items-center gap-1.5 border-b border-border/60 px-2">
-      <RightPanelScopePill scope={scope} pinned={pinned} />
+      <RightPanelScopePill scope={scope} />
       <div
         role="tablist"
         aria-label={rightPanelConfig.copy.tabsLabel}

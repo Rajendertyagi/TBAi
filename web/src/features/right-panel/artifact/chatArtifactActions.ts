@@ -30,8 +30,9 @@ import { rightPanelConfig } from "../config";
 import type { ArtifactFenceIdentity } from "../state/artifactIdentity";
 import { resolveConversationScope } from "../state/openChatLink";
 import { useRightPanelStore, type ArtifactRef } from "../state/rightPanelStore";
-import { workspaceRefKey } from "../state/scopeRef";
 import { openWorkbenchContent } from "../state/workbenchContent";
+import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
+import { folderIdOfContext } from "../../workspace/state/workspaceContext";
 
 const copy = rightPanelConfig.copy;
 
@@ -98,10 +99,6 @@ function reportScopeFailure(
  * Open (or focus) the Artifact tab for `ref` in the originating chat's
  * resolved scope.
  *
- * An explicit user click may retarget the DISPLAY: a pin on another scope
- * would hide the tab that was just opened, so it is released - the same rule
- * chat link clicks follow. Background callers never come through here.
- *
  * A failed scope probe is reported (log + toast) and resolves to null.
  */
 export async function openFenceArtifact(ref: ArtifactRef): Promise<string | null> {
@@ -113,28 +110,23 @@ export async function openFenceArtifact(ref: ArtifactRef): Promise<string | null
     return null;
   }
   if (!scope) return null;
-  const tabId = openWorkbenchContent(scope, { kind: "artifact", artifactRef: ref });
-  if (tabId) {
-    const pinned = useRightPanelStore.getState().pinnedScopeRef;
-    if (pinned && workspaceRefKey(pinned) !== workspaceRefKey(scope)) {
-      useRightPanelStore.getState().unpinScope();
-    }
-  }
-  return tabId;
+  return openWorkbenchContent(scope, { kind: "artifact", artifactRef: ref });
 }
 
 /**
- * The scope the workbench displays right now: the pin when set, else the
- * active chat's resolved scope. Reads state at call time - never a render-time
- * snapshot.
+ * The scope the workbench displays right now, mirroring
+ * `useActiveWorkbenchScope`: the active chat's resolved scope, or - with no
+ * active conversation (none/draft) - the SELECTED project context's scope.
+ * Reads state at call time - never a render-time snapshot.
  */
-export async function resolveDisplayedScope(): Promise<WorkspaceRef | null> {
-  const pinned = useRightPanelStore.getState().pinnedScopeRef;
-  if (pinned) return pinned;
+export async function resolveActiveScope(): Promise<WorkspaceRef | null> {
   const activeKey = useChatTabsStore.getState().localActiveKey;
   const parsed = activeKey ? parseTabKey(activeKey) : null;
-  if (!parsed || parsed.ref === NEW_DRAFT_TAB_ID) return null;
-  return resolveConversationScope(parsed.ref);
+  if (parsed && parsed.ref !== NEW_DRAFT_TAB_ID) {
+    return resolveConversationScope(parsed.ref);
+  }
+  const folderId = folderIdOfContext(useContextTabsStore.getState().activeContextId ?? "");
+  return folderId ? { kind: "project", folderId } : null;
 }
 
 /**
@@ -149,7 +141,7 @@ export async function resolveDisplayedScope(): Promise<WorkspaceRef | null> {
 export async function updateActiveArtifact(ref: ArtifactRef): Promise<boolean> {
   let scope: WorkspaceRef | null;
   try {
-    scope = await resolveDisplayedScope();
+    scope = await resolveActiveScope();
   } catch (cause) {
     reportScopeFailure("update", ref.conversationId, cause);
     return false;

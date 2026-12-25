@@ -28,6 +28,7 @@ const { openFenceArtifact, updateActiveArtifact } = await import(
 const { rightPanelConfig } = await import("@web/features/right-panel/config");
 const { useRightPanelStore } = await import("@web/features/right-panel/state/rightPanelStore");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs");
+const { useContextTabsStore } = await import("@web/features/workspace/state/contextTabsStore");
 const { useDesktopLayout } = await import("@web/features/desktop/state/desktopLayout");
 const { logger } = await import("@web/lib/logger");
 
@@ -54,8 +55,9 @@ beforeEach(() => {
   toastError.mockClear();
   toastInfo.mockClear();
   logCalls.length = 0;
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useChatTabsStore.setState({ localActiveKey: "chat:conv-1", hasLocalDraft: false });
+  useContextTabsStore.setState({ activeContextId: null });
   useDesktopLayout.setState({ rightPanelVisible: false });
 });
 
@@ -117,5 +119,27 @@ describe("updateActiveArtifact", () => {
     expect(toastInfo.mock.calls[0]?.[0]).toBe(COPY.updateCurrentNoTarget);
     expect(toastError).not.toHaveBeenCalled();
     expect(logCalls).toHaveLength(0);
+  });
+
+  it("falls back to the selected project context when no chat is active", async () => {
+    // R2h audit fix: the displayed scope with no active conversation is the
+    // selected project context (mirrors useActiveWorkbenchScope), not null.
+    const projectScope = { kind: "project", folderId: "folder-a" } as const;
+    const seeded = useRightPanelStore.getState().openArtifactTab(projectScope, {
+      conversationId: "conv-9",
+      messageId: "msg-9",
+      partId: "0:0",
+    });
+    useChatTabsStore.setState({ localActiveKey: undefined });
+    useContextTabsStore.setState({ activeContextId: "project:folder-a" });
+
+    await expect(updateActiveArtifact(REF)).resolves.toBe(true);
+
+    const tab = useRightPanelStore
+      .getState()
+      .scopes["project:folder-a"]?.tabs.find((t) => t.id === seeded);
+    expect(tab?.kind).toBe("artifact");
+    if (tab?.kind === "artifact") expect(tab.versions).toHaveLength(2);
+    expect(toastInfo).not.toHaveBeenCalled();
   });
 });

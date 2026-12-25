@@ -11,7 +11,7 @@
  *  - the prompt carries the artifact reference and the sandbox console error;
  *  - two clicks in the same tick append exactly once (synchronous ref guard);
  *  - nothing is dispatched when the Artifact tab's scope is not the scope the
- *    workbench displays (pinned elsewhere), and the action is not offered.
+ *    workbench displays, and the action is not offered.
  *
  * The runtime factory is the only heavy seam faked; stores, bridge, sandbox and
  * bridge validation are real.
@@ -267,7 +267,6 @@ beforeEach(() => {
   const tab = makeTab();
   useRightPanelStore.setState({
     scopes: { [SCOPE_KEY]: { tabs: [tab], activeTabId: tab.id } },
-    pinnedScopeRef: null,
   });
 });
 
@@ -315,9 +314,9 @@ describe("Fix with AI from the Artifact drawer", () => {
   }, 60000);
 
   it("does not dispatch when the artifact's scope is not the displayed scope", async () => {
-    // The panel is pinned to another scope; the Artifact tab still belongs to
+    // conv-2 is active (displayed); the Artifact tab still belongs to
     // conv-1, whose chat host is mounted and could receive a message.
-    useRightPanelStore.getState().pinScope({ kind: "conversation", conversationId: "conv-2" });
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-2" });
     mount();
     expect(await waitFor(() => iframe() !== null)).toBe(true);
     click('[data-testid="artifact-action-console"]');

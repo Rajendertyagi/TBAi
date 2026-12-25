@@ -114,7 +114,6 @@ async function renderArtifact(
   const tab = makeTab(overrides);
   useRightPanelStore.setState({
     scopes: { [SCOPE_KEY]: { tabs: [tab], activeTabId: tab.id } },
-    pinnedScopeRef: null,
   });
   const entry = await mount(<SurfaceById tabId={tab.id} resolveSource={fixedResolver(result)} />);
   return { ...entry, tab };

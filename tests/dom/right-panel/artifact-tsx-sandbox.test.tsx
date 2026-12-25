@@ -210,7 +210,6 @@ function makeTab(overrides: Partial<ArtifactTabRecord> = {}): ArtifactTabRecord 
 function seed(tabs: ArtifactTabRecord[]): void {
   useRightPanelStore.setState({
     scopes: { [SCOPE_KEY]: { tabs, activeTabId: tabs[0]?.id ?? null } },
-    pinnedScopeRef: null,
   });
 }
 

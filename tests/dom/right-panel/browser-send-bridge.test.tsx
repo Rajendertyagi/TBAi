@@ -9,7 +9,7 @@
  *   by the synchronous one-shot guard;
  * - the runtime's own running gate still disables the action through the
  *   bridge (the entry mirrors live render state);
- * - dispatch is keyed by the DISPLAYED scope: a pinned scope with no
+ * - dispatch is keyed by the DISPLAYED scope: a displayed scope with no
  *   publishing chat gets no send, even while another chat is mounted.
  *
  * The conversation probe is mocked; the runtime, stores, chrome and surfaces
@@ -155,7 +155,7 @@ beforeEach(() => {
     membershipFailures: {},
     suppressedDelayedAdds: {},
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useFoldersStore.setState({ folders: [], foldersLoaded: true });
   openWorkbenchContent(conversation1, { kind: "browser", url: "https://a.example/" });
 });
@@ -206,9 +206,9 @@ describe("the hoisted workbench dispatches into a published chat", () => {
   });
 
   it("does not dispatch to a chat outside the displayed scope", async () => {
-    // The panel is pinned to conv-2; only conv-1 publishes.
+    // conv-2 is active (displayed); only conv-1 publishes.
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-2" });
     useRightPanelStore.setState({
-      pinnedScopeRef: { kind: "conversation", conversationId: "conv-2" },
       scopes: {
         "conversation:conv-2": {
           tabs: [{ id: "workbench:other", kind: "browser", url: "https://b.example/" }],

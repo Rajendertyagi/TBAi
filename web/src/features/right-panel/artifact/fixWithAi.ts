@@ -19,7 +19,7 @@ import type { WorkspaceRef } from "@shared/workspaceRef";
 import { useOneShotSend } from "../browser/fixWithAi";
 import { artifactTabId, type ArtifactRef } from "../state/rightPanelStore";
 import { workspaceRefKey } from "../state/scopeRef";
-import { scopeKeyOf, useDisplayedWorkbenchScope } from "../state/useActiveWorkbenchScope";
+import { scopeKeyOf, useActiveWorkbenchScope } from "../state/useActiveWorkbenchScope";
 
 /** The inputs of the pure prompt builder. */
 export interface ArtifactFixPromptContext {
@@ -75,7 +75,7 @@ export interface ArtifactFixInput {
  * @param input The selected version, its scope, and the latest error entry.
  */
 export function useArtifactFixAction(input: ArtifactFixInput): ArtifactFixAction {
-  const { scope } = useDisplayedWorkbenchScope();
+  const scope = useActiveWorkbenchScope();
   const displayedKey = scopeKeyOf(scope);
   const artifactScopeKey = input.scopeRef ? workspaceRefKey(input.scopeRef) : null;
   // Active scope only: a tab from another scope is never a dispatch target.

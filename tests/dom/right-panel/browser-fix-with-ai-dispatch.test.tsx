@@ -233,7 +233,6 @@ beforeEach(() => {
   });
   useRightPanelStore.setState({
     scopes: { "conversation:conv-1": { tabs: [browserTab], activeTabId: browserTab.id } },
-    pinnedScopeRef: null,
   });
 });
 
@@ -291,11 +290,11 @@ describe("Fix with AI from the hoisted RightPanel", () => {
     expect(appended).toHaveLength(1);
   });
 
-  it("dispatches to the pinned scope, not the active chat", async () => {
-    // conv-1 is the active chat; the panel is pinned to conv-2. Both hosts are
+  it("dispatches to the displayed (active) scope's chat", async () => {
+    // conv-2 is the active chat, so its scope is displayed. Both hosts are
     // mounted, so a wrong resolution would append to conv-1's runtime.
+    useChatTabsStore.setState({ localActiveKey: "chat:conv-2" });
     useRightPanelStore.setState({
-      pinnedScopeRef: { kind: "conversation", conversationId: "conv-2" },
       scopes: {
         "conversation:conv-2": { tabs: [browserTab], activeTabId: browserTab.id },
       },

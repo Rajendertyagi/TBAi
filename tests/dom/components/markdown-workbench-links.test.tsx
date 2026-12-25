@@ -155,7 +155,7 @@ beforeEach(() => {
     return { opener: null };
   }) as typeof window.open;
   openCalls.length = 0;
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useDesktopLayout.setState({
     rightPanelVisible: false,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,

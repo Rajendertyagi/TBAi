@@ -589,7 +589,7 @@ function BrowserToolbar({ chrome }: { chrome: BrowserChromeView }) {
  * remount reconnects and refreshes once.
  *
  * `scopeRef` is the pane's DESTINATION scope (where its tab record lives),
- * passed explicitly so it stays pinned while the page itself browses another
+ * passed explicitly so it stays fixed while the page itself browses another
  * project's URL. It is never derived from the page.
  */
 export function BrowserSurface({

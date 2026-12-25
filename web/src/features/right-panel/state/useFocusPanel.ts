@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { logger } from "../../../lib/logger";
-import { scopeKeyOf, useDisplayedWorkbenchScope } from "./useActiveWorkbenchScope";
+import { scopeKeyOf, useActiveWorkbenchScope } from "./useActiveWorkbenchScope";
 import {
   openWorkbenchContent,
   type OpenWorkbenchOptions,
@@ -9,7 +9,7 @@ import {
 
 /**
  * Focus or open a workbench target, but only for the scope the workbench is
- * CURRENTLY displaying (the pinned scope if pinned, else the active chat).
+ * CURRENTLY displaying (the selected top context's scope).
  *
  * This is the agent/background-caller seam: a browser action or tool result
  * from another project must not steal the visible panel. Background scopes are
@@ -23,7 +23,7 @@ export function useFocusPanel(): (
   target: WorkbenchTarget,
   opts?: OpenWorkbenchOptions,
 ) => boolean {
-  const { scope } = useDisplayedWorkbenchScope();
+  const scope = useActiveWorkbenchScope();
   const displayedKey = scopeKeyOf(scope);
   const ref = scope.kind === "project" || scope.kind === "conversation" ? scope.ref : null;
 

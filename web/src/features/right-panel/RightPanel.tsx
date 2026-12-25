@@ -17,7 +17,7 @@ import { useRightPanelStore } from "./state/rightPanelStore";
 import {
   scopeKeyOf,
   scopeRefOf,
-  useDisplayedWorkbenchScope,
+  useActiveWorkbenchScope,
   useWorkbenchScopePruning,
   type ActiveWorkbenchScope,
 } from "./state/useActiveWorkbenchScope";
@@ -81,10 +81,10 @@ function RightPanelPane() {
   const narrowPriority = useDesktopLayout((s) => s.narrowPriority);
   const windowWidth = useViewportWidth();
 
-  const { scope, pinned } = useDisplayedWorkbenchScope();
+  const scope = useActiveWorkbenchScope();
   const scopeKey = scopeKeyOf(scope);
   // The pane's destination scope, passed explicitly to the surface so it
-  // stays pinned while the displayed page browses another project's URL.
+  // stays fixed while the displayed page browses another project's URL.
   const scopeRef = scopeRefOf(scope);
   const bucket = useRightPanelStore((s) => (scopeKey ? s.scopes[scopeKey] : undefined));
   const activeTab = bucket
@@ -140,7 +140,7 @@ function RightPanelPane() {
       )}
     >
       <RightPanelResizeHandle />
-      <RightPanelChrome scope={scope} pinned={pinned} />
+      <RightPanelChrome scope={scope} />
       <div className="flex min-h-0 flex-1 flex-col" {...tabPanelProps}>
         {surface}
       </div>

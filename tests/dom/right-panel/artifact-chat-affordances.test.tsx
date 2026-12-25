@@ -152,7 +152,7 @@ const TWO_FENCES = [
 ].join("\n");
 
 beforeEach(() => {
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useDesktopLayout.setState({
     rightPanelVisible: false,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
@@ -247,7 +247,6 @@ describe("pop out", () => {
 
 describe("update current artifact", () => {
   it("appends the fence ref to the active Artifact tab of the displayed scope", async () => {
-    useRightPanelStore.getState().pinScope(SCOPE);
     const seeded = useRightPanelStore.getState().openArtifactTab(SCOPE, {
       conversationId: "conv-1",
       messageId: "msg-old",

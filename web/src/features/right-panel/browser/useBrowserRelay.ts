@@ -86,7 +86,7 @@ function relayNeedsDiagnostics(snapshot: RelaySnapshot): boolean {
 
 export interface UseBrowserRelayOptions {
   tab: BrowserTabRecord;
-  /** The pane's DESTINATION scope; pinned independently of the page browsed. */
+  /** The pane's DESTINATION scope; fixed independently of the page browsed. */
   scopeRef: WorkspaceRef | null;
   canvasRef: RefObject<HTMLCanvasElement | null>;
 }

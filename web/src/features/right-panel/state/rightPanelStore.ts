@@ -1,12 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { WorkspaceRef } from "@shared/workspaceRef";
-import {
-  normalizeBrowserUrl,
-  parseWorkspaceRef,
-  parseWorkspaceRefKey,
-  workspaceRefKey,
-} from "./scopeRef";
+import { normalizeBrowserUrl, parseWorkspaceRefKey, workspaceRefKey } from "./scopeRef";
 
 /**
  * The right workbench's own tab/scope model - UI state only.
@@ -112,8 +107,6 @@ export interface BrowserTabInput {
 export interface RightPanelState {
   /** Open tabs per scope key. A scope absent from here has no tabs. */
   scopes: Record<string, ScopeBucket>;
-  /** Explicit pin, or null for Follow active chat. */
-  pinnedScopeRef: WorkspaceRef | null;
 
   /**
    * Open/focus a Browser tab in `scope`; returns its tab id, or null when a
@@ -158,19 +151,17 @@ export interface RightPanelState {
   setArtifactView: (scope: WorkspaceRef, tabId: string, view: ArtifactView) => void;
   /** Set one Artifact tab's own viewport preset; other tabs and scopes are untouched. */
   setViewportPreset: (scope: WorkspaceRef, tabId: string, preset: ArtifactViewportPreset) => void;
-  pinScope: (ref: WorkspaceRef) => void;
-  unpinScope: () => void;
   /**
    * CONFIRMED-ONLY pruning: call after the folder registry has loaded an
-   * authoritative list. Removes project scopes absent from `confirmedFolderIds`
-   * and clears a pin that points at one of them. Never call on a failed load.
+   * authoritative list. Removes project scopes absent from `confirmedFolderIds`.
+   * Never call on a failed load.
    */
   pruneProjectScopes: (confirmedFolderIds: readonly string[]) => void;
-  /** Remove exactly one project scope (and its pin) after a confirmed deletion. */
+  /** Remove exactly one project scope after a confirmed deletion. */
   pruneProjectScope: (folderId: string) => void;
   /**
    * CONFIRMED-ONLY pruning: call only when the server proved a conversation
-   * gone (404). Removes THAT simple chat's bucket and pin; a project bucket is
+   * gone (404). Removes THAT simple chat's bucket; a project bucket is
    * shared with sibling chats and is deliberately never touched here.
    */
   pruneConversationScope: (conversationId: string) => void;
@@ -214,21 +205,19 @@ export function artifactRefEquals(a: ArtifactRef, b: ArtifactRef): boolean {
   );
 }
 
-/** Persisted subset: tabs and pin. Nothing transient, no global view state. */
+/** Persisted subset: tabs only. Nothing transient, no global view state. */
 export interface PersistedRightPanel {
   scopes: Record<string, ScopeBucket>;
-  pinnedScopeRef: WorkspaceRef | null;
 }
 
 /**
- * The persisted projection of the store: open tabs and the pin only.
+ * The persisted projection of the store: open tabs only.
  * View state lives inside each Artifact tab record, never beside it.
  */
 export function persistedRightPanel(state: {
   scopes: Record<string, ScopeBucket>;
-  pinnedScopeRef: WorkspaceRef | null;
 }): PersistedRightPanel {
-  return { scopes: state.scopes, pinnedScopeRef: state.pinnedScopeRef };
+  return { scopes: state.scopes };
 }
 
 export function emptyScopeBucket(): ScopeBucket {
@@ -236,7 +225,7 @@ export function emptyScopeBucket(): ScopeBucket {
 }
 
 export function defaultPersistedRightPanel(): PersistedRightPanel {
-  return { scopes: {}, pinnedScopeRef: null };
+  return { scopes: {} };
 }
 
 /** Canonical Artifact tab id - the ref IS the identity, so it can never drift. */
@@ -429,10 +418,7 @@ export function parsePersistedRightPanel(value: unknown): PersistedRightPanel {
     const bucket = parseBucket(rawBucket, legacyArtifactView);
     if (bucket) scopes[key] = bucket;
   }
-  return {
-    scopes,
-    pinnedScopeRef: parseWorkspaceRef(value.pinnedScopeRef),
-  };
+  return { scopes };
 }
 
 /** Replace one scope's bucket, keeping every other scope untouched. */
@@ -788,9 +774,6 @@ export const useRightPanelStore = create<RightPanelState>()(
         });
       },
 
-      pinScope: (ref) => set({ pinnedScopeRef: ref }),
-      unpinScope: () => set({ pinnedScopeRef: null }),
-
       pruneProjectScopes: (confirmedFolderIds) => {
         const confirmed = new Set(confirmedFolderIds);
         set((state) => {
@@ -800,37 +783,29 @@ export const useRightPanelStore = create<RightPanelState>()(
             if (ref?.kind === "project" && !confirmed.has(ref.folderId)) continue;
             scopes[key] = bucket;
           }
-          const pinned = state.pinnedScopeRef;
-          const pinnedStale = pinned?.kind === "project" && !confirmed.has(pinned.folderId);
-          if (Object.keys(scopes).length === Object.keys(state.scopes).length && !pinnedStale) {
+          if (Object.keys(scopes).length === Object.keys(state.scopes).length) {
             return state;
           }
-          return { scopes, pinnedScopeRef: pinnedStale ? null : pinned };
+          return { scopes };
         });
       },
 
       pruneProjectScope: (folderId) =>
         set((state) => {
           const key = `project:${folderId}`;
-          const hasBucket = key in state.scopes;
-          const pinnedHere =
-            state.pinnedScopeRef?.kind === "project" && state.pinnedScopeRef.folderId === folderId;
-          if (!hasBucket && !pinnedHere) return state;
+          if (!(key in state.scopes)) return state;
           const scopes = { ...state.scopes };
           delete scopes[key];
-          return { scopes, pinnedScopeRef: pinnedHere ? null : state.pinnedScopeRef };
+          return { scopes };
         }),
 
       pruneConversationScope: (conversationId) => {
         const key = `conversation:${conversationId}`;
         set((state) => {
-          const pinned = state.pinnedScopeRef;
-          const pinnedStale =
-            pinned?.kind === "conversation" && pinned.conversationId === conversationId;
-          if (!(key in state.scopes) && !pinnedStale) return state;
+          if (!(key in state.scopes)) return state;
           const scopes = { ...state.scopes };
           delete scopes[key];
-          return { scopes, pinnedScopeRef: pinnedStale ? null : pinned };
+          return { scopes };
         });
       },
     }),

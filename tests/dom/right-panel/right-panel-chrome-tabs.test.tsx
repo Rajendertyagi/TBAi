@@ -84,7 +84,7 @@ function mount(): void {
   document.body.appendChild(container);
   act(() => {
     root = createRoot(container);
-    root.render(<RightPanelChrome scope={scope} pinned={false} />);
+    root.render(<RightPanelChrome scope={scope} />);
   });
 }
 
@@ -116,7 +116,7 @@ beforeEach(() => {
   selectResponse = null;
   listResponse = null;
   stubFetch();
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   const store = useRightPanelStore.getState();
   tabA = store.openBrowserTab(projectA, {
     url: "https://a.example/",

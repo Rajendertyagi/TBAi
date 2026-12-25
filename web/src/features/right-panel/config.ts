@@ -1,7 +1,7 @@
 /**
  * Single source of truth for the right workbench's copy.
  *
- * P2 ships the scope pill + pin, the unified tab strip and placeholder
+ * P2 ships the scope pill, the unified tab strip and placeholder
  * Browser/Artifact surfaces. P3 owns the live Agent Browser viewport and P4
  * the sandboxed Artifact renderer; they plug into this chrome without changing
  * the store contract.
@@ -20,11 +20,6 @@ export const rightPanelConfig = {
     resolvingScope: "Resolving conversation scope",
     /** Shown while a project folder's name has not been loaded yet. */
     projectFallback: "Project",
-    /** Pin toggle: locks the workbench to the displayed scope. */
-    pin: "Pin workbench scope",
-    /** Pin toggle while pinned: returns to following the active chat. */
-    unpin: "Follow active chat",
-    pinned: "Pinned",
     newTab: "New tab",
     closeTab: "Close tab",
     /** Marker on a tab the agent opened (shared browser session). */

@@ -67,7 +67,7 @@ function persistedArtifact(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useDesktopLayout.setState({
     rightPanelVisible: false,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
@@ -93,7 +93,7 @@ describe("persisted right-panel payload is validated strictly", () => {
 
   it("never resurrects the retired global artifactView field", () => {
     const parsed = parsePersistedRightPanel({ artifactView: "code" });
-    expect(parsed).toEqual({ scopes: {}, pinnedScopeRef: null });
+    expect(parsed).toEqual({ scopes: {} });
     expect(parsed).not.toHaveProperty("artifactView");
   });
 
@@ -190,15 +190,21 @@ describe("persisted right-panel payload is validated strictly", () => {
     ).toHaveLength(1);
   });
 
-  it("drops an invalid pin", () => {
-    expect(
-      parsePersistedRightPanel({ pinnedScopeRef: { kind: "global" } }).pinnedScopeRef,
-    ).toBeNull();
-    expect(parsePersistedRightPanel({ pinnedScopeRef: "project:a" }).pinnedScopeRef).toBeNull();
-    expect(
-      parsePersistedRightPanel({ pinnedScopeRef: { kind: "project", folderId: "folder-a" } })
-        .pinnedScopeRef,
-    ).toEqual(projectA);
+  it("ignores a legacy pinnedScopeRef field and preserves scope buckets", () => {
+    // R2h removed pin/follow entirely: an old payload's pin is dropped (never
+    // restored as displayed-scope state), while its buckets survive intact.
+    const parsed = parsePersistedRightPanel({
+      pinnedScopeRef: { kind: "project", folderId: "folder-a" },
+      scopes: {
+        "project:folder-a": {
+          tabs: [{ id: "workbench:ok", kind: "browser", url: "https://ok.example" }],
+          activeTabId: "workbench:ok",
+        },
+      },
+    });
+    expect(parsed).not.toHaveProperty("pinnedScopeRef");
+    expect(parsed.scopes["project:folder-a"]?.tabs).toHaveLength(1);
+    expect(parsed.scopes["project:folder-a"]?.activeTabId).toBe("workbench:ok");
   });
 });
 
@@ -316,18 +322,17 @@ describe("per-tab artifact view state", () => {
 });
 
 describe("persistence round trip", () => {
-  it("persists only tabs and the pin, and re-parses to the same payload", () => {
+  it("persists only tabs, and re-parses to the same payload", () => {
     const id = useRightPanelStore.getState().openArtifactTab(projectA, refA);
     useRightPanelStore.getState().setArtifactView(projectA, id, "split");
     useRightPanelStore.getState().setViewportPreset(projectA, id, "tablet");
-    useRightPanelStore.getState().pinScope(projectA);
 
     const partialize = persistedRightPanel(useRightPanelStore.getState());
 
     expect(partialize).toEqual({
       scopes: useRightPanelStore.getState().scopes,
-      pinnedScopeRef: projectA,
     });
+    expect(partialize).not.toHaveProperty("pinnedScopeRef");
     expect(partialize).not.toHaveProperty("artifactView");
     // What was written hydrates back unchanged, view state included.
     expect(parsePersistedRightPanel(partialize)).toEqual(partialize);
@@ -430,11 +435,9 @@ describe("openWorkbenchContent opens the panel in one click", () => {
     expect(useDesktopLayout.getState().narrowPriority).toBe("workbench");
   });
 
-  it("never retargets a pin", () => {
-    useRightPanelStore.getState().pinScope(projectA);
+  it("opens content only in the requested scope", () => {
     openWorkbenchContent(projectB, { kind: "browser", url: "https://b.example/" });
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual(projectA);
-    // ...and the content landed in the requested scope, not the pinned one.
+    // The content landed in the requested scope; no other bucket was created.
     expect(bucket(projectB)?.tabs).toHaveLength(1);
     expect(bucket(projectA)).toBeUndefined();
   });
@@ -482,20 +485,10 @@ describe("confirmed-only pruning", () => {
     expect(bucket(chat1)?.tabs).toHaveLength(1);
   });
 
-  it("clears a stale project pin but keeps a live one", () => {
-    useRightPanelStore.getState().pinScope(projectA);
-    useRightPanelStore.getState().pruneProjectScopes(["folder-a"]);
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual(projectA);
-
-    useRightPanelStore.getState().pruneProjectScopes([]);
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
-  });
-
-  it("removes only the confirmed-gone conversation scope and its pin", () => {
+  it("removes only the confirmed-gone conversation scope", () => {
     openWorkbenchContent(projectA, { kind: "browser", url: "https://a.example/" });
     openWorkbenchContent(chat1, { kind: "browser", url: "https://one.example/" });
     openWorkbenchContent(chat2, { kind: "browser", url: "https://two.example/" });
-    useRightPanelStore.getState().pinScope(chat1);
 
     useRightPanelStore.getState().pruneConversationScope("conv-1");
 
@@ -504,6 +497,5 @@ describe("confirmed-only pruning", () => {
     // A project bucket is shared with sibling chats: one conversation's
     // disappearance never closes it.
     expect(bucket(projectA)?.tabs).toHaveLength(1);
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
   });
 });

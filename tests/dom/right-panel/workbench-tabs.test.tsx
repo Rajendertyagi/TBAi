@@ -152,7 +152,7 @@ beforeEach(() => {
     membershipFailures: {},
     suppressedDelayedAdds: {},
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useFoldersStore.setState({ folders: [], foldersLoaded: true });
 });
 
@@ -410,7 +410,7 @@ describe("corrupt persistence never crosses stores", () => {
     });
 
     expect(useRightPanelStore.getState().scopes).toEqual({});
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
+    expect(useRightPanelStore.getState()).not.toHaveProperty("pinnedScopeRef");
     // The other device-local store is untouched by the corrupt payload.
     expect(useDesktopLayout.getState().rightPanelVisible).toBe(true);
     expect(useDesktopLayout.getState().rightPanelWidth).toBe(500);
@@ -429,7 +429,6 @@ describe("corrupt persistence never crosses stores", () => {
               tabs: [{ id: tabId, kind: "artifact", artifactRef: ref }],
             },
           },
-          pinnedScopeRef: null,
           artifactView: "code",
         },
         version: 1,
@@ -486,18 +485,18 @@ describe("workbench tab actions never touch chat state", () => {
   });
 });
 
-describe("an explicit chat link click retargets the display", () => {
-  it("unpins a pin on another scope so the clicked chat's tab is visible", async () => {
+describe("explicit opens and background actions keep scope ownership", () => {
+  it("opens an explicit chat link in the originating chat's scope", async () => {
     useFoldersStore.setState({ folders: [FOLDER_A, FOLDER_B], foldersLoaded: true });
     nextProbe = {
       status: "exists",
       data: { workspaceMode: "project", workspaceFolderId: "folder-b" },
     };
     useChatTabsStore.setState({ localActiveKey: "chat:conv-pin-b" });
-    useRightPanelStore.getState().pinScope(projectA);
     mount();
     await settle();
-    expect(scopePill()?.textContent).toBe("Project A");
+    // The displayed scope is the selected context's scope (folder B here).
+    expect(scopePill()?.textContent).toBe("Project B");
     expect(tabLabels()).toEqual([]);
 
     await act(async () => {
@@ -506,33 +505,34 @@ describe("an explicit chat link click retargets the display", () => {
     });
     await settle();
 
-    // The explicit click released the pin, so the clicked chat's tab shows.
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
+    // The tab landed in the originating scope's bucket and is visible there;
+    // no other scope's bucket was created.
+    expect(useRightPanelStore.getState().scopes["project:folder-b"]?.tabs).toHaveLength(1);
+    expect(useRightPanelStore.getState().scopes["project:folder-a"]).toBeUndefined();
     expect(scopePill()?.textContent).toBe("Project B");
     expect(tabLabels()).toEqual(["b.example"]);
   });
 
-  it("keeps a background focusPanel pinned-safe and refuses it", async () => {
+  it("refuses a background focusPanel for a scope that is not displayed", async () => {
     useFoldersStore.setState({ folders: [FOLDER_A, FOLDER_B], foldersLoaded: true });
     nextProbe = {
       status: "exists",
       data: { workspaceMode: "project", workspaceFolderId: "folder-b" },
     };
     useChatTabsStore.setState({ localActiveKey: "chat:conv-pin-b" });
-    useRightPanelStore.getState().pinScope(projectA);
     mount();
     await settle();
 
     act(() => {
-      expect(focusPanel!("project:folder-b", { kind: "browser", url: "https://b.example/" })).toBe(
+      expect(focusPanel!("project:folder-a", { kind: "browser", url: "https://a.example/" })).toBe(
         false,
       );
     });
 
-    // A background caller can never hijack the pin.
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual(projectA);
-    expect(useRightPanelStore.getState().scopes["project:folder-b"]).toBeUndefined();
-    expect(scopePill()?.textContent).toBe("Project A");
+    // A background caller can never steal the displayed scope or create
+    // cross-context ownership.
+    expect(useRightPanelStore.getState().scopes["project:folder-a"]).toBeUndefined();
+    expect(scopePill()?.textContent).toBe("Project B");
   });
 });
 

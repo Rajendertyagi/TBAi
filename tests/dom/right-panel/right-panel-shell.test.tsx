@@ -163,7 +163,7 @@ beforeEach(() => {
     rightPanelVisible: true,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useChatTabsStore.setState({
     localActiveKey: undefined,
     hasLocalDraft: false,
@@ -421,7 +421,7 @@ describe("the scope pill reads the active conversation's project", () => {
   });
 });
 
-describe("stored and pinned conversation scopes are pruned only on a confirmed 404", () => {
+describe("stored conversation scopes are pruned only on a confirmed 404", () => {
   const storedScope = { kind: "conversation", conversationId: "conv-9" } as const;
 
   it("prunes a stored conversation bucket that is not the active tab", async () => {
@@ -436,16 +436,6 @@ describe("stored and pinned conversation scopes are pruned only on a confirmed 4
     await settle();
 
     expect(useRightPanelStore.getState().scopes["conversation:conv-9"]).toBeUndefined();
-  });
-
-  it("clears a pin whose conversation is confirmed gone, even with no bucket", async () => {
-    probeResults = { "conv-9": { status: "gone", data: null } };
-    useRightPanelStore.getState().pinScope(storedScope);
-
-    mount();
-    await settle();
-
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
   });
 
   it("keeps a stored scope while its conversation exists", async () => {
@@ -603,75 +593,80 @@ describe("an undetermined probe is never treated as Global", () => {
   });
 });
 
-describe("pin vs follow", () => {
-  it("pins the displayed scope and returns to following the active chat", async () => {
-    nextProbe = { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } };
+describe("displayed scope follows the selected context", () => {
+  it("has no pin control and follows the active chat when it changes", async () => {
+    useFoldersStore.setState({
+      foldersLoaded: true,
+      folders: [
+        {
+          id: "folder-1",
+          name: "Project A",
+          alias: null,
+          path: "D:/Temp/project-a",
+          color: null,
+          isOpen: true,
+          sortOrder: 0,
+          kind: "regular",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+    probeResults = {
+      "conv-1": {
+        status: "exists",
+        data: { workspaceMode: "project", workspaceFolderId: "folder-1" },
+      },
+      "conv-2": { status: "exists", data: { workspaceMode: "simple", workspaceFolderId: null } },
+    };
     useChatTabsStore.setState({ localActiveKey: "chat:conv-1" });
     mount();
     await settle();
 
-    const pin = container.querySelector<HTMLElement>('[data-testid="right-panel-pin"]')!;
-    expect(pin.getAttribute("aria-pressed")).toBe("false");
-
-    act(() => pin.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
-      kind: "conversation",
-      conversationId: "conv-1",
-    });
+    // R2h: pin/follow is gone - no pin control exists in the chrome.
+    expect(container.querySelector('[data-testid="right-panel-pin"]')).toBeNull();
     expect(
       container
         .querySelector('[data-testid="right-panel-scope-group"]')!
         .getAttribute("data-scope-pinned"),
-    ).toBe("true");
-    expect(pin.getAttribute("aria-pressed")).toBe("true");
+    ).toBeNull();
+    expect(scopePill()?.textContent).toBe("Project A");
 
-    // Switching the active chat does not retarget the pin.
+    // Switching the active chat switches the displayed scope with it.
     act(() => useChatTabsStore.setState({ localActiveKey: "chat:conv-2" }));
     await settle();
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
-      kind: "conversation",
-      conversationId: "conv-1",
-    });
-
-    act(() => pin.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
-    expect(pin.getAttribute("aria-pressed")).toBe("false");
+    expect(scopePill()?.textContent).toBe("Chat");
+    expect(container.querySelector('[data-testid="right-panel-pin"]')).toBeNull();
   });
 
-  it("clears a stale project pin once the folder probe confirms deletion", async () => {
+  it("prunes a stored project bucket once the folder probe confirms deletion", async () => {
     folderStatuses = { "folder-gone": 404 };
     installFolderProbeStub();
     useRightPanelStore.setState({
-      pinnedScopeRef: { kind: "project", folderId: "folder-gone" },
+      scopes: { "project:folder-gone": { tabs: [], activeTabId: null } },
     });
     mount();
     await settle();
 
-    expect(useRightPanelStore.getState().pinnedScopeRef).toBeNull();
+    expect(useRightPanelStore.getState().scopes["project:folder-gone"]).toBeUndefined();
   });
 
-  it("keeps a project pin while the folder probe reports existing or unavailable", async () => {
+  it("keeps a stored project bucket while the folder probe reports existing or unavailable", async () => {
     folderStatuses = { "folder-1": 200 };
     installFolderProbeStub();
     useRightPanelStore.setState({
-      pinnedScopeRef: { kind: "project", folderId: "folder-1" },
+      scopes: { "project:folder-1": { tabs: [], activeTabId: null } },
     });
     // The OPEN list is irrelevant to pruning authority: unloaded or missing
     // from it does not mean deleted.
     useFoldersStore.setState({ foldersLoaded: false, folders: [] });
     mount();
     await settle();
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
-      kind: "project",
-      folderId: "folder-1",
-    });
+    expect(useRightPanelStore.getState().scopes["project:folder-1"]).toBeDefined();
 
     useFoldersStore.setState({ foldersLoaded: true, folders: [] });
     await settle();
-    expect(useRightPanelStore.getState().pinnedScopeRef).toEqual({
-      kind: "project",
-      folderId: "folder-1",
-    });
+    expect(useRightPanelStore.getState().scopes["project:folder-1"]).toBeDefined();
   });
 });
 

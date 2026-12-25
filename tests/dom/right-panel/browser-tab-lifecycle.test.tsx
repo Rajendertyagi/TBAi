@@ -152,7 +152,7 @@ beforeEach(() => {
     membershipFailures: {},
     suppressedDelayedAdds: {},
   });
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useFoldersStore.setState({ folders: [], foldersLoaded: true });
 });
 

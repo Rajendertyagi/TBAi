@@ -3,7 +3,7 @@
  *
  * The selected PROJECT context owns the workbench even with zero chats or an
  * unsent draft; `Chats` resolves through the active standalone conversation.
- * Pinned scope behaviour is untouched (R2h owns full pin removal).
+ * This is the sole displayed scope (R2h removed pin/follow).
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act } from "react";

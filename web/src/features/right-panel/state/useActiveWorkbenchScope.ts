@@ -190,48 +190,13 @@ export function useActiveWorkbenchScope(): ActiveWorkbenchScope {
 }
 
 /**
- * The scope actually DISPLAYED by the workbench: the pinned ref when one is
- * set, else the active chat's scope. Pinning only changes what is displayed -
- * every scope keeps its own bucket and tabs.
- */
-export function useDisplayedWorkbenchScope(): { scope: ActiveWorkbenchScope; pinned: boolean } {
-  const pinnedRef = useRightPanelStore((s) => s.pinnedScopeRef);
-  const folders = useFoldersStore((s) => s.folders);
-  const active = useActiveWorkbenchScope();
-
-  if (!pinnedRef) return { scope: active, pinned: false };
-  if (pinnedRef.kind === "project") {
-    const folder = folders.find((f) => f.id === pinnedRef.folderId);
-    return {
-      pinned: true,
-      scope: {
-        kind: "project",
-        ref: pinnedRef,
-        folderId: pinnedRef.folderId,
-        name: folder?.alias || folder?.name || rightPanelConfig.copy.projectFallback,
-        color: folder?.color ?? null,
-      },
-    };
-  }
-  return {
-    pinned: true,
-    scope: {
-      kind: "conversation",
-      ref: pinnedRef,
-      conversationId: pinnedRef.conversationId,
-    },
-  };
-}
-
-/**
- * Conversation ids the workbench still holds state for - a stored bucket or
- * the pin - excluding the active conversation, whose own probe in
+ * Conversation ids the workbench still holds state for - a stored bucket -
+ * excluding the active conversation, whose own probe in
  * `useActiveWorkbenchScope` already prunes it. Sorted so the effect key is
  * stable regardless of object insertion order.
  */
 function conversationSweepIds(
   scopes: Readonly<Record<string, unknown>>,
-  pinned: WorkspaceRef | null,
   activeConversationRef: string | null,
 ): string[] {
   const ids = new Set<string>();
@@ -239,7 +204,6 @@ function conversationSweepIds(
     const ref = parseWorkspaceRefKey(key);
     if (ref?.kind === "conversation") ids.add(ref.conversationId);
   }
-  if (pinned?.kind === "conversation") ids.add(pinned.conversationId);
   if (activeConversationRef) ids.delete(activeConversationRef);
   return [...ids].sort();
 }
@@ -248,28 +212,23 @@ function conversationSweepIds(
  * CONFIRMED-ONLY pruning, independent of the active tab.
  *
  * - Project scopes: once the registered-folder registry has loaded an
- *   authoritative list, project scopes it no longer contains are removed (and
- *   a stale project pin cleared). A failed or unloaded folder list never
- *   reaches this effect, so unknown/network state prunes nothing.
- * - Conversation scopes: every conversation that is merely pinned or still
- *   has a stored bucket is probed with the same bounded retry/backoff. Only a
+ *   authoritative list, project scopes it no longer contains are removed.
+ *   A failed or unloaded folder list never reaches this effect, so
+ *   unknown/network state prunes nothing.
+ * - Conversation scopes: every conversation that still has a stored bucket
+ *   is probed with the same bounded retry/backoff. Only a
  *   confirmed 404 (`gone`) prunes; `unknown` (5xx, transport failure, abort,
  *   unreadable body) retries and then leaves the scope in place. Without this,
  *   a deleted conversation that was not the active tab survived every restart.
  */
 export function useWorkbenchScopePruning(): void {
   const scopes = useRightPanelStore((s) => s.scopes);
-  const pinnedScopeRef = useRightPanelStore((s) => s.pinnedScopeRef);
   const activeConversationRef = useChatTabsStore((s) => {
     const parsed = s.localActiveKey ? parseTabKey(s.localActiveKey) : null;
     return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   });
-  const conversationSweep = conversationSweepIds(
-    scopes,
-    pinnedScopeRef,
-    activeConversationRef,
-  ).join("\n");
-  const projectSweep = projectSweepIds(scopes, pinnedScopeRef).join("\n");
+  const conversationSweep = conversationSweepIds(scopes, activeConversationRef).join("\n");
+  const projectSweep = projectSweepIds(scopes).join("\n");
 
   useEffect(() => {
     if (!conversationSweep) return undefined;
@@ -328,19 +287,15 @@ function sweepProjectScopes(ids: readonly string[]): () => void {
 }
 
 /**
- * Project scope ids the workbench still holds state for (stored buckets or the
- * pin), sorted for a stable effect key.
+ * Project scope ids the workbench still holds state for (stored buckets),
+ * sorted for a stable effect key.
  */
-function projectSweepIds(
-  scopes: Readonly<Record<string, unknown>>,
-  pinned: WorkspaceRef | null,
-): string[] {
+function projectSweepIds(scopes: Readonly<Record<string, unknown>>): string[] {
   const ids = new Set<string>();
   for (const key of Object.keys(scopes)) {
     const ref = parseWorkspaceRefKey(key);
     if (ref?.kind === "project") ids.add(ref.folderId);
   }
-  if (pinned?.kind === "project") ids.add(pinned.folderId);
   return [...ids].sort();
 }
 

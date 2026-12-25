@@ -9,7 +9,7 @@ import { create } from "zustand";
  * React context. Each chat host - Direct and OpenCode, mounted INSIDE its own
  * runtime - publishes its send action here under its workspace scope key, and
  * the workbench dispatches through the entry of the scope it displays (the
- * pinned scope when pinned, else the active chat).
+ * selected top context's scope).
  *
  * What stays authoritative in the runtime:
  * - the published `send` re-reads running / send-disabled / offline from the

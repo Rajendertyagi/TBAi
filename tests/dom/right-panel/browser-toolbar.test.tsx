@@ -208,7 +208,6 @@ beforeEach(() => {
   stubFetch();
   useRightPanelStore.setState({
     scopes: { "project:folder-a": { tabs: [liveTab], activeTabId: liveTab.id } },
-    pinnedScopeRef: null,
   });
 });
 

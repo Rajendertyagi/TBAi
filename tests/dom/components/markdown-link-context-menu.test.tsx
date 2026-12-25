@@ -172,7 +172,7 @@ beforeEach(async () => {
   openCalls.length = 0;
   toastCalls.length = 0;
   localStorage.removeItem(LINK_ROUTING_NOTICE_KEY);
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
   useDesktopLayout.setState({
     rightPanelVisible: false,
     rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,

@@ -48,7 +48,7 @@ export interface UseViewportFitOptions {
   live: boolean;
   /** Identity of the shown tab; a change re-applies Fit. */
   tabId: string;
-  /** The pane's pinned destination scope. */
+  /** The pane's fixed destination scope. */
   scopeRef: WorkspaceRef | null;
   /** The page area element. */
   viewportRef: RefObject<HTMLElement | null>;

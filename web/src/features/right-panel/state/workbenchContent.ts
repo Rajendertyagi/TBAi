@@ -12,8 +12,8 @@ import { workspaceRefKey } from "./scopeRef";
  * one"), activates the resulting tab and opens the panel through
  * `desktopLayout.setRightPanelVisible(true)`: that also grants the workbench the
  * narrow-width priority, so a suppressed floating panel comes back in ONE
- * click. It never reads or writes the pin - an open action cannot retarget what
- * the workbench is pinned to.
+ * click. It mutates only the given scope's bucket; it never retargets the
+ * displayed scope.
  *
  * Browser tabs are reused by normalized URL within the scope unless
  * `opts.newTab` (or an explicit `newTab` target field) asks for a new instance;

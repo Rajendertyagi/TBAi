@@ -44,7 +44,7 @@ function artifactTab(scope: WorkspaceRef, tabId: string): ArtifactTabRecord {
 }
 
 beforeEach(() => {
-  useRightPanelStore.setState({ scopes: {}, pinnedScopeRef: null });
+  useRightPanelStore.setState({ scopes: {} });
 });
 
 describe("new artifact by default", () => {
