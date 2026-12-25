@@ -1310,7 +1310,10 @@ async function readWindowRectFromDriver(
   const record = parseJsonObject(call.text);
   const value = record?.value;
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { rect: null, error: `window rect response had no value: ${tailText(call.text ?? "", 300)}` };
+    return {
+      rect: null,
+      error: `window rect response had no value: ${tailText(call.text ?? "", 300)}`,
+    };
   }
   const r = value as Record<string, unknown>;
   const x = r.x;
@@ -1318,12 +1321,19 @@ async function readWindowRectFromDriver(
   const width = r.width;
   const height = r.height;
   if (
-    typeof x !== "number" || !Number.isFinite(x) ||
-    typeof y !== "number" || !Number.isFinite(y) ||
-    typeof width !== "number" || !Number.isFinite(width) ||
-    typeof height !== "number" || !Number.isFinite(height)
+    typeof x !== "number" ||
+    !Number.isFinite(x) ||
+    typeof y !== "number" ||
+    !Number.isFinite(y) ||
+    typeof width !== "number" ||
+    !Number.isFinite(width) ||
+    typeof height !== "number" ||
+    !Number.isFinite(height)
   ) {
-    return { rect: null, error: `window rect had invalid fields: ${tailText(call.text ?? "", 300)}` };
+    return {
+      rect: null,
+      error: `window rect had invalid fields: ${tailText(call.text ?? "", 300)}`,
+    };
   }
   return { rect: { x, y, width, height }, error: null };
 }
@@ -1369,11 +1379,15 @@ async function callNativeHelper(
 ): Promise<{ value: Record<string, unknown> | null; error: string | null; raw: string }> {
   const input = JSON.stringify(payload);
   const cmd = `& ${psQuote(scriptPath)} -InputJson ${psQuote(input)}`;
-  const result = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 30_000,
-  });
+  const result = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30_000,
+    },
+  );
   const raw = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   if (result.error) return { value: null, error: errorMessage(result.error), raw };
   if (result.status !== 0) {
@@ -1381,17 +1395,32 @@ async function callNativeHelper(
       const parsed = JSON.parse((result.stdout ?? "").trim()) as Record<string, unknown>;
       return {
         value: parsed,
-        error: typeof parsed.error === "string" ? parsed.error : `native helper exited ${result.status ?? "null"}`,
+        error:
+          typeof parsed.error === "string"
+            ? parsed.error
+            : `native helper exited ${result.status ?? "null"}`,
         raw,
       };
     } catch {
-      return { value: null, error: `native helper exited ${result.status ?? "null"}: ${tailText(raw, 500)}`, raw };
+      return {
+        value: null,
+        error: `native helper exited ${result.status ?? "null"}: ${tailText(raw, 500)}`,
+        raw,
+      };
     }
   }
   try {
-    return { value: JSON.parse((result.stdout ?? "").trim()) as Record<string, unknown>, error: null, raw };
+    return {
+      value: JSON.parse((result.stdout ?? "").trim()) as Record<string, unknown>,
+      error: null,
+      raw,
+    };
   } catch (error) {
-    return { value: null, error: `native helper returned invalid JSON: ${errorMessage(error)}: ${tailText(raw, 500)}`, raw };
+    return {
+      value: null,
+      error: `native helper returned invalid JSON: ${errorMessage(error)}: ${tailText(raw, 500)}`,
+      raw,
+    };
   }
 }
 
@@ -1623,7 +1652,12 @@ async function runNativeWindowInteraction(input: {
   const getWindowRect = () => readWindowRectFromDriver(input.driverBaseUrl, input.sessionId);
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  const poll = async <T>(fn: () => Promise<T>, ok: (v: T) => boolean, timeoutMs: number, intervalMs = 150): Promise<T> => {
+  const poll = async <T>(
+    fn: () => Promise<T>,
+    ok: (v: T) => boolean,
+    timeoutMs: number,
+    intervalMs = 150,
+  ): Promise<T> => {
     const deadline = Date.now() + timeoutMs;
     let last = await fn();
     while (!ok(last)) {
@@ -1643,15 +1677,29 @@ async function runNativeWindowInteraction(input: {
   metrics.initial = m;
   const innerWidth = typeof m.innerWidth === "number" ? m.innerWidth : 0;
   const innerHeight = typeof m.innerHeight === "number" ? m.innerHeight : 0;
-  const dragRegions = Array.isArray(m.dragRegions) ? (m.dragRegions as Array<Record<string, unknown>>) : [];
-  const drag = dragRegions.slice().sort((a, b) => Number(b.area ?? 0) - Number(a.area ?? 0))[0] ?? null;
+  const dragRegions = Array.isArray(m.dragRegions)
+    ? (m.dragRegions as Array<Record<string, unknown>>)
+    : [];
+  const drag =
+    dragRegions.slice().sort((a, b) => Number(b.area ?? 0) - Number(a.area ?? 0))[0] ?? null;
   if (!drag || innerWidth <= 0 || innerHeight <= 0) {
-    step("drag-region", false, { innerWidth, innerHeight, dragRegions }, "no visible drag region or invalid viewport");
+    step(
+      "drag-region",
+      false,
+      { innerWidth, innerHeight, dragRegions },
+      "no visible drag region or invalid viewport",
+    );
     return { required: input.required, skipped: false, ok: false, failures, steps, metrics };
   }
   const dragCx = Number(drag.cx);
   const dragCy = Number(drag.cy);
-  step("drag-region", true, { dragCx, dragCy, dragRegionsCount: dragRegions.length, innerWidth, innerHeight });
+  step("drag-region", true, {
+    dragCx,
+    dragCy,
+    dragRegionsCount: dragRegions.length,
+    innerWidth,
+    innerHeight,
+  });
 
   const wr0 = await getWindowRect();
   if (wr0.error !== null || wr0.rect === null) {
@@ -1662,7 +1710,12 @@ async function runNativeWindowInteraction(input: {
 
   // Ensure foreground before interactions.
   const fg0 = await native({ action: "ensure-foreground", title: "TBAi" });
-  step("foreground-before", fg0.error === null && fg0.value?.ok === true && fg0.value?.foreground === true, fg0.value, fg0.error ?? (fg0.value?.foreground === true ? undefined : "window not foreground"));
+  step(
+    "foreground-before",
+    fg0.error === null && fg0.value?.ok === true && fg0.value?.foreground === true,
+    fg0.value,
+    fg0.error ?? (fg0.value?.foreground === true ? undefined : "window not foreground"),
+  );
 
   // 1) Real drag via SendInput on the drag region. No hardcoded percentages:
   // move by a bounded delta derived from actual window size.
@@ -1680,35 +1733,81 @@ async function runNativeWindowInteraction(input: {
     innerWidth,
     innerHeight,
   });
-  const wrAfterDrag = await poll(getWindowRect, (r) => r.rect !== null && (Math.abs(r.rect.x - wr0.rect!.x) >= 15 || Math.abs(r.rect.y - wr0.rect!.y) >= 15), 3000);
-  const dragged = wrAfterDrag.rect !== null && (Math.abs(wrAfterDrag.rect.x - wr0.rect.x) >= 15 || Math.abs(wrAfterDrag.rect.y - wr0.rect.y) >= 15);
-  step("drag-window", dragRes.error === null && dragRes.value?.ok === true && dragged, {
-    from: { x: dragCx, y: dragCy },
-    to: { x: dragToX, y: dragToY },
-    before: wr0.rect,
-    after: wrAfterDrag.rect,
-    native: dragRes.value,
-  }, dragRes.error ?? (dragged ? undefined : "window rect did not move after OS drag"));
+  const wrAfterDrag = await poll(
+    getWindowRect,
+    (r) =>
+      r.rect !== null &&
+      (Math.abs(r.rect.x - wr0.rect!.x) >= 15 || Math.abs(r.rect.y - wr0.rect!.y) >= 15),
+    3000,
+  );
+  const dragged =
+    wrAfterDrag.rect !== null &&
+    (Math.abs(wrAfterDrag.rect.x - wr0.rect.x) >= 15 ||
+      Math.abs(wrAfterDrag.rect.y - wr0.rect.y) >= 15);
+  step(
+    "drag-window",
+    dragRes.error === null && dragRes.value?.ok === true && dragged,
+    {
+      from: { x: dragCx, y: dragCy },
+      to: { x: dragToX, y: dragToY },
+      before: wr0.rect,
+      after: wrAfterDrag.rect,
+      native: dragRes.value,
+    },
+    dragRes.error ?? (dragged ? undefined : "window rect did not move after OS drag"),
+  );
 
   // 2) Double-click maximize, then double-click restore.
   const wrBeforeMax = (await getWindowRect()).rect ?? wrAfterDrag.rect ?? wr0.rect;
-  const maxRes = await native({ action: "double-click", title: "TBAi", x: dragCx, y: dragCy, innerWidth, innerHeight });
-  const wrMax = await poll(async () => {
-    const r = await getWindowRect();
-    const s = await native({ action: "window-state", title: "TBAi" });
-    return { rect: r.rect, state: (s.value?.state ?? null) as Record<string, unknown> | null };
-  }, (v) => v.state?.maximized === true, 4000);
+  const maxRes = await native({
+    action: "double-click",
+    title: "TBAi",
+    x: dragCx,
+    y: dragCy,
+    innerWidth,
+    innerHeight,
+  });
+  const wrMax = await poll(
+    async () => {
+      const r = await getWindowRect();
+      const s = await native({ action: "window-state", title: "TBAi" });
+      return { rect: r.rect, state: (s.value?.state ?? null) as Record<string, unknown> | null };
+    },
+    (v) => v.state?.maximized === true,
+    4000,
+  );
   const maximized = wrMax.state?.maximized === true;
-  step("double-click-maximize", maxRes.error === null && maximized, { before: wrBeforeMax, after: wrMax.rect, state: wrMax.state, native: maxRes.value }, maxRes.error ?? (maximized ? undefined : "window did not maximize after double-click"));
+  step(
+    "double-click-maximize",
+    maxRes.error === null && maximized,
+    { before: wrBeforeMax, after: wrMax.rect, state: wrMax.state, native: maxRes.value },
+    maxRes.error ?? (maximized ? undefined : "window did not maximize after double-click"),
+  );
 
-  const restoreRes = await native({ action: "double-click", title: "TBAi", x: dragCx, y: dragCy, innerWidth, innerHeight });
-  const wrRestored = await poll(async () => {
-    const r = await getWindowRect();
-    const s = await native({ action: "window-state", title: "TBAi" });
-    return { rect: r.rect, state: (s.value?.state ?? null) as Record<string, unknown> | null };
-  }, (v) => v.state?.maximized === false, 4000);
+  const restoreRes = await native({
+    action: "double-click",
+    title: "TBAi",
+    x: dragCx,
+    y: dragCy,
+    innerWidth,
+    innerHeight,
+  });
+  const wrRestored = await poll(
+    async () => {
+      const r = await getWindowRect();
+      const s = await native({ action: "window-state", title: "TBAi" });
+      return { rect: r.rect, state: (s.value?.state ?? null) as Record<string, unknown> | null };
+    },
+    (v) => v.state?.maximized === false,
+    4000,
+  );
   const restored = wrRestored.state?.maximized === false;
-  step("double-click-restore", restoreRes.error === null && restored, { after: wrRestored.rect, state: wrRestored.state, native: restoreRes.value }, restoreRes.error ?? (restored ? undefined : "window did not restore after second double-click"));
+  step(
+    "double-click-restore",
+    restoreRes.error === null && restored,
+    { after: wrRestored.rect, state: wrRestored.state, native: restoreRes.value },
+    restoreRes.error ?? (restored ? undefined : "window did not restore after second double-click"),
+  );
 
   // 3) Interactive control check: click sidebar toggle button (real control).
   // The window must NOT move; the control must respond (aria-pressed flips).
@@ -1718,52 +1817,121 @@ async function runNativeWindowInteraction(input: {
     "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); if(!b) return null; const r=b.getBoundingClientRect(); return {pressed:b.getAttribute('aria-pressed'), x:r.x+r.width/2, y:r.y+r.height/2, w:r.width, h:r.height};",
   );
   const beforeRect = (await getWindowRect()).rect;
-  const toggleInfo = (beforeToggle.value && typeof beforeToggle.value === "object") ? (beforeToggle.value as Record<string, unknown>) : null;
-  if (toggleInfo && typeof toggleInfo.x === "number" && typeof toggleInfo.y === "number" && beforeRect) {
+  const toggleInfo =
+    beforeToggle.value && typeof beforeToggle.value === "object"
+      ? (beforeToggle.value as Record<string, unknown>)
+      : null;
+  if (
+    toggleInfo &&
+    typeof toggleInfo.x === "number" &&
+    typeof toggleInfo.y === "number" &&
+    beforeRect
+  ) {
     const pressedBefore = toggleInfo.pressed;
-    const clickRes = await native({ action: "click", title: "TBAi", x: toggleInfo.x, y: toggleInfo.y, innerWidth, innerHeight });
-    const afterToggle = await poll(async () => {
-      const v = await executeSyncScript(input.driverBaseUrl, input.sessionId, "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); return b?b.getAttribute('aria-pressed'):null;");
-      const r = await getWindowRect();
-      return { pressed: v.value, rect: r.rect };
-    }, (v) => v.pressed !== pressedBefore, 3000);
-    const rectStayed = afterToggle.rect !== null && Math.abs(afterToggle.rect.x - beforeRect.x) < 10 && Math.abs(afterToggle.rect.y - beforeRect.y) < 10;
+    const clickRes = await native({
+      action: "click",
+      title: "TBAi",
+      x: toggleInfo.x,
+      y: toggleInfo.y,
+      innerWidth,
+      innerHeight,
+    });
+    const afterToggle = await poll(
+      async () => {
+        const v = await executeSyncScript(
+          input.driverBaseUrl,
+          input.sessionId,
+          "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); return b?b.getAttribute('aria-pressed'):null;",
+        );
+        const r = await getWindowRect();
+        return { pressed: v.value, rect: r.rect };
+      },
+      (v) => v.pressed !== pressedBefore,
+      3000,
+    );
+    const rectStayed =
+      afterToggle.rect !== null &&
+      Math.abs(afterToggle.rect.x - beforeRect.x) < 10 &&
+      Math.abs(afterToggle.rect.y - beforeRect.y) < 10;
     const toggled = afterToggle.pressed !== pressedBefore;
-    step("interactive-control-click", clickRes.error === null && rectStayed && toggled, {
-      pressedBefore,
-      pressedAfter: afterToggle.pressed,
-      beforeRect,
-      afterRect: afterToggle.rect,
-      native: clickRes.value,
-    }, clickRes.error ?? (!toggled ? "sidebar toggle state did not change" : !rectStayed ? "window moved when clicking interactive control" : undefined));
+    step(
+      "interactive-control-click",
+      clickRes.error === null && rectStayed && toggled,
+      {
+        pressedBefore,
+        pressedAfter: afterToggle.pressed,
+        beforeRect,
+        afterRect: afterToggle.rect,
+        native: clickRes.value,
+      },
+      clickRes.error ??
+        (!toggled
+          ? "sidebar toggle state did not change"
+          : !rectStayed
+            ? "window moved when clicking interactive control"
+            : undefined),
+    );
 
     // Restore sidebar state for cleanliness.
     if (toggled) {
-      await native({ action: "click", title: "TBAi", x: toggleInfo.x, y: toggleInfo.y, innerWidth, innerHeight });
+      await native({
+        action: "click",
+        title: "TBAi",
+        x: toggleInfo.x,
+        y: toggleInfo.y,
+        innerWidth,
+        innerHeight,
+      });
       await sleep(200);
     }
   } else {
-    step("interactive-control-click", false, { beforeToggle: beforeToggle.value, beforeRect }, beforeToggle.error ?? "sidebar toggle control not found");
+    step(
+      "interactive-control-click",
+      false,
+      { beforeToggle: beforeToggle.value, beforeRect },
+      beforeToggle.error ?? "sidebar toggle control not found",
+    );
   }
 
   // 4) Desktop shortcut Ctrl+B (ChromeShortcuts handles it in Tauri shell).
   // Ensure foreground and focus a non-interactive area first by clicking the drag region center? No - click may not focus.
   // Better: focus body then send chord.
-  await executeSyncScript(input.driverBaseUrl, input.sessionId, "window.focus(); document.body && document.body.focus && document.body.focus(); return true;");
+  await executeSyncScript(
+    input.driverBaseUrl,
+    input.sessionId,
+    "window.focus(); document.body && document.body.focus && document.body.focus(); return true;",
+  );
   await native({ action: "ensure-foreground", title: "TBAi" });
-  const pressed0 = await executeSyncScript(input.driverBaseUrl, input.sessionId, "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); return b?b.getAttribute('aria-pressed'):null;");
+  const pressed0 = await executeSyncScript(
+    input.driverBaseUrl,
+    input.sessionId,
+    "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); return b?b.getAttribute('aria-pressed'):null;",
+  );
   const chordRes = await native({ action: "key-chord", title: "TBAi", keys: ["ctrl", "b"] });
   const pressed1 = await poll(
-    async () => executeSyncScript(input.driverBaseUrl, input.sessionId, "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); return b?b.getAttribute('aria-pressed'):null;"),
+    async () =>
+      executeSyncScript(
+        input.driverBaseUrl,
+        input.sessionId,
+        "const b=document.querySelector('[data-testid=\"sidebar-toggle\"]'); return b?b.getAttribute('aria-pressed'):null;",
+      ),
     (v) => v.value !== pressed0.value,
     3000,
   );
   const shortcutWorked = pressed1.value !== pressed0.value;
-  step("desktop-shortcut-ctrl-b", chordRes.error === null && shortcutWorked, {
-    before: pressed0.value,
-    after: pressed1.value,
-    native: chordRes.value,
-  }, chordRes.error ?? (shortcutWorked ? undefined : "Ctrl+B did not toggle sidebar (shortcut may be inactive in this shell)"));
+  step(
+    "desktop-shortcut-ctrl-b",
+    chordRes.error === null && shortcutWorked,
+    {
+      before: pressed0.value,
+      after: pressed1.value,
+      native: chordRes.value,
+    },
+    chordRes.error ??
+      (shortcutWorked
+        ? undefined
+        : "Ctrl+B did not toggle sidebar (shortcut may be inactive in this shell)"),
+  );
   // restore
   if (shortcutWorked) {
     await native({ action: "key-chord", title: "TBAi", keys: ["ctrl", "b"] });
@@ -1772,7 +1940,10 @@ async function runNativeWindowInteraction(input: {
 
   // Cleanup: ensure restored/not maximized.
   const cleanupState = await native({ action: "window-state", title: "TBAi" });
-  if (cleanupState.value?.state && (cleanupState.value.state as Record<string, unknown>).maximized === true) {
+  if (
+    cleanupState.value?.state &&
+    (cleanupState.value.state as Record<string, unknown>).maximized === true
+  ) {
     await native({ action: "restore", title: "TBAi" });
   }
   const fgEnd = await native({ action: "window-state", title: "TBAi" });
@@ -2043,7 +2214,13 @@ async function main(): Promise<number> {
                   skipped: true,
                   ok: true,
                   failures: [],
-                  steps: [{ name: "native-interaction", ok: true, detail: "skipped (--no-native-interaction)" }],
+                  steps: [
+                    {
+                      name: "native-interaction",
+                      ok: true,
+                      detail: "skipped (--no-native-interaction)",
+                    },
+                  ],
                 };
               }
 
