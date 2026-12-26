@@ -23,7 +23,6 @@ import {
   type FunctionComponent,
   type MutableRefObject,
 } from "react";
-import { useShallow } from "zustand/react/shallow";
 import {
   DockviewReact,
   type DockviewApi,
@@ -36,7 +35,8 @@ import "dockview-react/dist/styles/dockview.css";
 import { tbaiTheme } from "../dockviewTheme";
 
 import { DIRECT_COMPONENT, OPENCODE_COMPONENT, type PanelParams } from "../dockviewParams";
-import { DockviewController, type DockviewControllerApi } from "../dockviewController";
+import { DockviewController, toControllerApi } from "../dockviewController";
+import { useCanonicalOpenTabKeys } from "../state/useCanonicalOpenTabKeys";
 import {
   DOCKVIEW_LAYOUT_PERSIST_DEBOUNCE_MS,
   DOCKVIEW_LAYOUT_STORAGE_KEY,
@@ -47,12 +47,7 @@ import {
 import { DirectPanel } from "./DirectPanel";
 import { OpenCodePanel } from "./OpenCodePanel";
 import { createDraftAlias, DRAFT_PANEL_ID, type DraftAlias } from "../draftAlias";
-import {
-  NEW_DRAFT_TAB_ID,
-  parseTabKey,
-  useChatTabsStore,
-  visibleTabs,
-} from "../../chat/state/chatTabs";
+import { NEW_DRAFT_TAB_ID, parseTabKey, useChatTabsStore } from "../../chat/state/chatTabs";
 import { activateHistoryConversation } from "../../chat/history/useDirectHistoryWindow";
 import { activateWorkspacePanel, registerPanelCanonicalKey } from "../state/workspaceActivation";
 import { useContextTabsStore } from "../state/contextTabsStore";
@@ -128,37 +123,6 @@ export interface DockviewWorkspaceProps {
    * partial allowlist would drop panels and their saved geometry).
    */
   waitForKeys?: boolean;
-}
-
-/** Adapt the real `DockviewApi` to the controller's minimal structural surface. */
-function toControllerApi(api: DockviewApi): DockviewControllerApi {
-  return {
-    get panels() {
-      return api.panels;
-    },
-    getPanel: (id) => api.getPanel(id),
-    addPanel: (options) => api.addPanel(options),
-    removePanelById: (id) => {
-      const panel = api.getPanel(id);
-      if (panel) api.removePanel(panel);
-    },
-    setActivePanelById: (id) => {
-      const panel = api.getPanel(id);
-      // `panel.api.setActive()` fires onDidActivePanelChange with origin 'api',
-      // which the focus controller ignores — no URL/focus feedback loop.
-      if (panel) panel.api.setActive();
-    },
-    toJSON: () => api.toJSON(),
-    fromJSON: (data, options) => api.fromJSON(data, options),
-    onDidMovePanel: (listener) => api.onDidMovePanel(listener),
-    onWillMutateLayout: (listener) => api.onWillMutateLayout(listener),
-    onDidMutateLayout: (listener) => api.onDidMutateLayout(listener),
-    onDidAddPanel: (listener) => api.onDidAddPanel(listener),
-    onDidRemovePanel: (listener) => api.onDidRemovePanel(listener),
-    onDidLayoutChange: (listener) => api.onDidLayoutChange(listener),
-    onDidLayoutFromJSON: (listener) => api.onDidLayoutFromJSON(listener),
-    onDidActivePanelChange: (listener) => api.onDidActivePanelChange(listener),
-  };
 }
 
 /** Host the production Dockview workspace with registered chat panels. */
@@ -445,6 +409,7 @@ export function DockviewWorkspace({
     return () => {
       controllerRef.current?.dispose();
       controllerRef.current = null;
+      apiRef.current = null;
       startedRef.current = false;
       if (handleRef) handleRef.current = null;
       onHandleChangeRef.current?.(null);
@@ -495,21 +460,5 @@ export function DockviewWorkspace({
         )}
       </div>
     </div>
-  );
-}
-
-/** Derive canonical open tab keys from chatTabs + shared membership (drafts included). */
-function useCanonicalOpenTabKeys(): string[] {
-  const tabState = useChatTabsStore(
-    useShallow((s) => ({
-      localActiveKey: s.localActiveKey,
-      hasLocalDraft: s.hasLocalDraft,
-      detachedRefs: s.detachedRefs,
-    })),
-  );
-  const sharedTabs = usePreferencesStore((s) => s.snapshot?.sharedTabs);
-  return useMemo(
-    () => visibleTabs({ ...tabState, sharedTabs: sharedTabs ?? [] }).map((t) => t.key),
-    [tabState, sharedTabs],
   );
 }

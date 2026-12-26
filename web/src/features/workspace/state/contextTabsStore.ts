@@ -54,6 +54,8 @@ export interface ContextTabsState {
   /** Drop an explicitly opened context (it may still hold chats/drafts). */
   closeContext: (contextId: string) => void;
   rememberChat: (contextId: string | null, chatId: string) => void;
+  /** Drop a remembered chat for one context (e.g. after it was reassigned away, R2g). */
+  forgetLastChat: (contextId: string, chatId: string) => void;
   /** Record the sticky placement of a chat host (never migrates mid-session). */
   placeChat: (chatId: string, contextId: string) => void;
   /** Forget a genuinely closed chat's placement. */
@@ -117,8 +119,15 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
   },
 
   setActiveContext: (contextId) => {
-    if (get().activeContextId === contextId) return;
-    set({ activeContextId: contextId });
+    // An explicit selection supersedes any pending project click: a late probe
+    // resolution must never override a context the user chose meanwhile (e.g.
+    // via the Sidebar while staying on /chat/new, where neither the route nor
+    // the active ref changes to cancel the pending click).
+    if (get().activeContextId === contextId) {
+      if (get().pendingContextId !== null) set({ pendingContextId: null });
+      return;
+    }
+    set({ activeContextId: contextId, pendingContextId: null });
     persistContextTabsRecord(get());
   },
 
@@ -148,6 +157,16 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     persistContextTabsRecord(get());
   },
 
+  forgetLastChat: (contextId, chatId) => {
+    if (get().lastChatByContext[contextId] !== chatId) return;
+    set((current) => {
+      const lastChatByContext = { ...current.lastChatByContext };
+      delete lastChatByContext[contextId];
+      return { lastChatByContext };
+    });
+    persistContextTabsRecord(get());
+  },
+
   placeChat: (chatId, contextId) => {
     if (get().chatContextById[chatId] === contextId) return;
     set((state) => ({ chatContextById: { ...state.chatContextById, [chatId]: contextId } }));
@@ -169,6 +188,8 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
       dismissedContextIds: [...new Set([...state.dismissedContextIds, contextId])],
       openContextIds: state.openContextIds.filter((id) => id !== contextId),
       activeContextId: state.activeContextId === contextId ? null : state.activeContextId,
+      // Dismissing the pending context cancels its pending selection too.
+      pendingContextId: state.pendingContextId === contextId ? null : state.pendingContextId,
     }));
     persistContextTabsRecord(get());
   },

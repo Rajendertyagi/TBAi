@@ -16,6 +16,7 @@ import type {
   SerializedDockview,
   LayoutChangeEvent,
   DockviewActivePanelChangeEvent,
+  DockviewApi,
   DockviewOrigin,
 } from "dockview-react";
 import {
@@ -84,6 +85,37 @@ export interface DockviewControllerApi {
   onDidLayoutChange(listener: (event: LayoutChangeEvent) => void): Disposable;
   onDidLayoutFromJSON(listener: () => void): Disposable;
   onDidActivePanelChange(listener: (event: DockviewActivePanelChangeEvent) => void): Disposable;
+}
+
+/** Adapt the real `DockviewApi` to the controller's minimal structural surface. */
+export function toControllerApi(api: DockviewApi): DockviewControllerApi {
+  return {
+    get panels() {
+      return api.panels;
+    },
+    getPanel: (id) => api.getPanel(id),
+    addPanel: (options) => api.addPanel(options),
+    removePanelById: (id) => {
+      const panel = api.getPanel(id);
+      if (panel) api.removePanel(panel);
+    },
+    setActivePanelById: (id) => {
+      const panel = api.getPanel(id);
+      // `panel.api.setActive()` fires onDidActivePanelChange with origin 'api',
+      // which the focus controller ignores — no URL/focus feedback loop.
+      if (panel) panel.api.setActive();
+    },
+    toJSON: () => api.toJSON(),
+    fromJSON: (data, options) => api.fromJSON(data, options),
+    onDidMovePanel: (listener) => api.onDidMovePanel(listener),
+    onWillMutateLayout: (listener) => api.onWillMutateLayout(listener),
+    onDidMutateLayout: (listener) => api.onDidMutateLayout(listener),
+    onDidAddPanel: (listener) => api.onDidAddPanel(listener),
+    onDidRemovePanel: (listener) => api.onDidRemovePanel(listener),
+    onDidLayoutChange: (listener) => api.onDidLayoutChange(listener),
+    onDidLayoutFromJSON: (listener) => api.onDidLayoutFromJSON(listener),
+    onDidActivePanelChange: (listener) => api.onDidActivePanelChange(listener),
+  };
 }
 
 export interface DockviewControllerDeps {

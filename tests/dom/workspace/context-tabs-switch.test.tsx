@@ -553,4 +553,79 @@ describe("pending project selection", () => {
     await settle();
     expect(path()).toBe("/settings");
   });
+
+  it("cancels a pending selection when the user switches context via the Sidebar while on /chat/new", async () => {
+    // Audit regression: on an unsent draft the route (/chat/new) and the active
+    // ref (null) do not change when the user switches projects from the
+    // Sidebar, so neither existing guard can cancel the pending click. The
+    // store-level fix clears pendingContextId inside setActiveContext.
+    let resolveAlpha!: (response: Response) => void;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`/api/conversations/${ALPHA_CHAT}`)) {
+        return new Promise<Response>((resolve) => {
+          resolveAlpha = resolve;
+        });
+      }
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    invalidateConversationMeta();
+    useChatTabsStore.setState({ localActiveKey: "chat:new", hasLocalDraft: true });
+    useContextTabsStore.setState({
+      activeContextId: "project:alpha",
+      lastChatByContext: {},
+      chatContextById: {},
+    });
+
+    mount("/chat/new");
+    await settle();
+    expect(path()).toBe("/chat/new");
+
+    // Clicking the already-displayed Alpha tab still starts a pending
+    // selection in this harness (its probe is deferred); the Sidebar switch
+    // below is what must cancel it.
+    act(() => {
+      [...container!.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((tab) => tab.textContent?.includes("Alpha"))!
+        .click();
+    });
+    await settle();
+    expect(useContextTabsStore.getState().pendingContextId).toBe("project:alpha");
+
+    // The user switches context from the Sidebar while staying on /chat/new:
+    // setActiveContext is the Sidebar's selection path.
+    act(() => {
+      useContextTabsStore.getState().setActiveContext("chats");
+    });
+    await settle();
+    expect(useContextTabsStore.getState().pendingContextId).toBeNull();
+    expect(path()).toBe("/chat/new");
+
+    // The delayed probe resolves: it must NOT yank the user to Alpha.
+    await act(async () => {
+      resolveAlpha(
+        new Response(
+          JSON.stringify({
+            id: ALPHA_CHAT,
+            title: "alpha",
+            status: "regular",
+            engine: "direct",
+            workspaceMode: "project",
+            workspaceFolderId: "alpha",
+            opencodeAgent: null,
+            opencodeModel: null,
+            opencodeVariant: null,
+            opencodeAutoApprove: false,
+            createdAt: "",
+            updatedAt: "",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    expect(path()).toBe("/chat/new");
+    expect(useContextTabsStore.getState().activeContextId).toBe("chats");
+  });
 });

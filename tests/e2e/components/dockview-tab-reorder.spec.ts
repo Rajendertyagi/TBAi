@@ -88,6 +88,21 @@ async function dragTab(page: Page, fromId: string, toId: string): Promise<void> 
 }
 
 test("a pointer drag reorders Dockview chat tabs", async ({ page }) => {
+  // The desktop shortcut controller is gated on the Tauri marker by design.
+  // Simulate it (same pattern as slice-abc-real-app.spec.ts) so real key
+  // presses reach the real handler and exercise the live
+  // DockviewWorkspace.orderedTabKeys() -> WorkspaceContexts -> ChromeShortcuts
+  // seam end-to-end.
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" } },
+      invoke: async (cmd: string) => {
+        if (String(cmd).includes("listen")) return () => {};
+        if (String(cmd).includes("is_maximized")) return false;
+        return null;
+      },
+    };
+  });
   const a = await createConversation(page.request, "dv-drag-a");
   const b = await createConversation(page.request, "dv-drag-b");
   const c = await createConversation(page.request, "dv-drag-c");
@@ -104,6 +119,21 @@ test("a pointer drag reorders Dockview chat tabs", async ({ page }) => {
     await expect
       .poll(() => tabOrder(page), { timeout: 20000 })
       .toEqual([`chat:${c}`, `chat:${a}`, `chat:${b}`]);
+
+    // Keyboard cycling follows the NEW visual order, not membership order:
+    // activate the middle tab (a), then Ctrl+1 jumps to the first visual tab
+    // (c) and Ctrl+Tab advances to the next visual tab (a).
+    await page.locator(`.dv-tab[data-tab-panel-id="chat:${a}"]`).click();
+    await expect.poll(() => new URL(page.url()).hash).toContain(`/chat/${a}`);
+
+    await page.keyboard.press("Control+1");
+    await expect.poll(() => new URL(page.url()).hash).toContain(`/chat/${c}`);
+
+    await page.keyboard.press("Control+Tab");
+    await expect.poll(() => new URL(page.url()).hash).toContain(`/chat/${a}`);
+
+    await page.keyboard.press("Control+3");
+    await expect.poll(() => new URL(page.url()).hash).toContain(`/chat/${b}`);
   } finally {
     for (const id of [a, b, c]) await deleteConversation(page.request, id);
   }
