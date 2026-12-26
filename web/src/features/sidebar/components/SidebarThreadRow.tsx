@@ -46,6 +46,7 @@ import {
   setConversationStatus,
 } from "@/features/chat/state/conversationMutations";
 import { useChatTabsStore, threadUrl } from "@/features/chat/state/chatTabs";
+import { MoveConversationDialog, moveBlockReason } from "./MoveConversationDialog";
 import { ThreadRunningDot } from "@/components/ui/thread-running-dot";
 import { ENGINES } from "@/config/engines";
 import { ThreadLastMessageTime } from "@/components/ui/thread-last-message-time";
@@ -140,6 +141,20 @@ export function SidebarThreadRow({
       });
   }, [item.remoteId]);
 
+  const [moveOpen, setMoveOpen] = useState(false);
+
+  // R2g guard (initial check; the dialog re-checks right before the PATCH):
+  // blocked while open in this window or running/stopping. Truthful refusal,
+  // never a silent queue.
+  const handleMoveRequest = () => {
+    const blocked = moveBlockReason(item.remoteId);
+    if (blocked) {
+      toast.error(blocked === "open" ? copy.moveBlockedOpen : copy.moveBlockedRunning);
+      return;
+    }
+    setMoveOpen(true);
+  };
+
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(title);
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -193,6 +208,7 @@ export function SidebarThreadRow({
       void navigator.clipboard?.writeText(
         `${window.location.origin}${window.location.pathname}#${threadUrl(item.remoteId, item.engine)}`,
       ),
+    onMove: handleMoveRequest,
     onDelete: () => setDeleteOpen(true),
   });
 
@@ -295,6 +311,16 @@ export function SidebarThreadRow({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Move picker (R2g): choosing a target performs the reassignment. The
+          current binding's target is disabled. */}
+      <MoveConversationDialog
+        open={moveOpen}
+        onOpenChange={setMoveOpen}
+        conversationId={item.remoteId}
+        title={title}
+        onMoved={onMutate}
+      />
 
       {/* Delete confirm. The menu label carries an ellipsis, so choosing it
           must not destroy the conversation in the same gesture. */}

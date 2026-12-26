@@ -119,6 +119,13 @@ export interface SidebarConfig {
     copyId: string;
     copyUrl: string;
     openInNewTab: string;
+    /** Row menu label: opens the workspace reassignment picker (R2g). */
+    moveTo: string;
+    moveToTitle: string;
+    moveToChats: string;
+    moveBlockedOpen: string;
+    moveBlockedRunning: string;
+    moveFailed: string;
     /** Accessible name for the row's `⋯` menu trigger. */
     moreOptions: string;
     deleteTitle: string;
@@ -201,6 +208,12 @@ export const sidebarConfig: SidebarConfig = {
     copyId: "Copy chat ID",
     copyUrl: "Copy URL",
     openInNewTab: "Open in new tab",
+    moveTo: "Move to…",
+    moveToTitle: "Move conversation",
+    moveToChats: "Chats",
+    moveBlockedOpen: "Close this conversation first, then move it.",
+    moveBlockedRunning: "Wait for the current response to finish, then move it.",
+    moveFailed: "Could not move conversation.",
     moreOptions: "More options",
     deleteTitle: "Delete conversation?",
     deleteDescription: (title: string) =>

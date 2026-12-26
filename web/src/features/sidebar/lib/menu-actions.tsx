@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
+  ArrowRightLeft,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -81,6 +82,8 @@ export interface ThreadRowMenuInput {
   onToggleArchive: () => void;
   onCopyId: () => void;
   onCopyUrl?: () => void;
+  /** Required only when the move action should be offered (R2g). */
+  onMove?: () => void;
   onDelete: () => void;
 }
 
@@ -120,6 +123,17 @@ export function buildThreadRowActions(input: ThreadRowMenuInput): SidebarMenuAct
       icon: <FolderOpen className="size-4" />,
       group: 0,
       onSelect: input.onOpenInExplorer,
+    });
+  }
+
+  if (input.onMove) {
+    const onMove = input.onMove;
+    actions.push({
+      key: "move",
+      label: copy.moveTo,
+      icon: <ArrowRightLeft className="size-4" />,
+      group: 1,
+      onSelect: onMove,
     });
   }
 

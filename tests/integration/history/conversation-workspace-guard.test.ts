@@ -176,6 +176,23 @@ describe("PATCH guard: validated against the EFFECTIVE state", () => {
     expect((await get(project.id)).body.workspaceFolderId).toBe(folderId);
   });
 
+  it("allows project → project (rebind to another live folder)", async () => {
+    const folderA = await makeProjectFolder();
+    const folderB = await makeProjectFolder();
+    const project = (
+      await create({ title: "P3", workspaceMode: "project", workspaceFolderId: folderA })
+    ).body;
+
+    const res = await patch(project.id, {
+      workspaceMode: "project",
+      workspaceFolderId: folderB,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.workspaceMode).toBe("project");
+    expect(res.body.workspaceFolderId).toBe(folderB);
+    expect((await get(project.id)).body.workspaceFolderId).toBe(folderB);
+  });
+
   it("allows project → simple, and clears the folder", async () => {
     const folderId = await makeProjectFolder();
     const project = (
