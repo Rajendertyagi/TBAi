@@ -1082,7 +1082,7 @@ jobs:
           icacls "$env:G1_OUT" /grant "Everyone:(OI)(CI)F" | Out-Null
           $app = (Resolve-Path "TBAi-windows-x64-portable/TBAi.exe").Path
           $bun = (Get-Command bun -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-          & $gsudo --integrity Medium $bun run verify:packaged-origin --app="$app" --native-driver="$env:EDGEDRIVER" --out="$env:G1_OUT"
+          & $gsudo --integrity Medium $bun run verify:packaged-origin --app="$app" --native-driver="$env:EDGEDRIVER" --out="$env:G1_OUT" --require-native-interaction
           if ($LASTEXITCODE -ne 0) { throw "G1: the packaged WebView origin was not observed (exit $LASTEXITCODE)" }
 
       # G2: runs even when G1 failed, because the two observations are
