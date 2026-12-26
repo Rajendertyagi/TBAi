@@ -70,14 +70,11 @@ public static class NativeWin {
 
   public const uint INPUT_MOUSE = 0;
   public const uint INPUT_KEYBOARD = 1;
-  public const uint MOUSEEVENTF_MOVE = 0x0001;
   public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
   public const uint MOUSEEVENTF_LEFTUP = 0x0004;
-  public const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
   public const uint KEYEVENTF_KEYUP = 0x0002;
   public const uint SW_RESTORE = 9;
   public const uint SW_SHOW = 5;
-  public const uint SW_SHOWNORMAL = 1;
 
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -91,7 +88,6 @@ public static class NativeWin {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
   [DllImport("user32.dll")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
@@ -218,21 +214,6 @@ function Send-MouseDown() {
 function Send-MouseUp() {
   [NativeWin]::Send(@([NativeWin]::MouseInput([NativeWin]::MOUSEEVENTF_LEFTUP, 0, 0))) | Out-Null
 }
-function Send-ClickAt([int]$x, [int]$y) {
-  Send-MouseMove $x $y
-  Start-Sleep -Milliseconds 40
-  Send-MouseDown
-  Start-Sleep -Milliseconds 40
-  Send-MouseUp
-}
-function Send-DoubleClickAt([int]$x, [int]$y) {
-  Send-MouseMove $x $y
-  Start-Sleep -Milliseconds 40
-  Send-MouseDown; Start-Sleep -Milliseconds 30; Send-MouseUp
-  Start-Sleep -Milliseconds 60
-  Send-MouseDown; Start-Sleep -Milliseconds 30; Send-MouseUp
-}
-
 function Get-Vk([string]$key) {
   $k = $key.ToLowerInvariant()
   switch ($k) {
