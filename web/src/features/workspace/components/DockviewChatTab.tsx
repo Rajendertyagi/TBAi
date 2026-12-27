@@ -14,7 +14,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { IDockviewDefaultTabProps, IDockviewPanelHeaderProps } from "dockview-react";
 import { liveActivityOf, useConversationActivity } from "../../chat/state/conversationActivity";
 import { NEW_DRAFT_TAB_ID, parseTabKey } from "../../chat/state/chatTabs";
-import type { DraftAlias } from "../draftAlias";
+import { DRAFT_PANEL_ID, type DraftAlias } from "../draftAlias";
+import { useContextTabsStore } from "../state/contextTabsStore";
 import { ActivityIndicator } from "./ActivityIndicator";
 
 /** Resolve a mounted panel id to the canonical conversation id for activity. */
@@ -42,12 +43,22 @@ function usePanelTitle(api: IDockviewDefaultTabProps["api"]): string {
 
 export function createDockviewChatTab(
   resolveConversationId: ResolveActivityConversationId,
+  contextKey?: string,
 ): React.FunctionComponent<IDockviewPanelHeaderProps> {
   return function DockviewChatTab(props: IDockviewDefaultTabProps) {
     const { api, hideClose, closeActionOverride, onPointerDown, onPointerUp, onPointerLeave } =
       props;
     const title = usePanelTitle(api);
-    const conversationId = resolveConversationId(api.id);
+    // The `chat:new` panel keeps its immutable id after first-send
+    // materialization. Subscribe to the authoritative draft record instead of
+    // relying on the parent's mutable alias binding order across a portal.
+    const isDraftPanel = api.id === DRAFT_PANEL_ID && Boolean(contextKey);
+    const draftConversationId = useContextTabsStore((s) => {
+      if (!isDraftPanel || !contextKey) return null;
+      const draft = s.draftsByContext[contextKey];
+      return draft?.materializedKey && draft.engine !== "opencode" ? draft.materializedKey : null;
+    });
+    const conversationId = isDraftPanel ? draftConversationId : resolveConversationId(api.id);
     const activity = useConversationActivity(conversationId);
     const middleDown = useRef(false);
 

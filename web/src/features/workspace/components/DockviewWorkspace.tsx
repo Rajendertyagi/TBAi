@@ -184,8 +184,9 @@ export function DockviewWorkspace({
   // all panels including restored layouts; rightHeaderActionsComponent adds
   // the context's `+` New Chat button.
   const defaultTabComponent = useMemo(
-    () => createDockviewChatTab((panelId) => resolveActivityConversationId(alias, panelId)),
-    [alias],
+    () =>
+      createDockviewChatTab((panelId) => resolveActivityConversationId(alias, panelId), contextKey),
+    [alias, contextKey],
   );
   const rightHeaderActionsComponent = useMemo(
     () => (contextKey ? createDockviewHeaderActions(contextKey) : undefined),

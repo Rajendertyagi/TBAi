@@ -23,6 +23,7 @@ import { ContextTab } from "./ContextTab";
 import { aggregateActivity } from "./ActivityIndicator";
 import {
   useConversationActivityStore,
+  type ConversationActivityEntry,
   type LiveActivityState,
 } from "../../chat/state/conversationActivity";
 import { contextTabsConfig } from "../../../config/contextTabs";
@@ -277,14 +278,21 @@ export function ContextTabs() {
   const chatContextById = useContextTabsStore((s) => s.chatContextById);
   const activityEntries = useConversationActivityStore((s) => s.entries);
   const activityByContext = useMemo(() => {
+    const entriesByContext = new Map<string, ConversationActivityEntry[]>();
+    for (const ref of openRefs) {
+      const contextKey = chatContextById[ref];
+      if (!contextKey || !isProjectContext(contextKey)) continue;
+      const list = entriesByContext.get(contextKey) ?? [];
+      list.push(activityEntries[ref]);
+      entriesByContext.set(contextKey, list);
+    }
     const byContext = new Map<string, LiveActivityState | null>();
-    for (const [ref, contextKey] of Object.entries(chatContextById)) {
-      if (!isProjectContext(contextKey)) continue;
-      const state = aggregateActivity([activityEntries[ref]]);
+    for (const [contextKey, entries] of entriesByContext) {
+      const state = aggregateActivity(entries);
       if (state) byContext.set(contextKey, state);
     }
     return byContext;
-  }, [chatContextById, activityEntries]);
+  }, [openRefs, chatContextById, activityEntries]);
 
   const toProject = (folder: {
     id: string;

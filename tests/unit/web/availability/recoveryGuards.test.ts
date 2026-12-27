@@ -294,3 +294,24 @@ describe("recovery sequence boundaries (Phase 3.8)", () => {
     expect(src).not.toContain("writeComposerDraft");
   });
 });
+
+describe("Direct recovery live activity (R2 closeout)", () => {
+  it("re-publishes running for a still-streaming recovery under the generation guard", () => {
+    const src = sources.runtime;
+    const start = src.indexOf("const reconcileRecovery");
+    expect(start).toBeGreaterThan(-1);
+    const body = src.slice(start, src.indexOf("[storage],", start));
+    const clearAt = body.indexOf(".clear(threadId)");
+    const resolveAt = body.indexOf("resolveStreamRecovery(");
+    expect(clearAt).toBeGreaterThan(-1);
+    expect(resolveAt).toBeGreaterThan(clearAt);
+
+    const streamingAt = body.indexOf('status?.status === "streaming"');
+    expect(streamingAt).toBeGreaterThan(resolveAt);
+    const streamingBranch = body.slice(streamingAt, body.indexOf("return;", streamingAt));
+    expect(streamingBranch).toContain("shouldPublishTerminal(");
+    expect(streamingBranch).toContain(".publish(threadId,");
+    expect(streamingBranch).toContain('execution: "running"');
+    expect(streamingBranch).toContain('engine: "direct"');
+  });
+});

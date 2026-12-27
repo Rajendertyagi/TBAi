@@ -274,7 +274,17 @@ function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
       // until the server's authoritative terminal verdict arrives.
       useConversationActivityStore.getState().clear(threadId);
       const { status } = await resolveStreamRecovery(threadId, prompt, { assumeRun });
-      if (!status || status.status === "streaming") return;
+      if (status?.status === "streaming") {
+        // Recovery cleared the stale entry above; a still-live stream must
+        // re-publish `running` unless a newer run has started meanwhile.
+        if (shouldPublishTerminal(generationAtStart, runGenerationRef.current.get(threadId) ?? 0)) {
+          useConversationActivityStore
+            .getState()
+            .publish(threadId, { execution: "running", engine: "direct" });
+        }
+        return;
+      }
+      if (!status) return;
       // The server's durable terminal kind is the ONLY authoritative evidence
       // for a Direct terminal state. Never derive one from `isRunning` alone.
       // Same-generation verdicts (normal completion) are published even while
