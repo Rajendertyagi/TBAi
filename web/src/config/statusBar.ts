@@ -9,6 +9,10 @@ export const statusBarConfig = {
     newChat: "New chat",
     toggleSidebar: "Toggle sidebar",
     toggleStatusBar: "Toggle status bar",
+    toggleTerminal: "Toggle terminal",
+    terminalTitle: "Terminal",
+    terminalClose: "Close terminal",
+    terminalPlaceholder: "Terminal arrives with R8 — no shell is running yet.",
     connectionLocal: "Local",
     connectionTitle: "Local connection",
     // Backend availability (Phase 3.3): cached state is never presented as

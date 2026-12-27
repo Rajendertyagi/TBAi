@@ -48,6 +48,8 @@ import { DirectPanel } from "./DirectPanel";
 import { OpenCodePanel } from "./OpenCodePanel";
 import { createDraftAlias, DRAFT_PANEL_ID, type DraftAlias } from "../draftAlias";
 import { NEW_DRAFT_TAB_ID, parseTabKey, useChatTabsStore } from "../../chat/state/chatTabs";
+import { createDockviewChatTab, resolveActivityConversationId } from "./DockviewChatTab";
+import { createDockviewHeaderActions } from "./DockviewHeaderActions";
 import { activateHistoryConversation } from "../../chat/history/useDirectHistoryWindow";
 import { activateWorkspacePanel, registerPanelCanonicalKey } from "../state/workspaceActivation";
 import { useContextTabsStore } from "../state/contextTabsStore";
@@ -177,6 +179,18 @@ export function DockviewWorkspace({
 
   const panelIdFor = useCallback((key: string) => alias.panelIdFor(key), [alias]);
   const canonicalKeyFor = useCallback((panelId: string) => alias.canonicalKeyFor(panelId), [alias]);
+
+  // Official Dockview 8.9.1 header/tab slots: defaultTabComponent applies to
+  // all panels including restored layouts; rightHeaderActionsComponent adds
+  // the context's `+` New Chat button.
+  const defaultTabComponent = useMemo(
+    () => createDockviewChatTab((panelId) => resolveActivityConversationId(alias, panelId)),
+    [alias],
+  );
+  const rightHeaderActionsComponent = useMemo(
+    () => (contextKey ? createDockviewHeaderActions(contextKey) : undefined),
+    [contextKey],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: contextDraftMaterializedKey is not read in the body on purpose - the alias's materialized mapping is internal mutable state, not a React value, so this is the re-trigger that makes the memo recompute after materialization.
   const openTabKeys = useMemo(() => {
@@ -434,6 +448,8 @@ export function DockviewWorkspace({
             <DockviewReact
               theme={tbaiTheme}
               components={COMPONENTS}
+              defaultTabComponent={defaultTabComponent}
+              rightHeaderActionsComponent={rightHeaderActionsComponent}
               // The Dockview tab bar is the ONLY lower chat navigation. Its
               // supported context menu carries the close operations the retired
               // legacy strip had; each close flows through the controller to

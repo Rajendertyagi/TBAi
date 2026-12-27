@@ -20,6 +20,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Folder, MessageSquare, Plus, RefreshCw } from "lucide-react";
 import { ContextTab } from "./ContextTab";
+import { aggregateActivity } from "./ActivityIndicator";
+import {
+  useConversationActivityStore,
+  type LiveActivityState,
+} from "../../chat/state/conversationActivity";
 import { contextTabsConfig } from "../../../config/contextTabs";
 import { ROUTES } from "../../../config/navigation";
 import { useFoldersStore } from "../../folders/state/foldersStore";
@@ -39,6 +44,7 @@ import {
   contextForConversation,
   deriveDisplayedContext,
   folderIdOfContext,
+  isProjectContext,
   projectContext,
 } from "../state/workspaceContext";
 import {
@@ -57,6 +63,8 @@ const { copy } = contextTabsConfig;
 export interface ContextProject {
   id: string;
   label: string;
+  /** Highest-priority live activity across this project's open conversations. */
+  activity?: LiveActivityState | null;
 }
 
 export function ContextTabsView({
@@ -105,6 +113,7 @@ export function ContextTabsView({
           key={project.id}
           active={selectedFolderId === project.id}
           pending={pendingProjectId === project.id}
+          activity={project.activity}
           icon={<Folder className="size-3.5" />}
           label={project.label}
           title={copy.projectTitle(project.label)}
@@ -262,6 +271,21 @@ export function ContextTabs() {
       projectFolders.filter((folder) => !dismissedContextIds.includes(projectContext(folder.id))),
     [projectFolders, dismissedContextIds],
   );
+  // Live activity per project context: derived ONLY from the in-memory
+  // activity projection for conversations placed in that context (never from
+  // persisted rows), so a background turn is visible without stealing focus.
+  const chatContextById = useContextTabsStore((s) => s.chatContextById);
+  const activityEntries = useConversationActivityStore((s) => s.entries);
+  const activityByContext = useMemo(() => {
+    const byContext = new Map<string, LiveActivityState | null>();
+    for (const [ref, contextKey] of Object.entries(chatContextById)) {
+      if (!isProjectContext(contextKey)) continue;
+      const state = aggregateActivity([activityEntries[ref]]);
+      if (state) byContext.set(contextKey, state);
+    }
+    return byContext;
+  }, [chatContextById, activityEntries]);
+
   const toProject = (folder: {
     id: string;
     alias?: string | null;
@@ -269,6 +293,7 @@ export function ContextTabs() {
   }): ContextProject => ({
     id: folder.id,
     label: folder.alias || folder.name,
+    activity: activityByContext.get(projectContext(folder.id)) ?? null,
   });
 
   /**

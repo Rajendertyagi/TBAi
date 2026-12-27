@@ -59,6 +59,8 @@ function displayedContextTabs(): Tab[] {
 /**
  * Desktop keyboard shortcut controller (mounted only in the Tauri shell):
  *   Ctrl/Cmd+B  toggle sidebar
+ *   Ctrl/Cmd+E  toggle right panel (handled by useRightPanelShortcut)
+ *   Ctrl/Cmd+J  toggle terminal placeholder
  *   Ctrl/Cmd+T  new chat tab
  *   Ctrl/Cmd+W  close active tab
  *   Ctrl/Cmd+Tab / Shift+Tab  next / previous tab of the displayed context
@@ -80,6 +82,9 @@ export function ChromeShortcuts() {
       if ((e.key === "b" || e.key === "B") && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         useDesktopLayout.getState().toggleSidebar();
+      } else if ((e.key === "j" || e.key === "J") && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        useDesktopLayout.getState().toggleTerminal();
       } else if (e.key === "t" || e.key === "T") {
         e.preventDefault();
         store.openNewDraft();

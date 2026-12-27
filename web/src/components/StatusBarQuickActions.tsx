@@ -25,6 +25,7 @@ export function StatusBarQuickActions() {
   const navigate = useNavigate();
   const toggleSidebar = useDesktopLayout((s) => s.toggleSidebar);
   const toggleStatusBar = useDesktopLayout((s) => s.toggleStatusBar);
+  const toggleTerminal = useDesktopLayout((s) => s.toggleTerminal);
   const areas = getSettingsNav();
 
   const handleNewChat = () => {
@@ -70,6 +71,9 @@ export function StatusBarQuickActions() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuItem onSelect={() => toggleSidebar()}>{copy.toggleSidebar}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => toggleTerminal()}>
+            {copy.toggleTerminal}
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => toggleStatusBar()}>
             {copy.toggleStatusBar}
           </DropdownMenuItem>

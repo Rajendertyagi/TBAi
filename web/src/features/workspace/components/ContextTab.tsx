@@ -8,10 +8,13 @@
 import type { ReactNode } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { cn } from "../../../lib/utils";
+import type { LiveActivityState } from "../../chat/state/conversationActivity";
+import { ActivityIndicator } from "./ActivityIndicator";
 
 export function ContextTab({
   active,
   pending = false,
+  activity = null,
   icon,
   label,
   title,
@@ -21,6 +24,8 @@ export function ContextTab({
 }: {
   active: boolean;
   pending?: boolean;
+  /** Live activity aggregated from this context's conversations (never persisted). */
+  activity?: LiveActivityState | null;
   icon: ReactNode;
   label: string;
   title: string;
@@ -52,6 +57,10 @@ export function ContextTab({
         </span>
         <span className="truncate">{label}</span>
       </button>
+      {/* Sibling of the tab button: keeps the tab's accessible name exactly
+          `label` (getByRole("tab", { name: "Alpha" })) while exposing the live
+          state via role="status". */}
+      <ActivityIndicator state={activity} />
       {onClose && (
         <button
           type="button"

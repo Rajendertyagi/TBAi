@@ -21,6 +21,7 @@ import { pruneStaleWindowLayoutRecords } from "../../features/workspace/state/la
 import { chatColumnWidth } from "../../config/chat";
 import { useDesktopLayout } from "../../features/desktop/state/desktopLayout";
 import { RightPanel } from "../../features/right-panel/RightPanel";
+import { TerminalPlaceholder } from "../../features/workspace/components/TerminalPlaceholder";
 import { resolveRightPanelLayout } from "../../features/right-panel/layout";
 import { useViewportWidth } from "../../features/right-panel/useViewportWidth";
 import { useRightPanelShortcut } from "../../features/right-panel/state/useRightPanelShortcut";
@@ -218,7 +219,7 @@ export function AppShell() {
               {/* Page-level context menu is its own chrome component; the shell only
               composes it around the routed content. */}
               <PageContextMenu>
-                <div className="relative flex h-full min-h-0 flex-row">
+                <div className="relative flex min-h-0 flex-1 flex-row">
                   {/* Persistent Dockview layer — mounted once, never unmounted on
                   navigation. It is absolutely positioned at inset-0 so it keeps
                   the parent's full size even while visually hidden; `hidden`
@@ -245,6 +246,7 @@ export function AppShell() {
                   </div>
                 </div>
               </PageContextMenu>
+              <TerminalPlaceholder />
             </main>
             {/* Hoisted workbench: a sibling of <main>, outside Dockview and the
             virtualized transcript, so chat scrolling never remounts it. */}

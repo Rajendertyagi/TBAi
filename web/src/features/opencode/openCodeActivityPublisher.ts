@@ -13,6 +13,7 @@ import { useOptionalV2RuntimeExtras } from "./v2RuntimeExtras";
 export interface OpenCodeActivityInput {
   readonly hasActiveSessionWork: boolean;
   readonly cancellationPending: boolean;
+  readonly waitingForUser: boolean;
   readonly healthDegraded: boolean;
   /** The last server-evidenced execution outcome, or null when none is known. */
   readonly terminalOutcome: V2ExecutionOutcomeRecord | null;
@@ -95,7 +96,11 @@ export function decideOpenCodeActivity(
   latch: OpenCodeActivityLatch,
 ): OpenCodeActivityDecision {
   const health: ConversationHealth = input.healthDegraded ? "degraded" : "ok";
-  const base = { health, engine: "opencode" as const };
+  const base = {
+    health,
+    engine: "opencode" as const,
+    waitingForUser: input.waitingForUser,
+  };
   const terminalKey = openCodeTerminalKey(input.terminalOutcome);
   const terminalExecution = openCodeExecutionFromOutcome(input.terminalOutcome?.outcome ?? "none");
   const hasFreshTerminal =
@@ -141,6 +146,9 @@ function patchMatchesCurrent(
   if (patch.execution !== undefined && patch.execution !== current.execution) return false;
   if (patch.health !== undefined && patch.health !== current.health) return false;
   if (patch.engine !== undefined && patch.engine !== current.engine) return false;
+  if (patch.waitingForUser !== undefined && patch.waitingForUser !== current.waitingForUser) {
+    return false;
+  }
   return true;
 }
 
@@ -159,6 +167,7 @@ export function OpenCodeActivityPublisher({ conversationId }: { conversationId: 
       {
         hasActiveSessionWork: projection.hasActiveSessionWork,
         cancellationPending: projection.pendingLifecycle.cancellationPending,
+        waitingForUser: projection.waitingForUser,
         healthDegraded: projection.health.degraded,
         terminalOutcome: projection.lastOutcome,
       },

@@ -63,6 +63,9 @@ interface DesktopLayoutState {
   searchQuery: string;
   searchOpen: boolean;
   searchFocusRequest: number;
+  /** Transient terminal placeholder visibility (never persisted; real PTY is R8). */
+  terminalVisible: boolean;
+  toggleTerminal: () => void;
   toggleSidebar: () => void;
   toggleStatusBar: () => void;
   setSidebar: (v: boolean) => void;
@@ -126,6 +129,7 @@ function defaultState(): Omit<
   | "setSearchQuery"
   | "setSearchOpen"
   | "requestSearchFocus"
+  | "toggleTerminal"
 > {
   return {
     sidebarVisible: true,
@@ -147,6 +151,7 @@ function defaultState(): Omit<
     searchQuery: "",
     searchOpen: false,
     searchFocusRequest: 0,
+    terminalVisible: false,
   };
 }
 
@@ -336,6 +341,7 @@ export const useDesktopLayout = create<DesktopLayoutState>()(
         set({ searchInput: q, searchQuery: q });
       },
       setSearchOpen: (open) => set({ searchOpen: open }),
+      toggleTerminal: () => set((s) => ({ terminalVisible: !s.terminalVisible })),
       requestSearchFocus: () => set((s) => ({ searchFocusRequest: s.searchFocusRequest + 1 })),
     }),
     {

@@ -270,6 +270,9 @@ function ResumableThreadRuntime(): ReturnType<typeof useChatRuntime> {
   const reconcileRecovery = useCallback(
     async (threadId: string, prompt: string, assumeRun = false) => {
       const generationAtStart = runGenerationRef.current.get(threadId) ?? 0;
+      // Recovery is a fresh observation window: drop any stale live indicator
+      // until the server's authoritative terminal verdict arrives.
+      useConversationActivityStore.getState().clear(threadId);
       const { status } = await resolveStreamRecovery(threadId, prompt, { assumeRun });
       if (!status || status.status === "streaming") return;
       // The server's durable terminal kind is the ONLY authoritative evidence

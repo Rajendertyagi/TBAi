@@ -30,6 +30,7 @@ import {
   shouldAutoApprove,
 } from "@/features/permissions/permissionPolicy";
 import { getAutoPolicy } from "./sessionAutoPolicy";
+import { useConversationActivityStore } from "@/features/chat/state/conversationActivity";
 import { reconcileOpenCodeSessionDirectory } from "./sessionBootstrap";
 import { RetentionSet } from "./sync/retention";
 import { createSessionMessageLoader } from "./sync/sessionMessageLoader";
@@ -682,6 +683,11 @@ export function createV2ThreadController(
    */
   function beginAttempt(): Attempt {
     retireAttempt(currentAttempt);
+    // A reconnect is a fresh observation window: drop the previous attempt's
+    // live activity so indicators clear until the new attempt refreshes them.
+    if (deps?.conversationId) {
+      useConversationActivityStore.getState().clear(deps.conversationId);
+    }
     // The attempt boundary drops the previous attempt's held events. They
     // belong to ITS read: it never committed a snapshot, and this attempt
     // reads its own. Replaying them onto this attempt's snapshot would show

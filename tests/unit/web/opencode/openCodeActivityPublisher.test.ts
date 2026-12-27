@@ -60,6 +60,7 @@ function idleInput(overrides: Partial<OpenCodeActivityInput> = {}): OpenCodeActi
   return {
     hasActiveSessionWork: false,
     cancellationPending: false,
+    waitingForUser: false,
     healthDegraded: false,
     terminalOutcome: noOutcome(),
     ...overrides,
@@ -141,6 +142,33 @@ describe("OpenCode activity projection", () => {
     const decision = decideOpenCodeActivity(idleInput(), INITIAL_OPEN_CODE_ACTIVITY_LATCH);
     expect(decision.patch.execution).toBe("unknown");
     expect(decision.latch.terminalKey).toBeNull();
+  });
+
+  it("publishes waitingForUser from the live permission/form projection", () => {
+    const decision = decideOpenCodeActivity(
+      idleInput({ waitingForUser: true }),
+      INITIAL_OPEN_CODE_ACTIVITY_LATCH,
+    );
+    expect(decision.patch.waitingForUser).toBe(true);
+    const cleared = decideOpenCodeActivity(idleInput(), decision.latch);
+    expect(cleared.patch.waitingForUser).toBe(false);
+  });
+
+  it("re-publishes when waitingForUser flips while execution stays running", () => {
+    // The mounted publisher skips patches that match the current entry; a
+    // permission arriving mid-run changes only waitingForUser, so the equality
+    // check must notice it or the needs-approval indicator never appears.
+    const running = idleInput({ hasActiveSessionWork: true });
+    let latch = applyDecision(running, INITIAL_OPEN_CODE_ACTIVITY_LATCH);
+    expect(execution()).toBe("running");
+    expect(useConversationActivityStore.getState().get(CONVERSATION)?.waitingForUser).toBe(false);
+
+    latch = applyDecision({ ...running, waitingForUser: true }, latch);
+    expect(execution()).toBe("running");
+    expect(useConversationActivityStore.getState().get(CONVERSATION)?.waitingForUser).toBe(true);
+
+    latch = applyDecision(running, latch);
+    expect(useConversationActivityStore.getState().get(CONVERSATION)?.waitingForUser).toBe(false);
   });
 
   it("reports degraded health independently of execution", () => {
