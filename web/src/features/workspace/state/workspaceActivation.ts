@@ -60,7 +60,9 @@ function emitChange(): void {
 /** True for a canonical conversation key that may own a started runtime. */
 function isActivatableKey(tabKey: string): boolean {
   const parsed = parseTabKey(tabKey);
-  return parsed !== null && !(parsed.kind === "chat" && parsed.ref === NEW_DRAFT_TAB_ID);
+  if (!parsed) return false;
+  if (parsed.kind === "draft") return false;
+  return !(parsed.kind === "chat" && parsed.ref === NEW_DRAFT_TAB_ID);
 }
 
 /**

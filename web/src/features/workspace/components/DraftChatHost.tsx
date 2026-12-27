@@ -1,14 +1,11 @@
 /**
- * Draft-aware Direct host for an unsent `chat:new` conversation.
+ * Draft-aware Direct host for an unsent conversation (`draft:<draftId>`).
  *
- * There is one draft host per workspace context, each in its own Dockview
- * layout. Unlike `DirectChatHost` (which deliberately uses
- * `noopThreadIdChange`), this host wires the runtime's thread-id-change
- * callback to the per-context draft ownership: when `adapter.initialize()`
- * produces an id, it is bound to the ORIGINATING context's draft record (never
- * to the currently selected tab, which may be another context by then).
- * Materialization itself stays owned by `adapter.initialize()` (one
- * idempotency key replayed per context draft).
+ * Unlike `DirectChatHost` (which uses `noopThreadIdChange`), this host wires
+ * `onThreadIdChange` to materialize its enclosing Dockview panel in place via
+ * `DraftIdentity.materializePanel()` (`api.updateParameters()`), record context
+ * placement, and resolve the draft in `chatTabs`. The immutable Dockview panel
+ * stays mounted so the live Direct stream is never interrupted.
  */
 import { useCallback, useMemo } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
@@ -16,14 +13,15 @@ import { createRemoteThreadListAdapter } from "../../../adapters/remoteThreadLis
 import { useAppChatRuntime } from "../../../runtime";
 import { ChatWindow } from "../../../components/ChatWindow";
 import { ChatHeader } from "../../chat/components/ChatHeader";
-import { NEW_DRAFT_TAB_ID, useChatTabsStore } from "../../chat/state/chatTabs";
-import { getWelcomeEngineSnapshot } from "../../chat/state/welcomeEngine";
+import { agentKey, chatKey, NEW_DRAFT_TAB_ID, useChatTabsStore } from "../../chat/state/chatTabs";
 import { peekMaterializedEngine } from "../../chat/state/materializeDraft";
-import { useWorkspaceContextKey } from "../state/workspaceContextProvider";
+import { useContextTabsStore } from "../state/contextTabsStore";
+import { CHATS_CONTEXT } from "../state/workspaceContext";
+import { useDraftIdentity, useWorkspaceContextKey } from "../state/workspaceContextProvider";
 import { logger } from "../../../lib/logger";
 import { createDirectAuiConfig, DirectDataUIs, DirectHostProvider } from "./directHost";
 
-/** Mount exactly one of these per context's `chat:new` draft panel. */
+/** Mount inside a draft panel (`draft:<draftId>`). */
 export function DraftChatHost() {
   return (
     <DirectHostProvider>
@@ -33,38 +31,36 @@ export function DraftChatHost() {
 }
 
 function DraftChatInner() {
-  const contextKey = useWorkspaceContextKey();
-  // A context-bound adapter instance: `initialize()` needs the owning context
-  // and it is not a hook, so it is captured here rather than read globally.
+  const draftIdentity = useDraftIdentity();
+  const workspaceContextKey = useWorkspaceContextKey();
+  const contextKey = draftIdentity?.contextKey ?? workspaceContextKey;
+  const draftId = draftIdentity?.draftId ?? null;
+
   const adapter = useMemo(
-    () => createRemoteThreadListAdapter({ draftContext: () => contextKey }),
-    [contextKey],
+    () =>
+      createRemoteThreadListAdapter({
+        draftContext: () => contextKey,
+        draftId: () => draftId,
+      }),
+    [contextKey, draftId],
   );
-  // The callback fires once when the new-thread runtime reports the id
-  // returned by `initialize()`. Binding is scoped to the context that owns
-  // this host; `resolveDraftId` only moves the window selection when that
-  // context is the displayed one and the selection still points at its draft.
+
   const onThreadIdChange = useCallback(
     (id: string | undefined) => {
       if (!id) return;
-      logger.info("app", "runtime.bind", { threadId: id, context: contextKey ?? "chats" });
-      useChatTabsStore
-        .getState()
-        .resolveDraftId(
-          id,
-          peekMaterializedEngine(id) ?? getWelcomeEngineSnapshot().engine,
-          contextKey ?? undefined,
-        );
+      const owner = contextKey ?? CHATS_CONTEXT;
+      const engine = peekMaterializedEngine(id) ?? "direct";
+      logger.info("app", "runtime.bind", { threadId: id, context: owner, draftId });
+      draftIdentity?.materializePanel(engine === "opencode" ? agentKey(id) : chatKey(id), engine);
+      useContextTabsStore.getState().placeChat(id, owner);
+      useChatTabsStore.getState().resolveDraftId(id, engine, owner, draftId ?? undefined);
     },
-    [contextKey],
+    [contextKey, draftId, draftIdentity],
   );
 
-  // `undefined` makes this a new-thread runtime: the first send runs
-  // `adapter.initialize()`, the single materialization owner, which reports the
-  // new id through the callback above. No draft is materialized here directly.
   const runtime = useAppChatRuntime(adapter, undefined, onThreadIdChange);
-  // Same contract as DirectChatHost: the shared config belongs to THIS provider.
   const config = useMemo(() => createDirectAuiConfig(), []);
+
   return (
     <AssistantRuntimeProvider runtime={runtime} config={config}>
       <DirectDataUIs />
@@ -72,7 +68,8 @@ function DraftChatInner() {
         className="flex h-full min-h-0 flex-col"
         data-testid="draft-chat-host"
         data-thread-id={NEW_DRAFT_TAB_ID}
-        data-context={contextKey ?? "chats"}
+        data-draft-id={draftId ?? undefined}
+        data-context={contextKey ?? CHATS_CONTEXT}
         data-is-draft="true"
       >
         <div data-testid="direct-conversation-header" data-conversation-id={NEW_DRAFT_TAB_ID}>

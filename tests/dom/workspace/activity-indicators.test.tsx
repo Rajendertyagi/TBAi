@@ -17,7 +17,6 @@ const { resolveActivityConversationId } = await import(
 const { useConversationActivityStore } = await import(
   "@web/features/chat/state/conversationActivity"
 );
-const { createDraftAlias, DRAFT_PANEL_ID } = await import("@web/features/workspace/draftAlias");
 
 const noop = () => {};
 let container: HTMLDivElement | null = null;
@@ -112,20 +111,19 @@ describe("top Project tab activity", () => {
 });
 
 describe("Dockview chat tab activity resolution", () => {
-  it("resolves a canonical panel id and clears on reconnect", () => {
-    const alias = createDraftAlias();
-    expect(resolveActivityConversationId(alias, "chat:conv-1")).toBe("conv-1");
+  it("resolves canonical chat and agent keys and clears on reconnect", () => {
+    expect(resolveActivityConversationId("chat:conv-1")).toBe("conv-1");
+    expect(resolveActivityConversationId("agent:conv-2")).toBe("conv-2");
     useConversationActivityStore.getState().publish("conv-1", { execution: "running" });
     expect(useConversationActivityStore.getState().get("conv-1")?.execution).toBe("running");
     act(() => useConversationActivityStore.getState().clear("conv-1"));
     expect(useConversationActivityStore.getState().get("conv-1")).toBeUndefined();
   });
 
-  it("resolves chat:new through the draft alias to the materialized conversation", () => {
-    const alias = createDraftAlias();
-    expect(resolveActivityConversationId(alias, DRAFT_PANEL_ID)).toBeNull();
-    alias.bindMaterialized("chat:conv-mat");
-    expect(resolveActivityConversationId(alias, DRAFT_PANEL_ID)).toBe("conv-mat");
+  it("returns null for unsent draft keys and resolves materialized keys", () => {
+    expect(resolveActivityConversationId("draft:d1")).toBeNull();
+    expect(resolveActivityConversationId("chat:new")).toBeNull();
+    expect(resolveActivityConversationId("chat:conv-mat")).toBe("conv-mat");
     useConversationActivityStore.getState().publish("conv-mat", {
       execution: "running",
       waitingForUser: true,

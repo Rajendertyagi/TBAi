@@ -41,8 +41,8 @@ function displayedContextSharedTabs(
 
 /** Stay in the displayed context by selecting (and creating) its draft. */
 function selectDisplayedDraft(): void {
-  useContextTabsStore.getState().ensureDraft(displayedContextKey());
-  useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: chatKey(NEW_DRAFT_TAB_ID) });
+  const draft = useContextTabsStore.getState().ensureDraft(displayedContextKey());
+  useChatTabsStore.setState({ hasLocalDraft: true, localActiveKey: draftKey(draft.draftId) });
 }
 
 /**
@@ -56,8 +56,8 @@ function selectDisplayedDraft(): void {
  */
 export interface Tab {
   key: string;
-  kind: "chat" | "agent";
-  /** threadId (or "new" draft) for chat tabs; conversationId for agent tabs. */
+  kind: "chat" | "agent" | "draft";
+  /** threadId for chat tabs; conversationId for agent tabs; draftId for draft tabs. */
   ref: string;
   /** Local presentation of a real conversation not in shared membership. */
   detached?: boolean;
@@ -85,12 +85,19 @@ export interface ChatTabsState {
   presentChat: (threadId: string) => void;
   /** Presentation-only: select/open locally. Never mutates shared membership. */
   presentAgent: (conversationId: string) => void;
+  /** Presentation-only: select/open a specific draft instance locally. */
+  presentDraft: (draftId: string) => void;
   /** Local selection only. */
   selectLocal: (key: string) => void;
   /** Local draft open/select. */
   openNewDraft: () => void;
   /** Local draft resolution after materialization. No shared mutation. */
-  resolveDraftId: (id: string, engine?: "direct" | "opencode", contextId?: string) => void;
+  resolveDraftId: (
+    id: string,
+    engine?: "direct" | "opencode",
+    contextId?: string,
+    draftId?: string,
+  ) => void;
   /** Re-derive the displayed draft flag after a context switch. */
   syncDisplayedDraft: () => void;
   /** Explicit user close: shared membership removal (CAS) + local behavior. */
@@ -136,11 +143,20 @@ export function agentKey(ref: string): string {
   return `agent:${ref}`;
 }
 
-export function tabKey(kind: "chat" | "agent", ref: string): string {
+export function draftKey(draftId: string): string {
+  return `draft:${draftId}`;
+}
+
+export function isDraftKey(key: string): boolean {
+  return key.startsWith("draft:") && key.length > 6;
+}
+
+export function tabKey(kind: "chat" | "agent" | "draft", ref: string): string {
+  if (kind === "draft") return draftKey(ref);
   return kind === "agent" ? agentKey(ref) : chatKey(ref);
 }
 
-export function parseTabKey(key: string): { kind: "chat" | "agent"; ref: string } | null {
+export function parseTabKey(key: string): { kind: "chat" | "agent" | "draft"; ref: string } | null {
   if (key.startsWith("chat:")) {
     const ref = key.slice(5);
     return ref.length > 0 ? { kind: "chat", ref } : null;
@@ -148,6 +164,10 @@ export function parseTabKey(key: string): { kind: "chat" | "agent"; ref: string 
   if (key.startsWith("agent:")) {
     const ref = key.slice(6);
     return ref.length > 0 ? { kind: "agent", ref } : null;
+  }
+  if (key.startsWith("draft:")) {
+    const ref = key.slice(6);
+    return ref.length > 0 ? { kind: "draft", ref } : null;
   }
   return null;
 }
@@ -171,13 +191,23 @@ export function visibleTabs(
   );
   const tabs: Tab[] = [];
   if (state.hasLocalDraft) {
-    tabs.push({ key: chatKey(NEW_DRAFT_TAB_ID), kind: "chat", ref: NEW_DRAFT_TAB_ID });
+    const draft = useContextTabsStore.getState().draftsByContext[displayedContextKey()];
+    if (draft) {
+      tabs.push({ key: draftKey(draft.draftId), kind: "draft", ref: draft.draftId });
+    } else {
+      tabs.push({ key: chatKey(NEW_DRAFT_TAB_ID), kind: "chat", ref: NEW_DRAFT_TAB_ID });
+    }
   }
   tabs.push(...shared);
   const active = state.localActiveKey;
   if (active) {
     const parsed = parseTabKey(active);
-    if (parsed && parsed.ref !== NEW_DRAFT_TAB_ID && !tabs.some((t) => t.key === active)) {
+    if (
+      parsed &&
+      parsed.kind !== "draft" &&
+      parsed.ref !== NEW_DRAFT_TAB_ID &&
+      !tabs.some((t) => t.key === active)
+    ) {
       tabs.push({ key: active, kind: parsed.kind, ref: parsed.ref, detached: true });
     }
   }
@@ -191,6 +221,7 @@ export function activeTab(state: ChatTabsState): Tab | undefined {
 }
 
 export function urlForTab(tab: Tab): string {
+  if (tab.kind === "draft") return ROUTES.CHAT_NEW;
   if (tab.kind === "agent") return ROUTES.code(tab.ref);
   return ROUTES.chat(tab.ref);
 }
@@ -225,56 +256,64 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
   groupId: DEFAULT_GROUP_ID,
 
   presentChat: (threadId) => {
-    const key = chatKey(threadId);
     if (threadId === NEW_DRAFT_TAB_ID) {
       // The displayed context owns this draft; ensure its identity exists.
-      useContextTabsStore.getState().ensureDraft(displayedContextKey());
+      const draft = useContextTabsStore.getState().ensureDraft(displayedContextKey());
+      set({ localActiveKey: draftKey(draft.draftId), hasLocalDraft: true });
+      return;
     }
-    set(() => {
-      const next: Partial<ChatTabsState> = { localActiveKey: key };
-      if (threadId === NEW_DRAFT_TAB_ID) next.hasLocalDraft = true;
-      return next;
-    });
+    set({ localActiveKey: chatKey(threadId) });
   },
 
   presentAgent: (conversationId) => {
     set({ localActiveKey: agentKey(conversationId) });
   },
 
+  presentDraft: (draftId) => {
+    set({ localActiveKey: draftKey(draftId), hasLocalDraft: true });
+  },
+
   selectLocal: (key) => set({ localActiveKey: key }),
 
   openNewDraft: () => {
-    useContextTabsStore.getState().ensureDraft(displayedContextKey());
-    set({ hasLocalDraft: true, localActiveKey: chatKey(NEW_DRAFT_TAB_ID) });
+    const draft = useContextTabsStore.getState().ensureDraft(displayedContextKey());
+    set({ hasLocalDraft: true, localActiveKey: draftKey(draft.draftId) });
   },
 
-  resolveDraftId: (id, engine, contextId) => {
+  resolveDraftId: (id, engine, contextId, draftId) => {
     const key = engine === "opencode" ? agentKey(id) : chatKey(id);
     const owner = contextId ?? displayedContextKey();
-    const record = useContextTabsStore.getState().draftsByContext[owner];
     const origin = peekDraftOrigin(id);
+    const record = useContextTabsStore.getState().draftsByContext[owner];
+    const originDraftId = draftId ?? origin?.draftId ?? record?.draftId;
     // A delayed completion belongs to the draft INSTANCE that sent it. If the
     // user replaced that draft (same project context, new draft id/key), the
-    // response must touch neither the record nor the window selection.
-    const isOrigin =
-      !origin ||
-      (record !== undefined &&
-        record.draftId === origin.draftId &&
-        record.clientRequestId === origin.clientRequestId);
-    if (!isOrigin) return;
-    if (engine === "opencode") {
-      // The OpenCode handoff owns the conversation now: the Direct draft panel
-      // and its runtime are finished.
-      useContextTabsStore.getState().discardDraft(owner);
+    // response must touch neither the newer draft record nor window selection.
+    const isCurrentDraft =
+      originDraftId !== undefined
+        ? record?.draftId === originDraftId
+        : !origin ||
+          (record !== undefined &&
+            record.draftId === origin.draftId &&
+            record.clientRequestId === origin.clientRequestId);
+    if (isCurrentDraft) {
+      // The panel has materialized in place via updateParameters(): discard the
+      // unsent draft slot so `+ New Chat` opens a fresh draft panel.
+      useContextTabsStore.getState().discardDraft(owner, originDraftId);
     }
     const displayed = displayedContextKey();
+    const originKey = originDraftId ? draftKey(originDraftId) : null;
     set((s) => ({
-      // Only the displayed context's flag describes what the legacy strip shows.
-      hasLocalDraft: owner === displayed ? false : s.hasLocalDraft,
-      // Bind to the ORIGINATING draft: a materialization in a parked context
-      // never moves the displayed window's selection.
+      hasLocalDraft:
+        owner === displayed
+          ? Boolean(useContextTabsStore.getState().draftsByContext[owner])
+          : s.hasLocalDraft,
+      // Bind to the ORIGINATING draft: a materialization in a parked context or
+      // after the user moved to another tab never steals the window selection.
       localActiveKey:
-        owner === displayed && s.localActiveKey === chatKey(NEW_DRAFT_TAB_ID)
+        owner === displayed &&
+        ((originKey !== null && s.localActiveKey === originKey) ||
+          (isCurrentDraft && s.localActiveKey === chatKey(NEW_DRAFT_TAB_ID)))
           ? key
           : s.localActiveKey,
     }));
@@ -283,7 +322,7 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
   syncDisplayedDraft: () => {
     const context = displayedContextKey();
     const draft = useContextTabsStore.getState().draftsByContext[context];
-    set({ hasLocalDraft: Boolean(draft && draft.materializedKey === null) });
+    set({ hasLocalDraft: Boolean(draft) });
   },
 
   requestSharedClose: async (conversationId) => {
@@ -558,10 +597,14 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
 
   closeLocal: (key) => {
     const parsed = parseTabKey(key);
-    const closingDraft = key === chatKey(NEW_DRAFT_TAB_ID);
+    const closingDraft = isDraftKey(key) || key === chatKey(NEW_DRAFT_TAB_ID);
     if (closingDraft) {
       // Closing the unsent draft is explicit: its identity goes with it.
-      useContextTabsStore.getState().discardDraft(displayedContextKey());
+      if (parsed?.kind === "draft") {
+        useContextTabsStore.getState().discardDraftById(parsed.ref);
+      } else {
+        useContextTabsStore.getState().discardDraft(displayedContextKey());
+      }
     }
     const wasActive = get().localActiveKey === key;
     const shared = displayedContextSharedTabs(
@@ -571,7 +614,9 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
     // Decide the fallback OUTSIDE the updater: creating the draft is a store
     // action, not state computation.
     const stayOnDraft = wasActive && !shared[0] && !closingDraft;
-    if (stayOnDraft) useContextTabsStore.getState().ensureDraft(displayedContextKey());
+    const nextDraft = stayOnDraft
+      ? useContextTabsStore.getState().ensureDraft(displayedContextKey())
+      : null;
     const fallback: Partial<ChatTabsState> | null = !wasActive
       ? null
       : shared[0]
@@ -581,18 +626,22 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
           : null;
     set((s) => {
       const next: Partial<ChatTabsState> = {};
-      if (closingDraft) next.hasLocalDraft = false;
-      if (parsed && parsed.ref !== NEW_DRAFT_TAB_ID) {
+      if (closingDraft) {
+        next.hasLocalDraft = Boolean(
+          useContextTabsStore.getState().draftsByContext[displayedContextKey()],
+        );
+      }
+      if (parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID) {
         const detached = { ...s.detachedRefs };
         delete detached[parsed.ref];
         next.detachedRefs = detached;
       }
       if (fallback) Object.assign(next, fallback);
-      if (stayOnDraft) {
+      if (nextDraft) {
         // No chat left in the displayed context: stay there on its draft, in
         // the same update (the draft record was ensured above).
         next.hasLocalDraft = true;
-        next.localActiveKey = chatKey(NEW_DRAFT_TAB_ID);
+        next.localActiveKey = draftKey(nextDraft.draftId);
       }
       return next;
     });
@@ -601,7 +650,7 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
   openChat: (threadId) => get().presentChat(threadId),
   openAgent: (conversationId) => get().presentAgent(conversationId),
   close: (key) => {
-    if (key === chatKey(NEW_DRAFT_TAB_ID)) {
+    if (isDraftKey(key) || key === chatKey(NEW_DRAFT_TAB_ID)) {
       get().closeLocal(key);
       return;
     }

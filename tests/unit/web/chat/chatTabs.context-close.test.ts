@@ -80,14 +80,16 @@ describe("closing a chat stays in the displayed context", () => {
     await useChatTabsStore.getState().requestSharedClose("a");
 
     // Beta's chat is still in shared membership, but it is not in Alpha.
-    expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("new"));
-    expect(useContextTabsStore.getState().draftsByContext["project:alpha"]).toBeDefined();
+    const alphaDraft = useContextTabsStore.getState().draftsByContext["project:alpha"];
+    expect(alphaDraft).toBeDefined();
+    expect(useChatTabsStore.getState().localActiveKey).toBe(`draft:${alphaDraft!.draftId}`);
   });
 
   it("closeLocal never jumps to another project's chat", () => {
     useChatTabsStore.getState().closeLocal(chatKey("a"));
-    expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("new"));
-    expect(useContextTabsStore.getState().draftsByContext["project:alpha"]).toBeDefined();
+    const alphaDraft = useContextTabsStore.getState().draftsByContext["project:alpha"];
+    expect(alphaDraft).toBeDefined();
+    expect(useChatTabsStore.getState().localActiveKey).toBe(`draft:${alphaDraft!.draftId}`);
   });
 
   it("never selects an unknown-placement neighbour (fail-closed, same predicate as shortcuts)", async () => {
@@ -109,8 +111,9 @@ describe("closing a chat stays in the displayed context", () => {
 
     await useChatTabsStore.getState().requestSharedClose("a");
 
-    expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("new"));
-    expect(useContextTabsStore.getState().draftsByContext["project:alpha"]).toBeDefined();
+    const alphaDraft = useContextTabsStore.getState().draftsByContext["project:alpha"];
+    expect(alphaDraft).toBeDefined();
+    expect(useChatTabsStore.getState().localActiveKey).toBe(`draft:${alphaDraft!.draftId}`);
   });
 
   it("an async close never overrides a newer user selection", async () => {

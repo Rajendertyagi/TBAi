@@ -91,10 +91,12 @@ describe("localActiveKey -> Dockview focus + URL (plan §6 tests 10, 15)", () =>
     expect(path()).toBe("/code/agent-7");
   });
 
-  it("focuses the single draft panel for chat:new", () => {
+  it("focuses the draft panel by its unique draft:<id> key", () => {
     mount("/chat/new");
     act(() => useChatTabsStore.getState().openNewDraft());
-    expect(focusCalls).toEqual(["chat:new"]);
+    const activeKey = useChatTabsStore.getState().localActiveKey;
+    expect(activeKey?.startsWith("draft:")).toBe(true);
+    expect(focusCalls).toEqual([activeKey!]);
     expect(path()).toBe("/chat/new");
   });
 

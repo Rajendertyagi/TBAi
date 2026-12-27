@@ -14,7 +14,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../../helpers/repo-root";
 
-// Prevent network probes during draft-only tests. Mock both alias and relative-resolved paths.
 mock.module("@web/app/adapter.ts", () => ({
   threadListAdapter: {
     fetch: async () => {
@@ -32,57 +31,50 @@ mock.module(pathToFileURL(path.join(REPO_ROOT, "web/src/app/adapter.ts")).href, 
 
 const { MemoryRouter, Route, Routes, useLocation, useNavigate } = await import("react-router");
 const { useConversationTab } = await import("@web/features/chat/state/useConversationTab.ts");
-const { useWelcomeEngineStore } = await import("@web/features/chat/state/welcomeEngine.ts");
 const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts");
 const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
-const { resetContextTabsForTests, useContextTabsStore } = await import(
+const { DEFAULT_DRAFT_PICK, resetContextTabsForTests, useContextTabsStore } = await import(
   "@web/features/workspace/state/contextTabsStore.ts"
 );
 const { CHATS_CONTEXT } = await import("@web/features/workspace/state/workspaceContext.ts");
 
 function resetStores() {
   resetContextTabsForTests();
-  useWelcomeEngineStore.setState({
-    engine: "direct",
-    agent: "",
-    model: "",
-    variant: "",
-    autoApprove: false,
-  });
   useChatTabsStore.setState({
-    tabs: [],
-    activeKey: null,
+    localActiveKey: undefined,
+    hasLocalDraft: false,
+    detachedRefs: {},
+    membershipFailures: {},
+    suppressedDelayedAdds: {},
     groupId: "main",
-    detachedRefs: new Set<string>(),
-  } as any);
+  });
   usePreferencesStore.setState({ snapshot: null } as any);
 }
 
 /** Record a validation-fallback OpenCode pick on a context's draft (as the hook does). */
-function seedFallbackIntent(contextId: string): void {
+function seedFallbackIntent(contextId: string, autoApprove = false): void {
   const contexts = useContextTabsStore.getState();
-  contexts.ensureDraft(contextId);
-  contexts.setDraftPick(contextId, {
+  const draft = contexts.ensureDraft(contextId);
+  contexts.patchDraftPick(draft.draftId, {
+    ...DEFAULT_DRAFT_PICK,
     engine: "opencode",
-    agent: "",
-    model: "",
-    variant: "",
-    autoApprove: useWelcomeEngineStore.getState().autoApprove,
+    autoApprove,
   });
 }
 
 function DraftProbe() {
   useConversationTab(undefined, "chat");
   const location = useLocation();
-  const welcome = useWelcomeEngineStore();
+  const displayed = useContextTabsStore((s) => s.activeContextId ?? CHATS_CONTEXT);
+  const pick = useContextTabsStore((s) => s.draftsByContext[displayed]?.pick ?? DEFAULT_DRAFT_PICK);
   return (
     <div
       data-testid="probe"
-      data-engine={welcome.engine}
-      data-agent={welcome.agent}
-      data-model={welcome.model}
-      data-variant={welcome.variant}
-      data-auto={String(welcome.autoApprove)}
+      data-engine={pick.engine}
+      data-agent={pick.agent}
+      data-model={pick.model}
+      data-variant={pick.variant}
+      data-auto={String(pick.autoApprove)}
       data-path={location.pathname}
     />
   );
@@ -117,9 +109,8 @@ describe("useConversationTab draft fallback intent (record-owned)", () => {
     resetStores();
   });
 
-  it("restores the originating context draft's OpenCode pick and preserves autoApprove", async () => {
-    useWelcomeEngineStore.setState({ autoApprove: true });
-    seedFallbackIntent(CHATS_CONTEXT);
+  it("preserves the originating context draft's OpenCode pick and autoApprove", async () => {
+    seedFallbackIntent(CHATS_CONTEXT, true);
     const { container, unmount } = mount(["/chat/new"]);
     await act(async () => {});
     const probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
@@ -131,14 +122,7 @@ describe("useConversationTab draft fallback intent (record-owned)", () => {
     unmount();
   });
 
-  it("initializes a genuinely fresh draft with Direct defaults and preserves autoApprove", async () => {
-    useWelcomeEngineStore.setState({
-      engine: "opencode",
-      agent: "a",
-      model: "m",
-      variant: "v",
-      autoApprove: true,
-    });
+  it("initializes a genuinely fresh draft with Direct defaults", async () => {
     const { container, unmount } = mount(["/chat/new"]);
     await act(async () => {});
     const probe = container.querySelector('[data-testid="probe"]') as HTMLElement;
@@ -146,14 +130,12 @@ describe("useConversationTab draft fallback intent (record-owned)", () => {
     expect(probe.dataset.agent).toBe("");
     expect(probe.dataset.model).toBe("");
     expect(probe.dataset.variant).toBe("");
-    expect(probe.dataset.auto).toBe("true");
+    expect(probe.dataset.auto).toBe("false");
     unmount();
   });
 
   it("never leaks one context's fallback intent into another context's draft", async () => {
-    // Intent recorded for Alpha's draft...
     seedFallbackIntent("project:alpha");
-    // ...but the displayed context is Chats: its draft must start Direct.
     useContextTabsStore.setState({ activeContextId: null });
     const { container, unmount } = mount(["/chat/new"]);
     await act(async () => {});
@@ -161,7 +143,6 @@ describe("useConversationTab draft fallback intent (record-owned)", () => {
     expect(probe.dataset.engine).toBe("direct");
     unmount();
 
-    // Switching the displayed context to Alpha restores Alpha's own intent.
     useContextTabsStore.setState({ activeContextId: "project:alpha" });
     const again = mount(["/chat/new"]);
     await act(async () => {});

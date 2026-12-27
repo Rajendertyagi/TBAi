@@ -66,8 +66,10 @@ export interface ContextTabsState {
   ensureDraft: (contextId: string) => ContextDraft;
   /** Record the engine chosen for the context's current draft. */
   setDraftEngine: (contextId: string, engine: "direct" | "opencode") => void;
-  /** Record the full picker state (engine/model/agent/variant/autoApprove). */
+  /** Record the full generation config for a draft (context or specific draftId). */
   setDraftPick: (contextId: string, pick: ContextDraftPick) => void;
+  /** Patch one draft's generation config by draftId without touching shared stores. */
+  patchDraftPick: (draftId: string, patch: Partial<ContextDraftPick>) => void;
   /** Bind a materialized conversation to the context's draft only when that record is still the originating draft. */
   bindDraftIfCurrent: (input: {
     contextId: string;
@@ -78,15 +80,11 @@ export interface ContextTabsState {
   }) => boolean;
   /** Replace the context's draft with a fresh identity (new draft after a send). */
   resetDraft: (contextId: string) => ContextDraft;
-  /** Drop the context's draft entirely (explicit close of an unsent draft). */
-  discardDraft: (contextId: string) => void;
-  /**
-   * Drop every draft whose materialized conversation was closed.
-   *
-   * A materialized draft panel keeps hosting the conversation through its
-   * alias; if the conversation is closed from anywhere else (shared close,
-   * another window), the draft record and its host must go too.
-   */
+  /** Drop a context's draft (or only if it matches `draftId`). */
+  discardDraft: (contextId: string, draftId?: string) => void;
+  /** Drop a draft by its unique draftId regardless of displayed context. */
+  discardDraftById: (draftId: string) => void;
+  /** Drop any draft record whose materialized conversation was closed. */
   discardDraftsForConversations: (conversationIds: readonly string[]) => void;
 }
 
@@ -98,13 +96,25 @@ function newId(): string {
   }
 }
 
+/** Default per-draft generation config (zero shared-store coupling). */
+export const DEFAULT_DRAFT_PICK: ContextDraftPick = {
+  engine: "direct",
+  providerId: null,
+  modelId: null,
+  reasoningLevel: null,
+  agent: "",
+  model: "",
+  variant: "",
+  autoApprove: false,
+};
+
 function freshDraft(): ContextDraft {
   return {
     draftId: newId(),
     clientRequestId: newId(),
     engine: null,
     materializedKey: null,
-    pick: null,
+    pick: { ...DEFAULT_DRAFT_PICK },
   };
 }
 
@@ -234,7 +244,22 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     set((state) => ({
       draftsByContext: {
         ...state.draftsByContext,
-        [contextId]: { ...state.draftsByContext[contextId]!, pick },
+        [contextId]: { ...state.draftsByContext[contextId]!, engine: pick.engine, pick },
+      },
+    }));
+    persistContextTabsRecord(get());
+  },
+
+  patchDraftPick: (draftId, patch) => {
+    const entry = Object.entries(get().draftsByContext).find(([, d]) => d.draftId === draftId);
+    if (!entry) return;
+    const [contextId, draft] = entry;
+    const base = draft.pick ?? DEFAULT_DRAFT_PICK;
+    const nextPick: ContextDraftPick = { ...base, ...patch };
+    set((state) => ({
+      draftsByContext: {
+        ...state.draftsByContext,
+        [contextId]: { ...draft, engine: nextPick.engine, pick: nextPick },
       },
     }));
     persistContextTabsRecord(get());
@@ -264,14 +289,22 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     return draft;
   },
 
-  discardDraft: (contextId) => {
-    if (!(contextId in get().draftsByContext)) return;
+  discardDraft: (contextId, draftId) => {
+    const existing = get().draftsByContext[contextId];
+    if (!existing) return;
+    if (draftId && existing.draftId !== draftId) return;
     set((state) => {
       const next = { ...state.draftsByContext };
       delete next[contextId];
       return { draftsByContext: next };
     });
     persistContextTabsRecord(get());
+  },
+
+  discardDraftById: (draftId) => {
+    const entry = Object.entries(get().draftsByContext).find(([, d]) => d.draftId === draftId);
+    if (!entry) return;
+    get().discardDraft(entry[0], draftId);
   },
 
   discardDraftsForConversations: (conversationIds) => {
@@ -294,6 +327,17 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
 /** Read a context's draft without subscribing (non-React callers). */
 export function peekContextDraft(contextId: string): ContextDraft | undefined {
   return useContextTabsStore.getState().draftsByContext[contextId];
+}
+
+/** Find a draft record and its owning context by unique draftId. */
+export function findDraftById(
+  draftsByContext: Readonly<Record<string, ContextDraft>>,
+  draftId: string,
+): { contextId: string; draft: ContextDraft } | null {
+  for (const [contextId, draft] of Object.entries(draftsByContext)) {
+    if (draft.draftId === draftId) return { contextId, draft };
+  }
+  return null;
 }
 
 /** Displayed context id: `activeContextId`, with null meaning `Chats`. */

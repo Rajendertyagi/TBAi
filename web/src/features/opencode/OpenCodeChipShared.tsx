@@ -11,6 +11,8 @@ import { useOpenCodeCapabilities } from "./useOpenCodeCapabilities";
 import { updateConversationConfig } from "./useOpenCodeConversationConfig";
 import { useOpenCodeRuntimeContext } from "./opencodeRuntimeContext";
 import { useWelcomeEngineStore } from "../chat/state/welcomeEngine";
+import { useDraftIdentity } from "../workspace/state/workspaceContextProvider";
+import { findDraftById, useContextTabsStore } from "../workspace/state/contextTabsStore";
 import { useOptionalV2RuntimeExtras } from "./v2RuntimeExtras";
 import { mergeOpenCodeSelectionState, type OpenCodeSelectionPatch } from "./opencodeSelection";
 import { findChipModelInfo, resolveChipModelSource } from "./chipModelSource";
@@ -30,10 +32,16 @@ export function useOpenCodeChipState(conversationId: string) {
   // stays fresh for all three chips.
   const config = useOpenCodeRuntimeContext()?.config ?? null;
   const nativeExtras = useOptionalV2RuntimeExtras();
-  // Draft (no bound conversation yet): picks live in the welcome-engine store
-  // and seed native session creation. Bound threads persist to the conversation
-  // record instead.
+  // Draft (no bound conversation yet): inside a draft panel, picks live on that
+  // draft's own record in `contextTabsStore`; outside one, fall back to the
+  // welcome-engine store. Bound threads persist to the conversation record.
   const draft = !conversationId;
+  const draftIdentity = useDraftIdentity();
+  const draftPick = useContextTabsStore((s) =>
+    draft && draftIdentity
+      ? findDraftById(s.draftsByContext, draftIdentity.draftId)?.draft.pick
+      : undefined,
+  );
   const welcomeAgent = useWelcomeEngineStore((s) => s.agent);
   const welcomeModel = useWelcomeEngineStore((s) => s.model);
   const welcomeVariant = useWelcomeEngineStore((s) => s.variant);
@@ -42,7 +50,11 @@ export function useOpenCodeChipState(conversationId: string) {
   const setVariant = useWelcomeEngineStore((s) => s.setVariant);
   const [open, setOpen] = useState(false);
 
-  const currentAgent = draft ? welcomeAgent : (config?.opencodeAgent ?? "");
+  const effectiveDraftAgent = draftIdentity ? (draftPick?.agent ?? "") : welcomeAgent;
+  const effectiveDraftModel = draftIdentity ? (draftPick?.model ?? "") : welcomeModel;
+  const effectiveDraftVariant = draftIdentity ? (draftPick?.variant ?? "") : welcomeVariant;
+
+  const currentAgent = draft ? effectiveDraftAgent : (config?.opencodeAgent ?? "");
   // Display source, and the whole point of `chipModelSource`: a stored choice
   // wins, but with no stored choice the chip must show what the session is
   // ACTUALLY bound to. A session bound via the server default never wrote the
@@ -57,9 +69,9 @@ export function useOpenCodeChipState(conversationId: string) {
     draft,
     storedModel: config?.opencodeModel,
     nativeModel: nativeExtras?.model,
-    draftModel: welcomeModel,
+    draftModel: effectiveDraftModel,
   });
-  const currentVariant = draft ? welcomeVariant : (config?.opencodeVariant ?? "");
+  const currentVariant = draft ? effectiveDraftVariant : (config?.opencodeVariant ?? "");
 
   // The catalogue entry for whatever is displayed, resolved through the same
   // lookup the picker uses. `null` for an id this install does not carry, so
@@ -68,6 +80,14 @@ export function useOpenCodeChipState(conversationId: string) {
 
   const persist = async (patch: Record<string, string | null>) => {
     if (draft) {
+      if (draftIdentity) {
+        useContextTabsStore.getState().patchDraftPick(draftIdentity.draftId, {
+          ...("opencodeAgent" in patch ? { agent: patch.opencodeAgent ?? "" } : {}),
+          ...("opencodeModel" in patch ? { model: patch.opencodeModel ?? "" } : {}),
+          ...("opencodeVariant" in patch ? { variant: patch.opencodeVariant ?? "" } : {}),
+        });
+        return;
+      }
       if ("opencodeAgent" in patch) setAgent(patch.opencodeAgent ?? "");
       if ("opencodeModel" in patch) setModel(patch.opencodeModel ?? "");
       if ("opencodeVariant" in patch) setVariant(patch.opencodeVariant ?? "");

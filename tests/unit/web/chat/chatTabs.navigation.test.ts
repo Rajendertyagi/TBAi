@@ -7,7 +7,6 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { usePreferencesStore } from "@web/features/preferences/state/preferencesStore";
 import {
-  NEW_DRAFT_TAB_ID,
   activeTab,
   agentKey,
   chatKey,
@@ -173,7 +172,7 @@ describe("local presentation is deterministic", () => {
     store().openNewDraft();
     const tabs = visibleTabs(store());
     expect(tabs.some((t) => t.ref === "a")).toBe(true);
-    expect(tabs.some((t) => t.ref === NEW_DRAFT_TAB_ID)).toBe(true);
+    expect(tabs.some((t) => t.kind === "draft")).toBe(true);
   });
 
   it("a valid non-member active conversation appears as detached local presentation", () => {

@@ -261,14 +261,16 @@ export function reconcileLayout(
 ): SerializedDockview | null {
   const allowed = new Set(desiredPanelKeys(allowedTabKeys));
   const panels: SerializedDockview["panels"] = {};
+  const survivingIds = new Set<string>();
   for (const [id, panel] of Object.entries(layout.panels)) {
     const params = parsePanelParams(panel.params);
-    if (!allowed.has(id) || !params || params.tabKey !== id) continue;
+    if (!params || !allowed.has(params.tabKey)) continue;
     panels[id] = panel;
+    survivingIds.add(id);
   }
-  if (Object.keys(panels).length === 0) return null;
+  if (survivingIds.size === 0) return null;
 
-  const root = pruneNode(layout.grid.root, allowed);
+  const root = pruneNode(layout.grid.root, survivingIds);
   if (!root) return null;
 
   const groupIds = new Set<string>();

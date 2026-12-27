@@ -15,10 +15,14 @@ import { composerConfig } from "../config/composer";
 import { genUiGuidanceFor, useGenUiToggleStore } from "../features/chat/state/genUiToggle";
 import { genUiControlsVisible } from "./composerGenUiGate";
 import { logger } from "../lib/logger";
-import { useSettingsStore } from "@/features/providers/state/providersStore";
 import { useWelcomeEngineStore } from "../features/chat/state/welcomeEngine";
-import { useChatTabsStore } from "../features/chat/state/chatTabs";
-import { useWorkspaceContextKey } from "../features/workspace/state/workspaceContextProvider";
+import { agentKey, useChatTabsStore } from "../features/chat/state/chatTabs";
+import {
+  useDraftIdentity,
+  useWorkspaceContextKey,
+} from "../features/workspace/state/workspaceContextProvider";
+import { findDraftById, useContextTabsStore } from "../features/workspace/state/contextTabsStore";
+import { CHATS_CONTEXT } from "../features/workspace/state/workspaceContext";
 import { captureDraftSnapshot, materializeDraft } from "../features/chat/state/materializeDraft";
 import { setPendingFirstMessage } from "../features/chat/state/pendingFirstMessage";
 import { useStreamRecoveryStore } from "../features/chat/state/streamRecovery";
@@ -248,10 +252,16 @@ function Composer({
     if (!threadKey || !draftRestored.current) return;
     writeComposerDraft(threadKey, composerText);
   }, [threadKey, composerText]);
-  // Draft engine for the welcome surface. Bound threads never set
-  // isWelcomeDraft, so showOpenCodeDraft is true only on the new-chat draft
-  // with the OpenCode engine — never inferred, always explicit.
-  const draftEngine = useWelcomeEngineStore((s) => s.engine);
+  // Draft engine for the welcome surface: reads this draft's own pick when
+  // inside a draft panel, falling back to the legacy welcome store outside one.
+  const draftIdentity = useDraftIdentity();
+  const scopedDraftEngine = useContextTabsStore((s) =>
+    draftIdentity
+      ? (findDraftById(s.draftsByContext, draftIdentity.draftId)?.draft.pick?.engine ?? "direct")
+      : null,
+  );
+  const welcomeEngine = useWelcomeEngineStore((s) => s.engine);
+  const draftEngine = scopedDraftEngine ?? welcomeEngine;
   const showOpenCodeDraft = isWelcomeDraft && draftEngine === "opencode";
 
   // ── Slash commands + compact (OpenCode surface only) ─────────────────────
@@ -422,7 +432,8 @@ function Composer({
   const workspaceContextKey = useWorkspaceContextKey();
   const sendOpenCodeDraft = async () => {
     if (codeSending || !composerText.trim()) return;
-    const snapshot = captureDraftSnapshot(workspaceContextKey ?? undefined);
+    const owner = draftIdentity?.contextKey ?? workspaceContextKey ?? CHATS_CONTEXT;
+    const snapshot = captureDraftSnapshot(owner, draftIdentity?.draftId);
     if (snapshot.engine !== "opencode") {
       // Engine flipped between render and click: fall back to the library
       // Direct send rather than dropping the user's click.
@@ -434,16 +445,15 @@ function Composer({
     try {
       const created = await materializeDraft(snapshot);
       setPendingFirstMessage(created.id, composerText);
-      // The one-shot pick was consumed by this handoff (carried into the row
-      // by materialize): revert so it cannot leak into a later Direct draft.
-      useSettingsStore.getState().revertChatTarget();
       clearComposerDraft(threadKey);
+      // Materialize the immutable Dockview panel in place (preserving group and
+      // split geometry) and place the conversation in its owning context.
+      draftIdentity?.materializePanel(agentKey(created.id), "opencode");
+      useContextTabsStore.getState().placeChat(created.id, owner);
       useChatTabsStore
         .getState()
-        .resolveDraftId(created.id, snapshot.engine, workspaceContextKey ?? undefined);
+        .resolveDraftId(created.id, snapshot.engine, owner, draftIdentity?.draftId);
       // Separate shared-membership operation after pending handoff is staged.
-      // Non-awaited, failure-isolated: never blocks/clears/duplicates/resends
-      // the first prompt and never reported as creation/send failure.
       useChatTabsStore.getState().requestDelayedSharedOpen(created.id, "agent");
     } catch (err) {
       setCodeSendError(err instanceof Error ? err.message : String(err));

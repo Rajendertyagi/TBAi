@@ -99,9 +99,13 @@ function stubPost(
 
 describe("materializeDraft — Direct snapshot reaches the first request (case 13 direct)", () => {
   it("carries one-shot provider/model/reasoning + clientRequestId into POST /api/conversations", async () => {
-    useWelcomeEngineStore.setState({ engine: "direct" });
-    useSettingsStore.getState().selectChatTarget("prov-draft", "model-draft");
-    useSettingsStore.getState().setSelectedReasoningLevel("high");
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
+      engine: "direct",
+      providerId: "prov-draft",
+      modelId: "model-draft",
+      reasoningLevel: "high",
+    });
     const { bodies, urls } = stubPost(() => okConversation("c-direct-p4"));
 
     const snapshot = captureDraftSnapshot();
@@ -125,7 +129,8 @@ describe("materializeDraft — Direct snapshot reaches the first request (case 1
 
 describe("materializeDraft — OpenCode snapshot reaches the first request (case 13 opencode)", () => {
   it("carries agent/model/variant/autoApprove + clientRequestId, Direct picks stay null", async () => {
-    useWelcomeEngineStore.setState({
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
       engine: "opencode",
       agent: "coder",
       model: "openai/gpt-4o",
@@ -225,8 +230,13 @@ describe("materializeDraft — exactly-once key discipline (cases 5 + 11)", () =
 
   it("a failed project create preserves scope AND key - no silent standalone fallback", async () => {
     const contextId = projectContext("gone");
-    useSettingsStore.getState().selectChatTarget("prov-retry", "model-retry");
-    useSettingsStore.getState().setSelectedReasoningLevel("low");
+    const draft = useContextTabsStore.getState().ensureDraft(contextId);
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
+      engine: "direct",
+      providerId: "prov-retry",
+      modelId: "model-retry",
+      reasoningLevel: "low",
+    });
     const { bodies } = stubPost(() => failure(400, "Project folder is not available"));
 
     const snapshot = captureDraftSnapshot(contextId);
@@ -256,7 +266,8 @@ describe("materializeDraft — exactly-once key discipline (cases 5 + 11)", () =
 
 describe("materializeDraft — take-once engine record (case 15 owner half)", () => {
   it("records the materialized engine once; second take returns null", async () => {
-    useWelcomeEngineStore.setState({
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
       engine: "opencode",
       agent: "coder",
       model: "m",
@@ -276,7 +287,8 @@ describe("materializeDraft — take-once engine record (case 15 owner half)", ()
 
 describe("materializeDraft — peek is non-destructive (case B)", () => {
   it("double peek returns the same value; take-after-peek still takes", async () => {
-    useWelcomeEngineStore.setState({
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
       engine: "opencode",
       agent: "coder",
       model: "m",

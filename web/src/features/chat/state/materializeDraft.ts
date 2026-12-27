@@ -1,9 +1,11 @@
-import { getWelcomeEngineSnapshot } from "./welcomeEngine";
-import { useSettingsStore } from "@/features/providers/state/providersStore";
 import { logger } from "../../../lib/logger";
 import { apiFetch } from "../../../lib/platform";
 import { CHATS_CONTEXT, scopeForContext } from "../../workspace/state/workspaceContext";
-import { peekContextDraft, useContextTabsStore } from "../../workspace/state/contextTabsStore";
+import {
+  findDraftById,
+  peekContextDraft,
+  useContextTabsStore,
+} from "../../workspace/state/contextTabsStore";
 
 /**
  * Single owner of draft materialization (Phase 4, R2e per-context).
@@ -124,52 +126,39 @@ function recordDraftOrigin(conversationId: string, origin: DraftOrigin): void {
 }
 
 /**
- * One immutable read of everything a draft send needs. Direct picks come
- * from the one-shot picker state; OpenCode picks from the welcome-engine
- * store. Absent stays absent (server concretizes nothing — Phase 2).
- *
- * The workspace scope is the OWNING context's, not the welcome store's: the
- * draft belongs to the context it was opened in.
+ * One immutable read of everything a draft send needs. Every Direct and
+ * OpenCode generation setting comes exclusively from the owning draft record's
+ * `pick`, so concurrent drafts in different projects never share or leak
+ * model/provider/reasoning/agent state.
  */
-export function captureDraftSnapshot(contextId: string = CHATS_CONTEXT): DraftSnapshot {
-  let draft: {
-    engine?: string;
-    agent?: string | null;
-    model?: string | null;
-    variant?: string | null;
-    autoApprove?: unknown;
-  } = {};
-  try {
-    draft = getWelcomeEngineSnapshot();
-  } catch {
-    /* welcome stores unavailable — fall back to a disposable direct chat */
-  }
-  const pick = useSettingsStore.getState();
-  // The owning context's recorded pick is authoritative for the engine: the
-  // shared picker store can be reset by a route change, the draft record cannot.
-  const identity = draftFor(contextId);
-  const engine = identity.pick?.engine ?? (draft.engine === "opencode" ? "opencode" : "direct");
+export function captureDraftSnapshot(
+  contextId: string = CHATS_CONTEXT,
+  draftId?: string,
+): DraftSnapshot {
+  const state = useContextTabsStore.getState();
+  const identity =
+    (draftId ? findDraftById(state.draftsByContext, draftId)?.draft : undefined) ??
+    draftFor(contextId);
+  const pick = identity.pick;
+  const engine = pick?.engine === "opencode" ? "opencode" : "direct";
   const scope = draftScopeFor(contextId);
   const snapshot: DraftSnapshot = {
     engine,
-    providerId: engine === "direct" ? (pick.selectedProviderId ?? null) : null,
-    modelId: engine === "direct" ? (pick.selectedModelId ?? null) : null,
-    reasoningLevel: engine === "direct" ? (pick.selectedReasoningLevel ?? null) : null,
+    providerId: engine === "direct" ? (pick?.providerId ?? null) : null,
+    modelId: engine === "direct" ? (pick?.modelId ?? null) : null,
+    reasoningLevel: engine === "direct" ? (pick?.reasoningLevel ?? null) : null,
     workspaceMode: scope.workspaceMode,
     workspaceFolderId: scope.workspaceFolderId,
-    opencodeAgent: engine === "opencode" ? draft.agent || null : null,
-    opencodeModel: engine === "opencode" ? draft.model || null : null,
-    opencodeVariant: engine === "opencode" ? draft.variant || null : null,
+    opencodeAgent: engine === "opencode" ? pick?.agent || null : null,
+    opencodeModel: engine === "opencode" ? pick?.model || null : null,
+    opencodeVariant: engine === "opencode" ? pick?.variant || null : null,
     // `=== true`, not the value itself: only an explicit boolean true arms
     // the shield (same fail-closed rule as the config read).
-    opencodeAutoApprove: engine === "opencode" ? draft.autoApprove === true : false,
+    opencodeAutoApprove: engine === "opencode" ? pick?.autoApprove === true : false,
     clientRequestId: identity.clientRequestId,
     draftId: identity.draftId,
     contextId,
   };
-  // The engine decision is a load-bearing branch (it decides which surface runs
-  // the send) and was previously invisible; record it with the idempotency key
-  // so a draft's whole life can be followed from snapshot to row.
   logger.info("chat", "draft.snapshot", {
     engine,
     context: contextId,
@@ -237,21 +226,17 @@ export async function materializeDraft(snapshot: DraftSnapshot): Promise<{ id: s
       clientRequestId: snapshot.clientRequestId,
       engine: snapshot.engine,
     });
-    // Bind the row to the ORIGINATING draft INSTANCE (id + request id), never
-    // merely to its project: a delayed response may resolve after the user
-    // replaced the draft, and must then modify nothing. Only a Direct (chat)
-    // draft keeps its `chat:new` panel as the host; an OpenCode draft hands off
-    // to the agent surface, so the draft record is finished instead (see
-    // `resolveDraftId`).
-    if (snapshot.engine !== "opencode") {
-      useContextTabsStore.getState().bindDraftIfCurrent({
-        contextId: snapshot.contextId,
-        draftId: snapshot.draftId,
-        clientRequestId: snapshot.clientRequestId,
-        conversationId: created.id,
-        engine: snapshot.engine,
-      });
-    }
+    // Mark the originating draft as materialized so any subsequent
+    // ensureDraft()/currentDraftClientRequestId() rotates immediately while
+    // keeping the record alive until resolveDraftId() discards it after
+    // panel.api.updateParameters().
+    useContextTabsStore.getState().bindDraftIfCurrent({
+      contextId: snapshot.contextId,
+      draftId: snapshot.draftId,
+      clientRequestId: snapshot.clientRequestId,
+      conversationId: created.id,
+      engine: snapshot.engine,
+    });
     logger.info("chat", "draft.materialized", {
       conversationId: created.id,
       engine: snapshot.engine,

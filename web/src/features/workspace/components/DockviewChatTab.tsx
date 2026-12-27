@@ -3,32 +3,23 @@
  * `defaultTabComponent` so it applies to all panels including restored layouts
  * without changing `addPanel` or persisted JSON.
  *
- * Preserves Dockview's default tab structure exactly (`.dv-default-tab`,
- * `data-testid="dockview-dv-default-tab"`, `.dv-default-tab-content`,
- * `.dv-default-tab-action` close button, pointer/middle-click handlers, title
- * subscription) so existing E2E selectors, pointer drag and the supported
- * `getTabContextMenuItems` right-click menu keep working. Adds one live
- * `ActivityIndicator` sibling inside `.dv-default-tab`.
+ * Subscribes natively to `api.onDidParametersChange` so a draft panel whose
+ * `params.tabKey` transitions from `draft:<id>` to `chat:<convId>` or
+ * `agent:<convId>` immediately picks up its live activity indicator without
+ * any side-channel alias or store lookup.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IDockviewDefaultTabProps, IDockviewPanelHeaderProps } from "dockview-react";
 import { liveActivityOf, useConversationActivity } from "../../chat/state/conversationActivity";
 import { NEW_DRAFT_TAB_ID, parseTabKey } from "../../chat/state/chatTabs";
-import { DRAFT_PANEL_ID, type DraftAlias } from "../draftAlias";
-import { useContextTabsStore } from "../state/contextTabsStore";
+import { parsePanelParams } from "../dockviewParams";
 import { ActivityIndicator } from "./ActivityIndicator";
 
-/** Resolve a mounted panel id to the canonical conversation id for activity. */
-export type ResolveActivityConversationId = (panelId: string) => string | null;
-
-/**
- * Resolve a panel id through the draft alias to its canonical conversation id.
- * A materialized draft keeps the immutable `chat:new` panel id, so without the
- * alias its live activity dot would be missing.
- */
-export function resolveActivityConversationId(alias: DraftAlias, panelId: string): string | null {
-  const parsed = parseTabKey(alias.canonicalKeyFor(panelId));
-  return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+/** Resolve a panel's live tabKey (or panelId) to its conversation id for activity. */
+export function resolveActivityConversationId(tabKeyOrId: string): string | null {
+  const parsed = parseTabKey(tabKeyOrId);
+  if (!parsed || parsed.kind === "draft" || parsed.ref === NEW_DRAFT_TAB_ID) return null;
+  return parsed.ref;
 }
 
 function usePanelTitle(api: IDockviewDefaultTabProps["api"]): string {
@@ -41,24 +32,33 @@ function usePanelTitle(api: IDockviewDefaultTabProps["api"]): string {
   return title;
 }
 
-export function createDockviewChatTab(
-  resolveConversationId: ResolveActivityConversationId,
-  contextKey?: string,
-): React.FunctionComponent<IDockviewPanelHeaderProps> {
+function readTabKey(api: IDockviewDefaultTabProps["api"]): string {
+  const raw = typeof api.getParameters === "function" ? api.getParameters() : undefined;
+  const parsed = parsePanelParams(raw);
+  return parsed?.tabKey ?? api.id;
+}
+
+function usePanelTabKey(api: IDockviewDefaultTabProps["api"]): string {
+  const [tabKey, setTabKey] = useState(() => readTabKey(api));
+  useEffect(() => {
+    setTabKey(readTabKey(api));
+    if (typeof api.onDidParametersChange !== "function") return;
+    const disposable = api.onDidParametersChange((nextParams) => {
+      const parsed = parsePanelParams(nextParams);
+      setTabKey(parsed?.tabKey ?? api.id);
+    });
+    return () => disposable.dispose();
+  }, [api]);
+  return tabKey;
+}
+
+export function createDockviewChatTab(): React.FunctionComponent<IDockviewPanelHeaderProps> {
   return function DockviewChatTab(props: IDockviewDefaultTabProps) {
     const { api, hideClose, closeActionOverride, onPointerDown, onPointerUp, onPointerLeave } =
       props;
     const title = usePanelTitle(api);
-    // The `chat:new` panel keeps its immutable id after first-send
-    // materialization. Subscribe to the authoritative draft record instead of
-    // relying on the parent's mutable alias binding order across a portal.
-    const isDraftPanel = api.id === DRAFT_PANEL_ID && Boolean(contextKey);
-    const draftConversationId = useContextTabsStore((s) => {
-      if (!isDraftPanel || !contextKey) return null;
-      const draft = s.draftsByContext[contextKey];
-      return draft?.materializedKey && draft.engine !== "opencode" ? draft.materializedKey : null;
-    });
-    const conversationId = isDraftPanel ? draftConversationId : resolveConversationId(api.id);
+    const tabKey = usePanelTabKey(api);
+    const conversationId = resolveActivityConversationId(tabKey);
     const activity = useConversationActivity(conversationId);
     const middleDown = useRef(false);
 

@@ -15,13 +15,17 @@ const STORAGE_KEY = "tbai:context-tabs:v2";
 const LEGACY_STORAGE_KEY = "tbai:context-tabs:v1";
 
 /**
- * The engine/model picker state a draft was configured with.
+ * The complete generation configuration a draft owns (H3).
  *
- * Stored per context so a context switch never carries another draft's pick.
- * Window-local UI state - never a shared preference, never a secret.
+ * Stored per draft so switching contexts or opening multiple drafts never
+ * leaks Direct provider/model/reasoning or OpenCode agent/model/variant/autoApprove
+ * across drafts. Window-local UI state - never a shared preference, never a secret.
  */
 export interface ContextDraftPick {
   engine: "direct" | "opencode";
+  providerId: string | null;
+  modelId: string | null;
+  reasoningLevel: string | null;
   agent: string;
   model: string;
   variant: string;
@@ -31,11 +35,10 @@ export interface ContextDraftPick {
 /**
  * One unsent draft, owned by exactly one context.
  *
- * `draftId` is the draft instance identity (mount claim + diagnostics);
+ * `draftId` is the immutable Dockview panel & logical draft identity (`draft:<draftId>`);
  * `clientRequestId` is replayed for every retry of THIS draft so a lost
- * response resolves to the row it may already have created. `materializedKey`
- * records the conversation this draft turned into while its Dockview panel id
- * stays the immutable `chat:new`. `pick` is the draft's own engine/model choice.
+ * response resolves to the row it may already have created. `pick` is the
+ * draft's own complete generation configuration.
  */
 export interface ContextDraft {
   draftId: string;
@@ -88,8 +91,13 @@ function asPick(value: unknown): ContextDraftPick | null {
   const raw = value as Record<string, unknown>;
   if (raw.engine !== "direct" && raw.engine !== "opencode") return null;
   const text = (entry: unknown): string => (typeof entry === "string" ? entry : "");
+  const nullableText = (entry: unknown): string | null =>
+    typeof entry === "string" && entry.length > 0 ? entry : null;
   return {
     engine: raw.engine,
+    providerId: nullableText(raw.providerId),
+    modelId: nullableText(raw.modelId),
+    reasoningLevel: nullableText(raw.reasoningLevel),
     agent: text(raw.agent),
     model: text(raw.model),
     variant: text(raw.variant),

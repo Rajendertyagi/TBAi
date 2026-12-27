@@ -21,11 +21,10 @@
 import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import type { DockviewOrigin } from "dockview-react";
 import { usePreferencesStore } from "../../preferences/state/preferencesStore";
-import { useWelcomeEngineStore } from "../../chat/state/welcomeEngine";
 import { originWindowId } from "../../../lib/window-id";
 import {
   NEW_DRAFT_TAB_ID,
-  chatKey,
+  draftKey,
   parseTabKey,
   useChatTabsStore,
   visibleTabs,
@@ -40,7 +39,6 @@ import {
   unregisterContextTabOrderProvider,
 } from "../state/workspaceContext";
 import { scopedLayoutKey } from "../state/layoutPersistence";
-import { recordDisplayedDraftPick, restoreDraftPick } from "../state/draftEngineSync";
 import { WorkspaceContextProvider } from "../state/workspaceContextProvider";
 import { DockviewWorkspace, type DockviewWorkspaceHandle } from "./DockviewWorkspace";
 
@@ -138,7 +136,10 @@ export function WorkspaceContexts({
     [localActiveKey, hasLocalDraft, detachedRefs, sharedTabs],
   );
   const openRefs = useMemo(
-    () => openTabs.filter((tab) => tab.ref !== NEW_DRAFT_TAB_ID).map((tab) => tab.ref),
+    () =>
+      openTabs
+        .filter((tab) => tab.kind !== "draft" && tab.ref !== NEW_DRAFT_TAB_ID)
+        .map((tab) => tab.ref),
     [openTabs],
   );
   const probes = useOpenChatProbes(openRefs).probes;
@@ -159,7 +160,7 @@ export function WorkspaceContexts({
 
   const activeRef = useMemo(() => {
     const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
-    return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+    return parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   }, [localActiveKey]);
   const activeProbe = activeRef ? probes[activeRef] : undefined;
   // A pending project click does NOT switch the displayed context: the active
@@ -196,53 +197,11 @@ export function WorkspaceContexts({
     }
   }, [preferencesReady, openRefs, chatContextById, forgetChat]);
 
-  // A materialized draft host is only valid while its conversation is open.
-  // Closing the conversation from anywhere else (legacy strip, another
-  // window, shared close) must dispose the aliased host and its record - before
-  // a reload would resurrect it from the persisted draft record. `seen` avoids
-  // the race where the delayed shared open has not added the conversation yet.
-  const seenMaterializedRef = useRef(new Set<string>());
-  useEffect(() => {
-    if (!preferencesReady) return;
-    const open = new Set(openRefs);
-    const seen = seenMaterializedRef.current;
-    const finished: string[] = [];
-    for (const [context, draft] of Object.entries(draftsByContext)) {
-      const conversationId = draft.materializedKey;
-      if (!conversationId) continue;
-      if (open.has(conversationId)) {
-        seen.add(conversationId);
-        continue;
-      }
-      if (!seen.has(conversationId)) continue;
-      finished.push(context);
-      seen.delete(conversationId);
-    }
-    if (finished.length === 0) return;
-    for (const context of finished) useContextTabsStore.getState().discardDraft(context);
-  }, [preferencesReady, openRefs, draftsByContext]);
-
-  // Keep the draft PICK per context: the picker store is shared UI, but the
-  // engine/model a context's draft was configured with is restored on switch
-  // and recorded back whenever it changes. `setState` deliberately bypasses the
-  // store actions: a context switch is window-local and must not write shared
-  // preferences.
-  useEffect(() => {
-    if (useContextTabsStore.getState().draftsByContext[displayedContext]) {
-      restoreDraftPick(displayedContext);
-    }
-  }, [displayedContext]);
-  useEffect(() => {
-    return useWelcomeEngineStore.subscribe(() => {
-      recordDisplayedDraftPick(displayedRef.current);
-    });
-  }, []);
-
   /** Open chat keys per context, in strip order. Unknown rows wait - never guessed. */
   const chatsByContext = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const tab of openTabs) {
-      if (tab.ref === NEW_DRAFT_TAB_ID) continue;
+      if (tab.kind === "draft" || tab.ref === NEW_DRAFT_TAB_ID) continue;
       const context = chatContextById[tab.ref];
       if (!context) continue;
       const list = map.get(context) ?? [];
@@ -297,18 +256,8 @@ export function WorkspaceContexts({
   const hostConfigs = useMemo(() => {
     return mountedContexts.map((context) => {
       const draft = draftsByContext[context];
-      // The draft panel is the single host for the conversation it materialized:
-      // the canonical id is represented by `chat:new` (alias), never twice.
-      const keys = (chatsByContext.get(context) ?? []).filter((key) => {
-        if (!draft?.materializedKey) return true;
-        const parsed = parseTabKey(key);
-        // Only a CHAT materialization is hosted by the draft panel. An agent
-        // (OpenCode) draft hands off to its own OpenCode panel, so its tab is
-        // never suppressed here.
-        if (parsed?.kind !== "chat") return true;
-        return parsed.ref !== draft.materializedKey;
-      });
-      if (draft) keys.unshift(chatKey(NEW_DRAFT_TAB_ID));
+      const keys = [...(chatsByContext.get(context) ?? [])];
+      if (draft) keys.unshift(draftKey(draft.draftId));
       let active: string | undefined;
       if (context === displayedContext && localActiveKey) {
         active = localActiveKey;
@@ -320,7 +269,7 @@ export function WorkspaceContexts({
               (entry) => entry.ref === remembered && chatContextById[entry.ref] === context,
             )
           : undefined;
-        active = tab?.key ?? (draftsByContext[context] ? chatKey(NEW_DRAFT_TAB_ID) : keys[0]);
+        active = tab?.key ?? (draft ? draftKey(draft.draftId) : keys[0]);
       }
       return { context, keys, active, storageKey: scopedLayoutKey(originWindowId, context) };
     });
@@ -339,7 +288,7 @@ export function WorkspaceContexts({
     (context: string) => (tabKey: string | undefined, origin: DockviewOrigin) => {
       if (tabKey) {
         const parsed = parseTabKey(tabKey);
-        if (parsed && parsed.ref !== NEW_DRAFT_TAB_ID) {
+        if (parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID) {
           // Remember per context; never touch the window selection from a parked one.
           useContextTabsStore.getState().rememberChat(context, parsed.ref);
         }

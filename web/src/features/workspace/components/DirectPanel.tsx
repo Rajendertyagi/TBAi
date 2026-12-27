@@ -1,74 +1,112 @@
 /**
- * Dockview panel for a bound Direct conversation.
+ * Dockview panel for a Direct conversation or an unsent draft.
  *
- * The panel id is the canonical tab key (`chat:<ref>`) and params carry only
- * `{ tabKey, contentType }`. `renderer:"always"` is set where the panel is
- * added (see DockviewWorkspace), so hidden panels keep their runtime alive.
+ * Unsent drafts mount here with immutable panel id `draft:<draftId>` and
+ * `params: { tabKey: "draft:<draftId>", contentType: "direct" }`.
+ *  - Direct materialization updates `params.tabKey` to `chat:<id>` in place via
+ *    `api.updateParameters()`: `startedAsDraftRef` keeps `<DraftChatHost />`
+ *    mounted for the live session so streaming is never interrupted.
+ *  - OpenCode materialization updates `params` to `{ tabKey: "agent:<id>",
+ *    contentType: "opencode" }` in place: this component delegates directly to
+ *    `<OpenCodePanel />` in the exact same Dockview panel (preserving split
+ *    group and geometry).
+ *  - On reload, restored panels with `params.tabKey === "chat:<id>"` mount
+ *    `<DirectChatHost />` directly (and `"agent:<id>"` mounts `<OpenCodePanel />`).
  */
+import { useMemo, useRef } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
-import { NEW_DRAFT_TAB_ID } from "../../chat/state/chatTabs";
+import { NEW_DRAFT_TAB_ID, parseTabKey } from "../../chat/state/chatTabs";
 import { parsePanelParams, type PanelParams } from "../dockviewParams";
 import { useDisposeWorkspacePanelOnUnmount } from "../state/workspaceActivation";
-import { useWorkspaceContextKey } from "../state/workspaceContextProvider";
-import { useContextTabsStore } from "../state/contextTabsStore";
+import { CHATS_CONTEXT } from "../state/workspaceContext";
+import {
+  DraftIdentityProvider,
+  useWorkspaceContextKey,
+  type DraftIdentity,
+} from "../state/workspaceContextProvider";
 import { DirectChatHost } from "./DirectChatHost";
 import { DraftChatHost } from "./DraftChatHost";
+import { OpenCodePanel } from "./OpenCodePanel";
 import { usePanelVisibility } from "./usePanelVisibility";
 import { usePanelMountClaim } from "./usePanelMountClaim";
 
-/** Render a Direct conversation host inside its Dockview panel. */
+/** Render a Direct or draft conversation host inside its Dockview panel. */
 export function DirectPanel(props: IDockviewPanelProps<PanelParams>) {
   const params = parsePanelParams(props.params);
   const visible = usePanelVisibility(props.api);
+
+  // Draft materialized into OpenCode (live or restored from saved layout):
+  // delegate directly to OpenCodePanel in this same immutable Dockview panel.
+  if (params?.contentType === "opencode") {
+    return <OpenCodePanel {...props} />;
+  }
 
   if (params?.contentType !== "direct") {
     return <InvalidPanelParams panelId={props.api.id} />;
   }
 
-  const ref = params.tabKey.slice("chat:".length);
+  const parsed = parseTabKey(params.tabKey);
+  if (!parsed) {
+    return <InvalidPanelParams panelId={props.api.id} />;
+  }
+
+  const isDraftNow =
+    parsed.kind === "draft" || (parsed.kind === "chat" && parsed.ref === NEW_DRAFT_TAB_ID);
+  const draftId = parsed.kind === "draft" ? parsed.ref : null;
+
   return (
     <BoundDirectPanel
+      api={props.api}
       panelId={props.api.id}
       tabKey={params.tabKey}
-      refId={ref}
-      isDraft={ref === NEW_DRAFT_TAB_ID}
+      refId={isDraftNow ? NEW_DRAFT_TAB_ID : parsed.ref}
+      isDraftNow={isDraftNow}
+      draftId={draftId}
       visible={visible}
     />
   );
 }
 
 function BoundDirectPanel({
+  api,
   panelId,
   tabKey,
   refId,
-  isDraft,
+  isDraftNow,
+  draftId,
   visible,
 }: {
+  api: IDockviewPanelProps<PanelParams>["api"];
   panelId: string;
   tabKey: string;
   refId: string;
-  isDraft: boolean;
+  isDraftNow: boolean;
+  draftId: string | null;
   visible: boolean;
 }) {
   const contextKey = useWorkspaceContextKey();
-  // One runtime identity per host, never a parallel "draft" identity:
-  //  - unmaterialized draft -> the draft INSTANCE (unique across contexts);
-  //  - materialized Direct draft -> the canonical conversation key, so the
-  //    registry refuses a second host for that conversation in either order;
-  //  - ordinary chat -> its canonical tab key.
-  const draft = useContextTabsStore((s) =>
-    isDraft && contextKey ? s.draftsByContext[contextKey] : undefined,
-  );
-  const materializedChat =
-    draft?.engine !== "opencode" && draft?.materializedKey ? `chat:${draft.materializedKey}` : null;
-  const claimIdentity = !isDraft
-    ? tabKey
-    : (materializedChat ?? `draft:${draft?.draftId ?? contextKey ?? "chats"}`);
-  const owned = usePanelMountClaim(claimIdentity);
-  // Genuine removal (including canonical reconciliation, which skips
-  // onPanelClose) unmounts this component; hide/move do not. Pass the immutable
-  // panel id so a materialized draft disposes its canonical `chat:<id>` state.
+  // Latched on mount: a panel that started as an unsent draft keeps
+  // `<DraftChatHost />` mounted after `updateParameters()` flips `tabKey` to
+  // `chat:<id>`, so the live Direct stream is never torn down.
+  const startedAsDraftRef = useRef(isDraftNow);
+  const draftIdRef = useRef<string | null>(draftId);
+  if (draftId && !draftIdRef.current) draftIdRef.current = draftId;
+
+  const draftIdentity = useMemo<DraftIdentity | null>(() => {
+    const id = draftIdRef.current;
+    if (!id) return null;
+    return {
+      draftId: id,
+      contextKey: contextKey ?? CHATS_CONTEXT,
+      materializePanel: (nextTabKey, nextContentType) => {
+        api.updateParameters({ tabKey: nextTabKey, contentType: nextContentType });
+      },
+    };
+  }, [api, contextKey]);
+
+  const owned = usePanelMountClaim(tabKey);
   useDisposeWorkspacePanelOnUnmount(panelId, contextKey ?? undefined);
+
   return (
     <div
       className="flex h-full min-h-0 w-full flex-col overflow-hidden"
@@ -79,16 +117,11 @@ function BoundDirectPanel({
       data-engine="direct"
       data-visible={visible}
     >
-      {isDraft ? (
-        // Phase E: the routed draft view and AppShell's root runtime binding
-        // are gone, so this panel is the ONE place a draft runtime is mounted.
-        // `DraftChatHost` wires the runtime's thread-id-change callback to
-        // `resolveDraftId`; the panel id stays `chat:new` across materialization
-        // (see DockviewWorkspace's draft alias), so the live runtime is never
-        // disposed mid-send. The duplicate-mount claim below still guards
-        // against a second host for the same canonical key.
+      {startedAsDraftRef.current ? (
         owned ? (
-          <DraftChatHost />
+          <DraftIdentityProvider value={draftIdentity}>
+            <DraftChatHost />
+          </DraftIdentityProvider>
         ) : (
           <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
             This draft is already open in another panel.

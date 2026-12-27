@@ -71,17 +71,21 @@ class FakeApi implements DockviewControllerApi {
 
   addPanel(options: AddPanelOptionsLike): unknown {
     this.addPanelCalls.push(options);
-    this.panels.push({ id: options.id });
-    return { id: options.id };
+    const panel: PanelRef = { id: options.id, params: options.params };
+    this.panels.push(panel);
+    return panel;
+  }
+
+  updatePanelParams(id: string, params: AddPanelOptionsLike["params"]): void {
+    const idx = this.panels.findIndex((p) => p.id === id);
+    if (idx >= 0) this.panels[idx] = { id, params };
   }
 
   removePanelById(id: string): void {
     this.removePanelCalls.push(id);
+    const existing = this.panels.find((panel) => panel.id === id);
     this.panels = this.panels.filter((panel) => panel.id !== id);
-    // Real Dockview emits onDidRemovePanel when a panel is removed
-    // programmatically (reconciliation, replacePanel). Mirror that so the
-    // controller's suspected-close path is exercised by programmatic removals.
-    for (const l of this.removeListeners) l({ id });
+    for (const l of this.removeListeners) l(existing ?? { id });
   }
 
   setActivePanelById(id: string): void {
@@ -95,7 +99,7 @@ class FakeApi implements DockviewControllerApi {
 
   fromJSON(data: SerializedLayout, options?: { reuseExistingPanels: boolean }): void {
     this.fromJSONCalls.push({ data, options });
-    this.panels = Object.keys(data.panels).map((id) => ({ id }));
+    this.panels = Object.entries(data.panels).map(([id, p]) => ({ id, params: p.params }));
   }
 
   onDidMovePanel(listener: MoveListener) {
@@ -143,8 +147,9 @@ class FakeApi implements DockviewControllerApi {
   }
   /** Remove from the registry AND fire onDidRemovePanel (Dockview's signal). */
   simulateRemove(id: string): void {
+    const existing = this.panels.find((panel) => panel.id === id);
     this.panels = this.panels.filter((panel) => panel.id !== id);
-    for (const l of this.removeListeners) l({ id });
+    for (const l of this.removeListeners) l(existing ?? { id });
   }
   /** Add to the registry AND fire onDidAddPanel. */
   simulateAdd(id: string): void {
@@ -180,8 +185,6 @@ function harness(opts: {
   initialPanels?: string[];
   /** Overrides the recording persist (e.g. to exercise a failing write). */
   persist?: (layout: SerializedLayout) => void;
-  /** Live key mapping, as the production draft alias supplies. */
-  mapPanelKey?: (key: string) => string;
 }): Harness {
   const api = new FakeApi();
   api.panels = (opts.initialPanels ?? []).map((id) => ({ id }));
@@ -193,7 +196,6 @@ function harness(opts: {
   const controller = new DockviewController({
     api,
     openTabKeys: opts.openTabKeys,
-    ...(opts.mapPanelKey ? { mapPanelKey: opts.mapPanelKey } : {}),
     onPanelClose: (tabKey) => closed.push(tabKey),
     persist: (layout) => {
       if (opts.persist) opts.persist(layout);
@@ -519,105 +521,69 @@ describe("DockviewController — imperative focus/open (Phase E route controller
     expect(h.api.addPanelCalls).toEqual([]);
     expect(h.api.activePanelCalls).toEqual([]);
   });
-
-  it("replacePanel re-creates a fresh host without applying close semantics", () => {
-    const h = harness({ openTabKeys: ["chat:new"], initialPanels: ["chat:new"] });
-    h.flushMicrotasks();
-    h.api.addPanelCalls = [];
-
-    h.controller.replacePanel("chat:new"); // fake fires onDidRemovePanel itself
-    h.flushMicrotasks();
-
-    // No conversation close, and reconciliation re-adds a fresh panel.
-    expect(h.closed).toEqual([]);
-    expect(h.api.addPanelCalls.map((c) => c.id)).toEqual(["chat:new"]);
-  });
 });
 
-describe("DockviewController - live key mapping (draft alias)", () => {
-  it("maps pushed keys at reconcile time, so a stale push never mounts a second panel", () => {
-    // The draft alias changes WITHOUT a React value change. A key array pushed
-    // before materialization still carries the canonical conversation id; by
-    // the time reconciliation runs the alias owns it. Mapping at the point of
-    // use is what prevents a second host - and a second runtime - for one chat.
-    let materialized: string | null = null;
-    const h = harness({
-      openTabKeys: ["chat:new"],
-      initialPanels: ["chat:new"],
-      mapPanelKey: (key) => (key === materialized ? "chat:new" : key),
-    });
+describe("DockviewController - immutable draft panels with live params.tabKey (H2)", () => {
+  it("keeps a materialized Direct draft panel alive when a brand-new draft opens beside it", () => {
+    const h = harness({ openTabKeys: ["draft:d1"], initialPanels: [] });
+    h.flushMicrotasks();
+    expect(h.api.panels.map((p) => p.id)).toEqual(["draft:d1"]);
+    h.api.addPanelCalls = [];
+    h.api.removePanelCalls = [];
+
+    // Draft d1 materializes in place via updateParameters() to chat:conv-1.
+    h.api.updatePanelParams("draft:d1", { tabKey: "chat:conv-1", contentType: "direct" });
+    // User clicks + New Chat -> opens draft:d2 while chat:conv-1 stays open.
+    h.controller.setOpenTabKeys(["draft:d2", "chat:conv-1"]);
+    h.flushMicrotasks();
+
+    expect(h.api.removePanelCalls).toEqual([]);
+    expect(h.api.addPanelCalls.map((c) => c.id)).toEqual(["draft:d2"]);
+    expect(h.api.panels.map((p) => p.id)).toEqual(["draft:d1", "draft:d2"]);
+  });
+
+  it("keeps a materialized OpenCode draft panel alive when a brand-new draft opens beside it", () => {
+    const h = harness({ openTabKeys: ["draft:d1"], initialPanels: [] });
     h.flushMicrotasks();
     h.api.addPanelCalls = [];
+    h.api.removePanelCalls = [];
 
-    h.controller.setOpenTabKeys(["chat:new", "chat:conv-1"]);
-    // Materialization completes before the scheduled reconcile executes.
-    materialized = "chat:conv-1";
+    h.api.updatePanelParams("draft:d1", { tabKey: "agent:oc-1", contentType: "opencode" });
+    h.controller.setOpenTabKeys(["draft:d2", "agent:oc-1"]);
     h.flushMicrotasks();
 
-    expect(h.api.addPanelCalls).toEqual([]);
-    expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:new"]);
+    expect(h.api.removePanelCalls).toEqual([]);
+    expect(h.api.addPanelCalls.map((c) => c.id)).toEqual(["draft:d2"]);
+    expect(h.api.panels.map((p) => p.id)).toEqual(["draft:d1", "draft:d2"]);
+
+    // Focusing agent:oc-1 addresses the immutable draft:d1 panel id.
+    h.controller.focusOrOpen("agent:oc-1");
+    expect(h.api.activePanelCalls).toEqual(["draft:d1"]);
   });
 
-  it("still adds a genuinely new panel the mapping does not own", () => {
-    const h = harness({
-      openTabKeys: ["chat:new"],
-      initialPanels: ["chat:new"],
-      mapPanelKey: (key) => (key === "chat:conv-1" ? "chat:new" : key),
-    });
+  it("reports canonical tabKey on close of a materialized draft panel", () => {
+    const h = harness({ openTabKeys: ["draft:d1"], initialPanels: [] });
     h.flushMicrotasks();
-    h.api.addPanelCalls = [];
-
-    h.controller.setOpenTabKeys(["chat:new", "chat:other"]);
+    h.api.updatePanelParams("draft:d1", { tabKey: "chat:conv-1", contentType: "direct" });
+    h.controller.setOpenTabKeys(["chat:conv-1"]);
     h.flushMicrotasks();
 
-    expect(h.api.addPanelCalls.map((call) => call.id)).toEqual(["chat:other"]);
-  });
-});
-
-describe("DockviewController - duplicate-host convergence", () => {
-  it("removes a panel that the live mapping says is the same chat as a mounted one", () => {
-    // A stale reconciliation can mount the canonical panel beside the aliased
-    // draft panel for the same conversation. Two panels mean two runtimes.
-    const h = harness({
-      openTabKeys: ["chat:new"],
-      initialPanels: ["chat:new", "chat:conv-1"],
-      mapPanelKey: (key) => (key === "chat:conv-1" ? "chat:new" : key),
-    });
+    h.api.simulateRemove("draft:d1");
     h.flushMicrotasks();
-
-    expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:new"]);
-    // The removal is a reconciliation removal, never a user close.
-    expect(h.closed).toEqual([]);
+    expect(h.closed).toEqual(["chat:conv-1"]);
   });
 
-  it("keeps both panels when the mapping is identity", () => {
-    const h = harness({
-      openTabKeys: ["chat:a", "chat:b"],
-      initialPanels: ["chat:a", "chat:b"],
-    });
-    h.flushMicrotasks();
-    expect(h.api.panels.map((panel) => panel.id)).toEqual(["chat:a", "chat:b"]);
-  });
-});
-
-describe("DockviewController - setOpenTabKeys idempotency", () => {
-  it("schedules no reconciliation when the mapped desired keys are unchanged", () => {
-    const h = harness({
-      openTabKeys: ["chat:new"],
-      initialPanels: ["chat:new"],
-      mapPanelKey: (key) => (key === "chat:conv-1" ? "chat:new" : key),
-    });
+  it("schedules no reconciliation when setOpenTabKeys receives the same desired set", () => {
+    const h = harness({ openTabKeys: ["draft:d1"], initialPanels: [] });
     h.flushMicrotasks();
     expect(h.microtaskCount()).toBe(0);
 
-    // A raw key that maps onto the already-mounted panel: nothing to reconcile.
-    h.controller.setOpenTabKeys(["chat:new", "chat:conv-1"]);
+    h.controller.setOpenTabKeys(["draft:d1"]);
     expect(h.microtaskCount()).toBe(0);
 
-    // A genuinely new panel does schedule reconciliation.
-    h.controller.setOpenTabKeys(["chat:new", "chat:conv-1", "chat:other"]);
+    h.controller.setOpenTabKeys(["draft:d1", "chat:other"]);
     expect(h.microtaskCount()).toBeGreaterThan(0);
     h.flushMicrotasks();
-    expect(h.api.addPanelCalls.map((call) => call.id)).toEqual(["chat:other"]);
+    expect(h.api.addPanelCalls.map((call) => call.id)).toContain("chat:other");
   });
 });

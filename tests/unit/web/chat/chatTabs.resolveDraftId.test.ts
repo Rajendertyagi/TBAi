@@ -82,11 +82,13 @@ describe("resolveDraftId", () => {
 
   it("binds a parked context's materialization without stealing the window selection", () => {
     useChatTabsStore.getState().openNewDraft();
+    const displayedDraftKey = useChatTabsStore.getState().localActiveKey;
+    expect(displayedDraftKey?.startsWith("draft:")).toBe(true);
     // The send ran in another context's draft: its completion must not move
     // the displayed window's selection (the row binding itself is owned by
     // materializeDraft's instance-guarded bind).
     useChatTabsStore.getState().resolveDraftId("parked-conv", "direct", "project:other");
-    expect(useChatTabsStore.getState().localActiveKey).toBe(chatKey("new"));
+    expect(useChatTabsStore.getState().localActiveKey).toBe(displayedDraftKey);
     expect(useChatTabsStore.getState().hasLocalDraft).toBe(true);
     // resolveDraftId never binds a row on its own.
     expect(

@@ -2,17 +2,37 @@
 
 import { useWelcomeEngineStore, type WelcomeEngine } from "../state/welcomeEngine";
 import { EnginePicker } from "@/components/EnginePicker";
+import { useDraftIdentity } from "@/features/workspace/state/workspaceContextProvider";
+import { findDraftById, useContextTabsStore } from "@/features/workspace/state/contextTabsStore";
 
 /**
- * Engine switch for the welcome draft surface. A centered Direct/OpenCode
- * pill switch occupying the CodeG agent-selector slot (above the composer).
- * Engine only — agent/model selection lives in the composer's Agent chip.
- * Locked at creation: switching engine clears the agent/model draft pick.
+ * Engine switch for the welcome draft surface. Inside a draft panel, reads and
+ * writes that draft's own pick in `contextTabsStore` (never shared global
+ * state); outside one (legacy/harness), falls back to `useWelcomeEngineStore`.
  */
 export function WelcomeEnginePicker() {
-  const engine = useWelcomeEngineStore((s) => s.engine);
-  const setEngine = useWelcomeEngineStore((s) => s.setEngine);
-  const handleChange = (next: WelcomeEngine) => setEngine(next);
+  const draftIdentity = useDraftIdentity();
+  const draftEngine = useContextTabsStore((s) =>
+    draftIdentity
+      ? (findDraftById(s.draftsByContext, draftIdentity.draftId)?.draft.pick?.engine ?? "direct")
+      : null,
+  );
+  const welcomeEngine = useWelcomeEngineStore((s) => s.engine);
+  const setWelcomeEngine = useWelcomeEngineStore((s) => s.setEngine);
+
+  const engine: WelcomeEngine = draftEngine ?? welcomeEngine;
+  const handleChange = (next: WelcomeEngine) => {
+    if (draftIdentity) {
+      useContextTabsStore.getState().patchDraftPick(draftIdentity.draftId, {
+        engine: next,
+        agent: "",
+        model: "",
+        variant: "",
+      });
+      return;
+    }
+    setWelcomeEngine(next);
+  };
 
   return <EnginePicker value={engine} onChange={handleChange} />;
 }

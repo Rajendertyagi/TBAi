@@ -80,13 +80,10 @@ function toMetadata(c: ConvDTO): ThreadMetadata {
 
 export interface RemoteThreadListAdapterOptions {
   pageSize?: number;
-  /**
-   * Owning workspace context of the draft host that will call `initialize()`.
-   * A draft materializes into the scope of the context it was opened in; when
-   * absent (legacy single-workspace hosts) the standalone `Chats` context is
-   * the default.
-   */
+  /** Owning workspace context of the draft host that will call `initialize()`. */
   draftContext?: () => string | null;
+  /** Specific draft instance id of the draft host that will call `initialize()`. */
+  draftId?: () => string | null;
 }
 
 // Server-side search query shared with the Sidebar. Kept outside the runtime
@@ -234,7 +231,10 @@ export function createRemoteThreadListAdapter(
       // inside the SDK's shared initializeTask, so concurrent triggers
       // converge here rather than minting duplicate rows. The context is the
       // one that owns this draft host, never "whatever tab is selected now".
-      const snapshot = captureDraftSnapshot(options.draftContext?.() ?? undefined);
+      const snapshot = captureDraftSnapshot(
+        options.draftContext?.() ?? undefined,
+        options.draftId?.() ?? undefined,
+      );
       const created = await materializeDraft(snapshot);
       // Separate shared-membership operation (non-awaited, failure-isolated).
       // Must not block/abort initialize, must not rerun materializeDraft, and

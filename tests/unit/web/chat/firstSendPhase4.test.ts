@@ -25,6 +25,10 @@ import {
   getWelcomeEngineSnapshot,
 } from "@web/features/chat/state/welcomeEngine.ts";
 import { useSettingsStore } from "@web/features/providers/state/providersStore";
+import {
+  resetContextTabsForTests,
+  useContextTabsStore,
+} from "@web/features/workspace/state/contextTabsStore";
 import { createRemoteThreadListAdapter } from "@web/adapters/remoteThreadListAdapter.tsx";
 import { fireFirstPromptHandoff } from "@web/features/opencode/FirstPromptHandoff.tsx";
 
@@ -99,6 +103,7 @@ function mockRuntime() {
 }
 
 function resetAll(): void {
+  resetContextTabsForTests();
   useWelcomeScopeStore.getState().setScope({ mode: "simple", folderId: null });
   useWelcomeEngineStore.setState({
     engine: "direct",
@@ -182,7 +187,12 @@ function stubConversations(
 
 describe("opencode draft flow — materialize, bind, stash, consume once (case 2)", () => {
   it("custom path resolves an agent tab and appends the stashed text exactly once", async () => {
-    useWelcomeEngineStore.setState({ engine: "opencode", agent: "build", model: "openai/gpt-4o" });
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
+      engine: "opencode",
+      agent: "build",
+      model: "openai/gpt-4o",
+    });
     const seen = { urls: [] as string[], bodies: [] as Record<string, unknown>[] };
     stubConversations("conv-oc-flow", seen);
     const { appendCalls, runtime } = mockRuntime();
@@ -285,8 +295,12 @@ describe("opencode first send never calls /api/chat (case 3)", () => {
 
 describe("direct first send never targets chat:new (case 4)", () => {
   it("adapter.initialize POSTs /api/conversations with a key and binds the returned id", async () => {
-    useWelcomeEngineStore.setState({ engine: "direct" });
-    useSettingsStore.getState().selectChatTarget("prov-4", "model-4");
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
+      engine: "direct",
+      providerId: "prov-4",
+      modelId: "model-4",
+    });
     const seen = { urls: [] as string[], bodies: [] as Record<string, unknown>[] };
     stubConversations("conv-direct-bound", seen);
 
@@ -407,7 +421,12 @@ describe("failed session creation sends no prompt (case 12)", () => {
 
 describe("route/tab transition does not determine execution identity (case 15)", () => {
   it("resolve uses the owner-recorded engine even when the live snapshot flipped", async () => {
-    useWelcomeEngineStore.setState({ engine: "opencode", agent: "build", model: "m" });
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
+      engine: "opencode",
+      agent: "build",
+      model: "m",
+    });
     const seen = { urls: [] as string[], bodies: [] as Record<string, unknown>[] };
     stubConversations("conv-flip", seen);
 
@@ -502,7 +521,12 @@ function replicatedLastUserText(msgs: unknown): string | null {
 
 describe("Enter-path backstop — library-driven send on opencode thread (case A)", () => {
   it("peekEngine=opencode → throws OpencodeDraftRedirectError, stashes text, no /api/chat POST", async () => {
-    useWelcomeEngineStore.setState({ engine: "opencode", agent: "build", model: "m" });
+    const draft = useContextTabsStore.getState().ensureDraft("chats");
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
+      engine: "opencode",
+      agent: "build",
+      model: "m",
+    });
     const seen = { urls: [] as string[], bodies: [] as Record<string, unknown>[] };
     stubConversations("conv-enter-backstop", seen);
 

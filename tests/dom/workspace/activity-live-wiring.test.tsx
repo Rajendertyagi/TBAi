@@ -29,7 +29,6 @@ const { useChatTabsStore } = await import("@web/features/chat/state/chatTabs.ts"
 const { useFoldersStore } = await import("@web/features/folders/state/foldersStore.ts");
 const { usePreferencesStore } = await import("@web/features/preferences/state/preferencesStore.ts");
 const { invalidateConversationMeta } = await import("@web/features/chat/state/conversationMeta.ts");
-const { DRAFT_PANEL_ID } = await import("@web/features/workspace/draftAlias.ts");
 
 const APPROVAL = "alpha-approval";
 const FAILED = "alpha-failed";
@@ -179,32 +178,27 @@ describe("mounted ContextTabs activity aggregation", () => {
 });
 
 describe("mounted DockviewChatTab draft materialization", () => {
-  it("binds live activity on chat:new materialization and clears it on reconnect", () => {
-    useContextTabsStore.setState({
-      activeContextId: CONTEXT,
-      draftsByContext: {
-        [CONTEXT]: {
-          draftId: "draft-1",
-          clientRequestId: "req-1",
-          engine: "direct",
-          materializedKey: null,
-          pick: null,
-        },
-      },
-    });
-    const Tab = createDockviewChatTab(() => null, CONTEXT);
+  it("binds live activity via api.updateParameters() and clears it on reconnect", () => {
+    const draftPanelId = "draft:draft-1";
+    const Tab = createDockviewChatTab();
+    let panelApi: { updateParameters: (p: Record<string, unknown>) => void } | null = null;
 
     mount(
       <DockviewReact
         components={{ draft: () => <div data-testid="draft-host" /> }}
         defaultTabComponent={Tab}
         onReady={(event) => {
-          event.api.addPanel({ id: DRAFT_PANEL_ID, component: "draft" });
+          const panel = event.api.addPanel({
+            id: draftPanelId,
+            component: "draft",
+            params: { tabKey: draftPanelId, contentType: "direct" },
+          });
+          panelApi = panel.api;
         }}
       />,
     );
 
-    const tab = container!.querySelector<HTMLElement>(`[data-tab-panel-id="${DRAFT_PANEL_ID}"]`)!;
+    const tab = container!.querySelector<HTMLElement>(`[data-tab-panel-id="${draftPanelId}"]`)!;
     expect(tab).not.toBeNull();
     const status = statusOf(tab)!;
     expect(status.getAttribute("data-activity")).toBeNull();
@@ -214,17 +208,7 @@ describe("mounted DockviewChatTab draft materialization", () => {
     expect(status.getAttribute("data-activity")).toBeNull();
 
     act(() => {
-      useContextTabsStore.setState({
-        draftsByContext: {
-          [CONTEXT]: {
-            draftId: "draft-1",
-            clientRequestId: "req-1",
-            engine: "direct",
-            materializedKey: MATERIALIZED,
-            pick: null,
-          },
-        },
-      });
+      panelApi!.updateParameters({ tabKey: `chat:${MATERIALIZED}`, contentType: "direct" });
     });
     expect(status.getAttribute("data-activity")).toBe("running");
 

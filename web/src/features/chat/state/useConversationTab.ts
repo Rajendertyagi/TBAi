@@ -16,9 +16,7 @@ import {
   useChatTabsStore,
   visibleTabs,
 } from "./chatTabs";
-import { useWelcomeEngineStore } from "./welcomeEngine";
-import { resetDraftPickForDisplayedContext } from "../../workspace/state/draftEngineSync";
-import { useContextTabsStore } from "../../workspace/state/contextTabsStore";
+import { DEFAULT_DRAFT_PICK, useContextTabsStore } from "../../workspace/state/contextTabsStore";
 import { tabBelongsToContext } from "../../workspace/state/workspaceContext";
 import { markValidationRedirect } from "../../workspace/routeFocus";
 
@@ -112,6 +110,7 @@ export function useConversationTab(
           const displayed = displayedContextKey();
           const tabs = visibleTabs(useChatTabsStore.getState()).filter(
             (t) =>
+              t.kind !== "draft" &&
               t.ref !== NEW_DRAFT_TAB_ID &&
               t.ref !== ref &&
               tabBelongsToContext({
@@ -134,13 +133,10 @@ export function useConversationTab(
             // record is discarded/reset with the draft itself).
             const contextKey = displayedContextKey();
             const contexts = useContextTabsStore.getState();
-            contexts.ensureDraft(contextKey);
-            contexts.setDraftPick(contextKey, {
+            const fallbackDraft = contexts.ensureDraft(contextKey);
+            contexts.patchDraftPick(fallbackDraft.draftId, {
+              ...DEFAULT_DRAFT_PICK,
               engine: "opencode",
-              agent: "",
-              model: "",
-              variant: "",
-              autoApprove: useWelcomeEngineStore.getState().autoApprove,
             });
             markValidationRedirect(ref, ROUTES.CHAT_NEW);
             navigate(ROUTES.CHAT_NEW, { replace: true });
@@ -155,15 +151,6 @@ export function useConversationTab(
       cancelled = true;
     };
   }, [isDraft, kind, ref, navigate, location.pathname]);
-
-  useEffect(() => {
-    if (!(kind === "chat" && isDraft)) return;
-    // Restore this context draft's own pick - including a validation-fallback
-    // OpenCode pick recorded on its record - or reset a fresh draft clean.
-    // Context switches while staying on the draft route are handled by
-    // WorkspaceContexts restoring the newly displayed context's pick.
-    resetDraftPickForDisplayedContext();
-  }, [kind, isDraft]);
 
   return { isDraft };
 }

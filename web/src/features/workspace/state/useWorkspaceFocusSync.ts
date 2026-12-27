@@ -87,7 +87,8 @@ export function useWorkspaceFocusSync(
       if (!parsed) return;
       const state = useChatTabsStore.getState();
       if (state.localActiveKey === tabKey) return;
-      if (parsed.kind === "agent") state.presentAgent(parsed.ref);
+      if (parsed.kind === "draft") state.presentDraft(parsed.ref);
+      else if (parsed.kind === "agent") state.presentAgent(parsed.ref);
       else state.presentChat(parsed.ref);
       // URL sync is performed by the localActiveKey effect above — one writer.
     },

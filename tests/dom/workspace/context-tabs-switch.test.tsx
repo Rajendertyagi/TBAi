@@ -220,7 +220,9 @@ describe("context strip always switches context", () => {
     expect(tabSelected("Chats")).toBe("true");
     // Dismissal is presentation only: the project chat and its folder row stay.
     expect(useContextTabsStore.getState().dismissedContextIds).toEqual(["project:alpha"]);
-    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:new");
+    const chatsDraft = useContextTabsStore.getState().draftsByContext.chats;
+    expect(chatsDraft).toBeDefined();
+    expect(useChatTabsStore.getState().localActiveKey).toBe(`draft:${chatsDraft!.draftId}`);
   });
 
   it("navigates to the remembered standalone only when its row is confirmed", async () => {

@@ -8,6 +8,8 @@ import { logger } from "@/lib/logger";
 import { useOpenCodeRuntimeContext } from "./opencodeRuntimeContext";
 import { persistAutoApprove } from "./autoApproveWrite";
 import { useWelcomeEngineStore } from "../chat/state/welcomeEngine";
+import { useDraftIdentity } from "../workspace/state/workspaceContextProvider";
+import { findDraftById, useContextTabsStore } from "../workspace/state/contextTabsStore";
 
 /**
  * The Auto Approval shield — a session convenience switch, not a grant.
@@ -122,13 +124,27 @@ export function OpenCodeShieldChip() {
   const runtime = useOpenCodeRuntimeContext();
   const conversationId = runtime?.conversationId ?? "";
   const draft = !conversationId;
+  const draftIdentity = useDraftIdentity();
+  const scopedAutoApprove = useContextTabsStore((s) =>
+    draft && draftIdentity
+      ? (findDraftById(s.draftsByContext, draftIdentity.draftId)?.draft.pick?.autoApprove ?? false)
+      : null,
+  );
   // Shared config from the activated host — one conversation read per panel.
   const config = runtime?.config ?? null;
-  const draftAutoApprove = useWelcomeEngineStore((s) => s.autoApprove);
-  const setDraftAutoApprove = useWelcomeEngineStore((s) => s.setAutoApprove);
+  const welcomeAutoApprove = useWelcomeEngineStore((s) => s.autoApprove);
+  const setWelcomeAutoApprove = useWelcomeEngineStore((s) => s.setAutoApprove);
+  const draftAutoApprove = scopedAutoApprove ?? welcomeAutoApprove;
+  const setDraftAutoApprove = (next: boolean) => {
+    if (draftIdentity) {
+      useContextTabsStore.getState().patchDraftPick(draftIdentity.draftId, { autoApprove: next });
+      return;
+    }
+    setWelcomeAutoApprove(next);
+  };
 
   // Authoritative value: the persisted conversation config (bound) or the
-  // welcome-engine draft. Never the runtime policy cache.
+  // per-draft pick. Never the runtime policy cache.
   const authoritative = draft ? draftAutoApprove : (config?.opencodeAutoApprove ?? false);
   const [enabled, setEnabled] = useState(authoritative);
   const [busy, setBusy] = useState(false);

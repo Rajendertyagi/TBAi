@@ -131,7 +131,9 @@ describe("validation owns route corrections (audit M3)", () => {
     await settle();
 
     expect(path()).toBe("/chat/new");
-    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:new");
+    const chatsDraft = useContextTabsStore.getState().draftsByContext.chats;
+    expect(chatsDraft).toBeDefined();
+    expect(useChatTabsStore.getState().localActiveKey).toBe(`draft:${chatsDraft!.draftId}`);
   });
 
   it("/code/:id missing -> /chat/new with opencode fallback intent", async () => {
@@ -142,7 +144,7 @@ describe("validation owns route corrections (audit M3)", () => {
     await settle();
 
     expect(path()).toBe("/chat/new");
-    expect(useWelcomeEngineStore.getState().engine).toBe("opencode");
+    expect(useContextTabsStore.getState().draftsByContext.chats?.pick?.engine).toBe("opencode");
   });
 
   it("confirmed-gone fallback stays in the displayed project, never jumps to another project's chat", async () => {

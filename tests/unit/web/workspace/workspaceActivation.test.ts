@@ -182,17 +182,15 @@ describe("workspace activation — wiring guards", () => {
     const source = await Bun.file(
       path.join(REPO_ROOT, "web/src/features/workspace/components/DockviewWorkspace.tsx"),
     ).text();
-    expect(source).toContain("activateWorkspacePanel(canonicalKey)");
+    expect(source).toContain("activateWorkspacePanel(tabKey)");
     expect(source).toContain("activateWorkspacePanel(activeTabKey)");
     // The panel-id -> canonical-key mapping is registered on both activation
-    // paths so a materialized draft's disposal resolves `chat:<id>`. The host
-    // scope is part of the call (each context has its own `chat:new` panel);
-    // matched by invariant, not by formatter line wrapping.
+    // paths so a materialized draft's disposal resolves `chat:<id>` / `agent:<id>`.
     expect(source).toMatch(
-      /if \(panelId\) registerPanelCanonicalKey\(\s*panelId,\s*canonicalKey,\s*contextKey,?\s*\)/,
+      /registerPanelCanonicalKey\(\s*panel\.id,\s*tabKey,\s*contextKey,?\s*\)/,
     );
     expect(source).toMatch(
-      /registerPanelCanonicalKey\(\s*panelIdFor\(activeTabKey\),\s*activeTabKey,\s*contextKey,?\s*\)/,
+      /registerPanelCanonicalKey\(\s*panel\.id,\s*activeTabKey,\s*contextKey,?\s*\)/,
     );
     // Direct history recovery stays chat-only and untouched.
     expect(source).toContain('parsed?.kind === "chat" && parsed.ref !== NEW_DRAFT_TAB_ID');

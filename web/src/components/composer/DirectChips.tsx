@@ -13,6 +13,8 @@ import {
   applyDirectModelSelection,
   applyDirectReasoningSelection,
 } from "@/features/chat/state/directSelection";
+import { useDraftIdentity } from "@/features/workspace/state/workspaceContextProvider";
+import { findDraftById, useContextTabsStore } from "@/features/workspace/state/contextTabsStore";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -45,20 +47,28 @@ export type ConversationCustom = {
 export function ModelChip() {
   const { providers, activeProviderId, selectedProviderId, selectedModelId, selectChatTarget } =
     useSettingsStore();
+  const draftIdentity = useDraftIdentity();
+  const draftPick = useContextTabsStore((s) =>
+    draftIdentity ? findDraftById(s.draftsByContext, draftIdentity.draftId)?.draft.pick : undefined,
+  );
   const aui = useAui();
+  const remoteIdState = useAuiState((s) => s.threadListItem.remoteId ?? null);
   const custom = useAuiState((s) => s.threadListItem.custom) as ConversationCustom | undefined;
   const [open, setOpen] = useState(false);
+  const isScopedDraft = Boolean(draftIdentity && !remoteIdState);
 
   // Every provider's models, grouped under its name (single source in
   // lib/model-groups — the picker list consumes the same groups).
   const groups = buildModelGroups(providers, activeProviderId);
 
-  // Effective selection: one-shot picker override wins, else the conversation
-  // default (custom), else the global active provider's model.
-  let currentProviderId = selectedProviderId ?? custom?.providerId ?? activeProviderId;
+  // Effective selection: per-draft pick owns unsent drafts inside a draft panel;
+  // bound threads use conversation custom; legacy drafts fall back to one-shot.
+  const overrideProviderId = isScopedDraft ? (draftPick?.providerId ?? null) : selectedProviderId;
+  const overrideModelId = isScopedDraft ? (draftPick?.modelId ?? null) : selectedModelId;
+  let currentProviderId = overrideProviderId ?? custom?.providerId ?? activeProviderId;
   let currentModelId: string | undefined;
-  if (selectedModelId) {
-    const owner = resolveModelOwner(groups, selectedModelId);
+  if (overrideModelId) {
+    const owner = resolveModelOwner(groups, overrideModelId);
     if (owner) {
       currentProviderId = owner.providerId;
       currentModelId = owner.modelId;
@@ -77,6 +87,14 @@ export function ModelChip() {
       remoteId = (aui.threadListItem.getState() as { remoteId?: string | null }).remoteId ?? null;
     } catch {
       remoteId = null;
+    }
+    if (!remoteId && draftIdentity) {
+      useContextTabsStore.getState().patchDraftPick(draftIdentity.draftId, {
+        providerId,
+        modelId,
+      });
+      setOpen(false);
+      return;
     }
     const base = (aui.threadListItem.getState().custom ?? {}) as ConversationCustom;
     applyDirectModelSelection({
@@ -146,18 +164,27 @@ export function ModelChip() {
 
 export function ThinkingChip() {
   const [open, setOpen] = useState(false);
+  const draftIdentity = useDraftIdentity();
+  const draftPick = useContextTabsStore((s) =>
+    draftIdentity ? findDraftById(s.draftsByContext, draftIdentity.draftId)?.draft.pick : undefined,
+  );
   const aui = useAui();
+  const remoteIdState = useAuiState((s) => s.threadListItem.remoteId ?? null);
   const custom = useAuiState((s) => s.threadListItem.custom) as ConversationCustom | undefined;
-  // Display follows: one-shot override > conversation default > provider default.
+  const isScopedDraft = Boolean(draftIdentity && !remoteIdState);
+  // Display follows: per-draft pick (scoped draft) or one-shot override > conversation default > provider default.
   const stored = useSettingsStore((s) => s.selectedReasoningLevel);
   const providerDefault = useSettingsStore((s) => {
-    const pid = s.selectedProviderId ?? custom?.providerId ?? s.activeProviderId;
+    const pid =
+      (isScopedDraft ? draftPick?.providerId : s.selectedProviderId) ??
+      custom?.providerId ??
+      s.activeProviderId;
     return s.providers.find((p) => p.id === pid)?.thinking ?? "off";
   });
-  // Show the level that will actually be used. The old code mapped "off" onto a
-  // "Default" label, so a conversation with thinking disabled still read as if
-  // something would happen.
-  const selected: ReasoningLevel = stored ?? custom?.reasoningLevel ?? providerDefault;
+  const effectiveOverride = isScopedDraft
+    ? ((draftPick?.reasoningLevel as ReasoningLevel | null | undefined) ?? null)
+    : stored;
+  const selected: ReasoningLevel = effectiveOverride ?? custom?.reasoningLevel ?? providerDefault;
 
   const handleSelect = (level: ReasoningLevel) => {
     setOpen(false);
@@ -166,6 +193,12 @@ export function ThinkingChip() {
       remoteId = (aui.threadListItem.getState() as { remoteId?: string | null }).remoteId ?? null;
     } catch {
       remoteId = null;
+    }
+    if (!remoteId && draftIdentity) {
+      useContextTabsStore.getState().patchDraftPick(draftIdentity.draftId, {
+        reasoningLevel: level,
+      });
+      return;
     }
     const base = (aui.threadListItem.getState().custom ?? {}) as ConversationCustom;
     applyDirectReasoningSelection<ReasoningLevel>({
