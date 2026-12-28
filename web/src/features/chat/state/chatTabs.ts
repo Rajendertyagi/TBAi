@@ -414,7 +414,7 @@ export const useChatTabsStore = create<ChatTabsState>((set, get) => ({
       );
     const active = get().localActiveKey;
     const parsed = active ? parseTabKey(active) : null;
-    const activeRef = parsed?.ref;
+    const activeRef = parsed && parsed.kind !== "draft" ? parsed.ref : null;
     const stillMember = activeRef ? shared.some((t) => t.ref === activeRef) : false;
     // The user selected a surviving chat while the batch close was in flight:
     // never override that newer selection with a stale fallback.

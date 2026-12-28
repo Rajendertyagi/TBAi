@@ -13,7 +13,8 @@ import {
   hasAttemptedHistoryRecovery,
   isHistoryLoadFailed,
 } from "@web/features/chat/history/useDirectHistoryWindow.ts";
-import { useWelcomeEngineStore } from "@web/features/chat/state/welcomeEngine.ts";
+import { useContextTabsStore } from "@web/features/workspace/state/contextTabsStore.ts";
+import { CHATS_CONTEXT } from "@web/features/workspace/state/workspaceContext.ts";
 import { useWelcomeScopeStore } from "@web/features/chat/state/welcomeScope.ts";
 import { useSettingsStore } from "@web/features/providers/state/providersStore";
 
@@ -522,7 +523,8 @@ describe("Phase 4 — opencode history skip (case C)", () => {
 
   beforeEach(() => {
     invalidateHistoryCache();
-    useWelcomeEngineStore.setState({
+    const draft = useContextTabsStore.getState().ensureDraft(CHATS_CONTEXT);
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, {
       engine: "opencode",
       agent: "test",
       model: "",
@@ -620,7 +622,8 @@ describe("Phase 4 — opencode history skip (case C)", () => {
   });
 
   it("Direct-recognized remoteId still issues fetches normally", async () => {
-    useWelcomeEngineStore.setState({ engine: "direct" });
+    const draft = useContextTabsStore.getState().ensureDraft(CHATS_CONTEXT);
+    useContextTabsStore.getState().patchDraftPick(draft.draftId, { engine: "direct" });
     useWelcomeScopeStore.getState().setScope({ mode: "simple", folderId: null });
     useSettingsStore.getState().revertChatTarget();
 

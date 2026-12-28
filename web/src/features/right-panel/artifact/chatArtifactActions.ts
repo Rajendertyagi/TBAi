@@ -122,7 +122,7 @@ export async function openFenceArtifact(ref: ArtifactRef): Promise<string | null
 export async function resolveActiveScope(): Promise<WorkspaceRef | null> {
   const activeKey = useChatTabsStore.getState().localActiveKey;
   const parsed = activeKey ? parseTabKey(activeKey) : null;
-  if (parsed && parsed.ref !== NEW_DRAFT_TAB_ID) {
+  if (parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID) {
     return resolveConversationScope(parsed.ref);
   }
   const folderId = folderIdOfContext(useContextTabsStore.getState().activeContextId ?? "");

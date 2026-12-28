@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { usePreferencesStore } from "@web/features/preferences/state/preferencesStore";
-import { useChatTabsStore } from "@web/features/chat/state/chatTabs";
+import { draftKey, useChatTabsStore } from "@web/features/chat/state/chatTabs";
+import { peekContextDraft } from "@web/features/workspace/state/contextTabsStore";
 import { ROUTES } from "@web/config/navigation";
 import type { WorkspacePreferencesSnapshot } from "@web/features/preferences/state/types";
 
@@ -88,7 +89,8 @@ describe("IndexRedirect redirect decision (canonical)", () => {
     } as any);
     expect(resolveFreshRootTarget()).toBe(ROUTES.CHAT_NEW);
     expect(useChatTabsStore.getState().hasLocalDraft).toBe(true);
-    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:new");
+    const draft = peekContextDraft("chats")!;
+    expect(useChatTabsStore.getState().localActiveKey).toBe(draftKey(draft.draftId));
   });
 
   it("fresh / with empty shared workspace falls back to /chat/new", () => {

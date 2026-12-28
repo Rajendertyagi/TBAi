@@ -1,12 +1,13 @@
 /**
  * R2b draft identity lifecycle: first send, legacy-strip close, reload, reopen.
  *
- * The draft panel id is immutable (`chat:new`) while the conversation it hosts
- * becomes `chat:<id>`; the Dockview alias and the mount registry must agree on
- * ONE host at every step. The legacy "Chat tabs" strip closes the canonical
- * conversation directly and knows nothing about drafts, so the aliased draft
- * host and its record must be reconciled away from authoritative membership -
- * BEFORE a reload could resurrect them.
+ * Each draft owns a unique immutable panel id (`draft:<draftId>`). On first
+ * send, official `api.updateParameters()` attaches the permanent conversation
+ * reference (`chat:<id>`) to that SAME panel without unmounting its runtime;
+ * the mount registry must agree on ONE host at every step. Shared membership
+ * closes the canonical conversation directly and knows nothing about drafts,
+ * so the draft host and its record must be reconciled away from authoritative
+ * membership - BEFORE a reload could resurrect them.
  *
  * `/api/chat` is answered by the suite's stub provider (a real runtime, no
  * credentials), so the transcript is a trustworthy witness.
@@ -40,13 +41,15 @@ async function tabPanelIds(page: Page, folderId: string): Promise<string[]> {
 }
 
 /** Draft records of the window (sessionStorage), keyed by context. */
-function draftRecords(page: Page): Promise<Record<string, { materializedKey: string | null }>> {
+function draftRecords(
+  page: Page,
+): Promise<Record<string, { draftId: string; materializedKey: string | null }>> {
   return page.evaluate(() => {
     const raw = sessionStorage.getItem("tbai:context-tabs:v2");
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw) as {
-        draftsByContext?: Record<string, { materializedKey: string | null }>;
+        draftsByContext?: Record<string, { draftId: string; materializedKey: string | null }>;
       };
       return parsed.draftsByContext ?? {};
     } catch {
@@ -68,22 +71,38 @@ test("a materialized draft keeps exactly one host through send, legacy close, re
     await expect(page.getByRole("group", { name: "Engine" })).toBeVisible({ timeout: 30000 });
     await page.getByTestId("context-tabs").getByRole("tab", { name: "Identity" }).click();
     await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 20000 });
+    const draftPanelId = `draft:${(await draftRecords(page))[`project:${folderId}`]?.draftId}`;
+    expect(draftPanelId).toMatch(/^draft:[^u]/);
 
     const box = page.getByRole("textbox", { name: /Send a message/ }).first();
     await box.fill(marker);
     await box.press("Enter");
 
-    // ── first send: one aliased host, no second panel ─────────────────────
+    // ── first send: one host, parameters updated in place ─────────────────
     await expect(page).toHaveURL(/#\/chat\/(?!new)/, { timeout: 30000 });
     const conversationId = page.url().match(/#\/chat\/([^/]+)/)![1]!;
     await expect(contextHost(page, folderId)).toHaveCount(1);
-    await expect.poll(() => tabPanelIds(page, folderId), { timeout: 20000 }).toEqual(["chat:new"]);
+    await expect
+      .poll(() => tabPanelIds(page, folderId), { timeout: 20000 })
+      .toEqual([draftPanelId]);
+    await expect(
+      contextHost(page, folderId).locator(
+        `[data-tab-panel-id="${draftPanelId}"] [data-testid="dockview-dv-default-tab"]`,
+      ),
+    ).toHaveCount(1);
+    // The single draft panel now carries the canonical conversation id in its
+    // parameters — one host, never a second panel for the same conversation.
     await expect(
       page.locator(
         `[data-testid="dockview-direct-panel"][data-conversation-id="${conversationId}"]`,
       ),
-    ).toHaveCount(0);
+    ).toHaveCount(1);
     await expect(contextHost(page, folderId).getByTestId("dockview-direct-panel")).toHaveCount(1);
+    await expect(
+      contextHost(page, folderId).locator(
+        `[data-testid="dockview-direct-panel"][data-tab-key="chat:${conversationId}"]`,
+      ),
+    ).toHaveCount(1);
     // The host really serves the conversation: its prompt is in the transcript.
     await expect
       .poll(async () => (await contextHost(page, folderId).textContent()) ?? "", {
@@ -119,7 +138,7 @@ test("a materialized draft keeps exactly one host through send, legacy close, re
     await expect(page.getByTestId("context-tabs")).toBeVisible({ timeout: 20000 });
     await expect
       .poll(
-        () => contextHost(page, folderId).locator('.dv-tab[data-tab-panel-id="chat:new"]').count(),
+        () => contextHost(page, folderId).locator('.dv-tab[data-tab-panel-id^="draft:"]').count(),
         { timeout: 30000 },
       )
       .toBe(0);

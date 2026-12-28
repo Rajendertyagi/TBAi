@@ -165,7 +165,7 @@ export function AppShell() {
   useEffect(() => {
     if (!sharedTabs || !localActiveKey) return;
     const parsed = parseTabKey(localActiveKey);
-    if (!parsed || parsed.ref === "new") return;
+    if (!parsed || parsed.kind === "draft" || parsed.ref === "new") return;
     const isMember = sharedTabs.some((t) => t.ref === parsed.ref);
     const tabs = useChatTabsStore.getState();
     if (!isMember) tabs.markDetached(parsed.ref);

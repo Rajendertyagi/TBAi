@@ -211,7 +211,10 @@ export function ContextTabs() {
     [localActiveKey, hasLocalDraft, detachedRefs, sharedTabs],
   );
   const openRefs = useMemo(
-    () => openTabs.filter((tab) => tab.ref !== NEW_DRAFT_TAB_ID).map((tab) => tab.ref),
+    () =>
+      openTabs
+        .filter((tab) => tab.kind !== "draft" && tab.ref !== NEW_DRAFT_TAB_ID)
+        .map((tab) => tab.ref),
     [openTabs],
   );
 
@@ -220,7 +223,7 @@ export function ContextTabs() {
 
   const activeRef = useMemo(() => {
     const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
-    return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+    return parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   }, [localActiveKey]);
   const activeProbe = activeRef ? probes[activeRef] : undefined;
   // The active conversation that was current when a pending project click was

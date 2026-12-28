@@ -17,12 +17,16 @@ import {
   NEW_DRAFT_TAB_ID,
   activeTab,
   chatKey,
+  draftKey,
   urlForTab,
   useChatTabsStore,
   visibleTabs,
 } from "@web/features/chat/state/chatTabs.ts";
 import { getRailNav, getSettingsNav } from "@web/config/navigation.ts";
-import { useContextTabsStore } from "@web/features/workspace/state/contextTabsStore.ts";
+import {
+  peekContextDraft,
+  useContextTabsStore,
+} from "@web/features/workspace/state/contextTabsStore.ts";
 import { CHATS_CONTEXT } from "@web/features/workspace/state/workspaceContext.ts";
 import type { WorkspacePreferencesSnapshot } from "@web/features/preferences/state/types";
 
@@ -126,7 +130,9 @@ describe("unified tab store (local presentation)", () => {
   it("supports the unsent draft tab and attaches the real id", () => {
     const api = useChatTabsStore.getState();
     api.presentChat(NEW_DRAFT_TAB_ID);
-    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:new");
+    expect(useChatTabsStore.getState().localActiveKey).toBe(
+      draftKey(peekContextDraft(CHATS_CONTEXT)!.draftId),
+    );
     useChatTabsStore.getState().resolveDraftId("real-1", "direct");
     const s = useChatTabsStore.getState();
     expect(s.localActiveKey).toBe("chat:real-1");
@@ -149,7 +155,7 @@ describe("unified tab store (local presentation)", () => {
     const s = useChatTabsStore.getState();
     expect(usePreferencesStore.getState().snapshot?.sharedTabs).toEqual([]);
     expect(s.hasLocalDraft).toBe(true);
-    expect(s.localActiveKey).toBe("chat:new");
+    expect(s.localActiveKey).toBe(draftKey(peekContextDraft(CHATS_CONTEXT)!.draftId));
   });
 
   it("closing a background tab keeps the active tab", async () => {
@@ -189,7 +195,9 @@ describe("tab keys and urls", () => {
     resetStores();
     setSharedTabs(["a"], "a");
     await useChatTabsStore.getState().requestSharedClose("a");
-    expect(useChatTabsStore.getState().localActiveKey).toBe("chat:new");
+    expect(useChatTabsStore.getState().localActiveKey).toBe(
+      draftKey(peekContextDraft(CHATS_CONTEXT)!.draftId),
+    );
   });
 });
 

@@ -98,7 +98,8 @@ export function useActiveWorkbenchScope(): ActiveWorkbenchScope {
   const [resolved, setResolved] = useState<ResolvedScope | null>(null);
 
   const parsed = localActiveKey ? parseTabKey(localActiveKey) : null;
-  const conversationRef = parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+  const conversationRef =
+    parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   // The selected PROJECT context is a real workbench owner even before it has
   // a chat: a registered project with zero chats, or its unsent draft, shares
   // the project's scope. `Chats` has no project, so it resolves through the
@@ -225,7 +226,7 @@ export function useWorkbenchScopePruning(): void {
   const scopes = useRightPanelStore((s) => s.scopes);
   const activeConversationRef = useChatTabsStore((s) => {
     const parsed = s.localActiveKey ? parseTabKey(s.localActiveKey) : null;
-    return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+    return parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   });
   const conversationSweep = conversationSweepIds(scopes, activeConversationRef).join("\n");
   const projectSweep = projectSweepIds(scopes).join("\n");

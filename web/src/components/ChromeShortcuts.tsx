@@ -32,6 +32,7 @@ function displayedContextTabs(): Tab[] {
   const activeKey = useChatTabsStore.getState().localActiveKey;
   const filtered = visibleTabs(useChatTabsStore.getState()).filter(
     (tab) =>
+      tab.kind === "draft" ||
       tab.ref === NEW_DRAFT_TAB_ID ||
       tabBelongsToContext({
         placedContextId: contexts.chatContextById[tab.ref],

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useSettingsStore } from "../../providers/state/providersStore";
-import { chatKey, NEW_DRAFT_TAB_ID, useChatTabsStore } from "./chatTabs";
+import { chatKey, isDraftKey, NEW_DRAFT_TAB_ID, useChatTabsStore } from "./chatTabs";
 
 /**
  * A one-shot model/reasoning pick belongs to the single unsent `chat:new`
@@ -15,9 +15,13 @@ import { chatKey, NEW_DRAFT_TAB_ID, useChatTabsStore } from "./chatTabs";
  * pending pick.
  */
 export function subscribeDraftPickLifecycle(): () => void {
-  const draftKey = chatKey(NEW_DRAFT_TAB_ID);
+  const legacyDraftKey = chatKey(NEW_DRAFT_TAB_ID);
   return useChatTabsStore.subscribe((state, previous) => {
-    if (previous.localActiveKey === draftKey && state.localActiveKey !== draftKey) {
+    const wasDraft =
+      isDraftKey(previous.localActiveKey ?? "") || previous.localActiveKey === legacyDraftKey;
+    const isDraft =
+      isDraftKey(state.localActiveKey ?? "") || state.localActiveKey === legacyDraftKey;
+    if (wasDraft && !isDraft) {
       useSettingsStore.getState().revertChatTarget();
     }
   });

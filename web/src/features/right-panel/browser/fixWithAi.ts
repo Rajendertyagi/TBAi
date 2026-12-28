@@ -102,7 +102,7 @@ export interface ChatSendAction {
 function useActiveConversationId(): string | null {
   return useChatTabsStore((s) => {
     const parsed = s.localActiveKey ? parseTabKey(s.localActiveKey) : null;
-    return parsed && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
+    return parsed && parsed.kind !== "draft" && parsed.ref !== NEW_DRAFT_TAB_ID ? parsed.ref : null;
   });
 }
 
@@ -183,7 +183,12 @@ export function usePublishChatSend(
   const active = useChatTabsStore((s) => {
     if (!conversationId || !s.localActiveKey) return false;
     const parsed = parseTabKey(s.localActiveKey);
-    return parsed !== null && parsed.ref !== NEW_DRAFT_TAB_ID && parsed.ref === conversationId;
+    return (
+      parsed !== null &&
+      parsed.kind !== "draft" &&
+      parsed.ref !== NEW_DRAFT_TAB_ID &&
+      parsed.ref === conversationId
+    );
   });
   const activeRef = useRef(active);
   activeRef.current = active;

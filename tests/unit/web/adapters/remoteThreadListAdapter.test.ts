@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { createRemoteThreadListAdapter } from "@web/adapters/remoteThreadListAdapter.tsx";
 import { currentDraftClientRequestId } from "@web/features/chat/state/materializeDraft";
 import { projectContext } from "@web/features/workspace/state/workspaceContext";
-import { resetContextTabsForTests } from "@web/features/workspace/state/contextTabsStore";
+import {
+  resetContextTabsForTests,
+  useContextTabsStore,
+  type ContextDraftPick,
+} from "@web/features/workspace/state/contextTabsStore";
+import { CHATS_CONTEXT } from "@web/features/workspace/state/workspaceContext";
 import { useWelcomeScopeStore } from "@web/features/chat/state/welcomeScope.ts";
 import { useWelcomeEngineStore } from "@web/features/chat/state/welcomeEngine.ts";
 import { useSettingsStore } from "@web/features/providers/state/providersStore";
@@ -37,6 +42,12 @@ function failure(status: number, error: string): Response {
     status,
     json: async () => ({ error }),
   } as Response;
+}
+
+/** Configure the owning draft record (Package 1: no global picker coupling). */
+function configureDraft(contextId: string, patch: Partial<ContextDraftPick>): void {
+  const draft = useContextTabsStore.getState().ensureDraft(contextId);
+  useContextTabsStore.getState().patchDraftPick(draft.draftId, patch);
 }
 
 describe("adapter initialize() failure contract", () => {
@@ -104,7 +115,7 @@ describe("adapter initialize() — welcome-engine snapshot pass-through", () => 
   });
 
   it("sends the engine + opencode agent/model from the draft store on create", async () => {
-    useWelcomeEngineStore.setState({
+    configureDraft(CHATS_CONTEXT, {
       engine: "opencode",
       agent: "coder",
       model: "openai/gpt-4o",
@@ -136,7 +147,7 @@ describe("adapter initialize() — welcome-engine snapshot pass-through", () => 
   });
 
   it("materializes the draft Auto shield into the create payload", async () => {
-    useWelcomeEngineStore.setState({
+    configureDraft(CHATS_CONTEXT, {
       engine: "opencode",
       agent: "coder",
       model: "openai/gpt-4o",
@@ -161,7 +172,7 @@ describe("adapter initialize() — welcome-engine snapshot pass-through", () => 
   });
 
   it("a draft with Auto off materializes as manual (fail closed)", async () => {
-    useWelcomeEngineStore.setState({
+    configureDraft(CHATS_CONTEXT, {
       engine: "opencode",
       agent: "coder",
       model: "openai/gpt-4o",
@@ -335,8 +346,12 @@ describe("adapter initialize() — Phase 2 one-shot draft carry", () => {
   }
 
   it("[P2-06] Direct draft carries one-shot provider/model/reasoning into POST", async () => {
-    useSettingsStore.getState().selectChatTarget("prov-one", "model-one");
-    useSettingsStore.getState().setSelectedReasoningLevel("high");
+    configureDraft(CHATS_CONTEXT, {
+      engine: "direct",
+      providerId: "prov-one",
+      modelId: "model-one",
+      reasoningLevel: "high",
+    });
     const captured = capturePosts();
 
     const adapter = createRemoteThreadListAdapter();
@@ -363,8 +378,12 @@ describe("adapter initialize() — Phase 2 one-shot draft carry", () => {
   });
 
   it("[P2-06b] a failed project create preserves scope: one request, same fields, same key", async () => {
-    useSettingsStore.getState().selectChatTarget("prov-retry", "model-retry");
-    useSettingsStore.getState().setSelectedReasoningLevel("low");
+    configureDraft(projectContext("gone"), {
+      engine: "direct",
+      providerId: "prov-retry",
+      modelId: "model-retry",
+      reasoningLevel: "low",
+    });
     const bodies: unknown[] = [];
     globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
       if (String(url).endsWith("/api/conversations") && init?.method === "POST") {
