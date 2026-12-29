@@ -440,7 +440,6 @@ function Composer({
       if (snapshot.engine !== "opencode") {
         // Engine flipped between render and click: fall back to the library
         // Direct send rather than dropping the user's click.
-        setCodeSending(false);
         sendViaRuntime();
         return;
       }

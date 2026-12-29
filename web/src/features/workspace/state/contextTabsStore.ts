@@ -64,10 +64,6 @@ export interface ContextTabsState {
   reopenContext: (contextId: string) => void;
   /** Create the context's draft if absent and return it. */
   ensureDraft: (contextId: string) => ContextDraft;
-  /** Record the engine chosen for the context's current draft. */
-  setDraftEngine: (contextId: string, engine: "direct" | "opencode") => void;
-  /** Record the full generation config for a draft (context or specific draftId). */
-  setDraftPick: (contextId: string, pick: ContextDraftPick) => void;
   /** Patch one draft's generation config by draftId without touching shared stores. */
   patchDraftPick: (draftId: string, patch: Partial<ContextDraftPick>) => void;
   /** Bind a materialized conversation to the context's draft only when that record is still the originating draft. */
@@ -224,30 +220,6 @@ export const useContextTabsStore = create<ContextTabsState>((set, get) => ({
     set((state) => ({ draftsByContext: { ...state.draftsByContext, [contextId]: draft } }));
     persistContextTabsRecord(get());
     return draft;
-  },
-
-  setDraftEngine: (contextId, engine) => {
-    const draft = get().draftsByContext[contextId];
-    if (!draft || draft.engine === engine) return;
-    set((state) => ({
-      draftsByContext: {
-        ...state.draftsByContext,
-        [contextId]: { ...state.draftsByContext[contextId]!, engine },
-      },
-    }));
-    persistContextTabsRecord(get());
-  },
-
-  setDraftPick: (contextId, pick) => {
-    const draft = get().draftsByContext[contextId];
-    if (!draft) return;
-    set((state) => ({
-      draftsByContext: {
-        ...state.draftsByContext,
-        [contextId]: { ...state.draftsByContext[contextId]!, engine: pick.engine, pick },
-      },
-    }));
-    persistContextTabsRecord(get());
   },
 
   patchDraftPick: (draftId, patch) => {

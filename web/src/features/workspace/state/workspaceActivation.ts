@@ -19,15 +19,15 @@
  * removed by canonical reconciliation (conversation closed elsewhere). The
  * unmount fires on every genuine removal regardless of the close-callback path.
  *
- * A materialized draft keeps the immutable Dockview id `chat:new` while its
- * canonical key becomes `chat:<id>`. `registerPanelCanonicalKey` records that
- * mapping when activation happens; `disposeWorkspacePanelById` resolves it at
- * unmount. The mapping is independent of the draft alias, so it survives the
- * `alias.clear()` that precedes a fresh-draft `replacePanel` — every genuine
- * removal of the draft panel clears the materialized conversation's state.
+ * A materialized draft keeps the immutable Dockview id `draft:<draftId>` while
+ * `api.updateParameters()` changes its canonical key to `chat:<id>` or
+ * `agent:<id>`. `registerPanelCanonicalKey` records that mapping when
+ * activation happens; `disposeWorkspacePanelById` resolves it at unmount, so
+ * every genuine removal of the draft panel clears the materialized
+ * conversation's state.
  *
- * The new-draft tab (`chat:new`) is never activatable — it is a transient host
- * whose runtime is materialized in place, not a conversation visit.
+ * An unsent draft (`draft:<draftId>`) is never activatable — it is a transient
+ * host whose runtime is materialized in place, not a conversation visit.
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { NEW_DRAFT_TAB_ID, parseTabKey } from "../../chat/state/chatTabs";
@@ -37,14 +37,13 @@ const startedPanels = new Set<string>();
 /** Per-key activation generation; retained across dispose so re-activation bumps it. */
 const activationGenerations = new Map<string, number>();
 /**
- * Dockview panel id -> canonical key, for aliased panels only (a materialized
- * draft's id stays `chat:new` while its canonical key is `chat:<id>`). Written
- * on activation, consumed once on genuine disposal. Independent of the draft
- * alias so it survives `alias.clear()` before a fresh-draft replacement.
+ * Dockview panel id -> canonical key, for materialized draft panels only (the
+ * panel id stays `draft:<draftId>` while its canonical key is `chat:<id>` or
+ * `agent:<id>`). Written on activation, consumed once on genuine disposal.
  *
  * Keyed by HOST (`scope|panelId`): every workspace context has its own
- * Dockview instance and therefore its own `chat:new` panel, so the immutable
- * panel id alone is not unique in the window.
+ * Dockview instance and therefore its own draft panels, so the immutable panel
+ * id alone is not unique in the window.
  */
 const panelCanonicalKeys = new Map<string, string>();
 
@@ -99,8 +98,8 @@ export function disposeWorkspacePanel(tabKey: string): void {
 
 /**
  * Remember that Dockview panel `panelId` hosts canonical key `canonicalKey`.
- * Only aliased panels need a mapping (draft materialization); ordinary panels
- * have `panelId === canonicalKey` and the draft itself is never activatable.
+ * Only materialized draft panels need a mapping; ordinary panels have
+ * `panelId === canonicalKey` and an unsent draft is never activatable.
  * Idempotent and safe to call from every activation path.
  */
 export function registerPanelCanonicalKey(
@@ -117,10 +116,9 @@ export function registerPanelCanonicalKey(
 /**
  * Dispose the activation state for a genuinely removed Dockview panel.
  *
- * Resolves the canonical key through the alias mapping when present, so a
- * materialized draft clears its `chat:<id>` state even when the draft alias was
- * already cleared (fresh-draft `replacePanel`). Falls back to the raw id for
- * ordinary panels. The mapping is consumed once, on disposal.
+ * Resolves the canonical key through the panel mapping when present, so a
+ * materialized draft clears its `chat:<id>` / `agent:<id>` state. Falls back to
+ * the raw id for ordinary panels. The mapping is consumed once, on disposal.
  */
 export function disposeWorkspacePanelById(panelId: string, hostId?: string): void {
   const key = hostKey(panelId, hostId);

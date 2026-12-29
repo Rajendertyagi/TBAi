@@ -3,10 +3,10 @@
  * `defaultTabComponent` so it applies to all panels including restored layouts
  * without changing `addPanel` or persisted JSON.
  *
- * Subscribes natively to `api.onDidParametersChange` so a draft panel whose
- * `params.tabKey` transitions from `draft:<id>` to `chat:<convId>` or
- * `agent:<convId>` immediately picks up its live activity indicator without
- * any side-channel alias or store lookup.
+ * Reads the live merged `props.params` Dockview passes to the header part, so a
+ * draft panel whose `params.tabKey` transitions from `draft:<id>` to
+ * `chat:<convId>` or `agent:<convId>` immediately picks up its live activity
+ * indicator without any side-channel alias, store lookup, or extra subscription.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IDockviewDefaultTabProps, IDockviewPanelHeaderProps } from "dockview-react";
@@ -32,32 +32,12 @@ function usePanelTitle(api: IDockviewDefaultTabProps["api"]): string {
   return title;
 }
 
-function readTabKey(api: IDockviewDefaultTabProps["api"]): string {
-  const raw = typeof api.getParameters === "function" ? api.getParameters() : undefined;
-  const parsed = parsePanelParams(raw);
-  return parsed?.tabKey ?? api.id;
-}
-
-function usePanelTabKey(api: IDockviewDefaultTabProps["api"]): string {
-  const [tabKey, setTabKey] = useState(() => readTabKey(api));
-  useEffect(() => {
-    setTabKey(readTabKey(api));
-    if (typeof api.onDidParametersChange !== "function") return;
-    const disposable = api.onDidParametersChange((nextParams) => {
-      const parsed = parsePanelParams(nextParams);
-      setTabKey(parsed?.tabKey ?? api.id);
-    });
-    return () => disposable.dispose();
-  }, [api]);
-  return tabKey;
-}
-
 export function createDockviewChatTab(): React.FunctionComponent<IDockviewPanelHeaderProps> {
   return function DockviewChatTab(props: IDockviewDefaultTabProps) {
     const { api, hideClose, closeActionOverride, onPointerDown, onPointerUp, onPointerLeave } =
       props;
     const title = usePanelTitle(api);
-    const tabKey = usePanelTabKey(api);
+    const tabKey = parsePanelParams(props.params)?.tabKey ?? api.id;
     const conversationId = resolveActivityConversationId(tabKey);
     const activity = useConversationActivity(conversationId);
     const middleDown = useRef(false);

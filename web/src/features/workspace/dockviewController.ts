@@ -172,7 +172,7 @@ export class DockviewController {
   private readonly disposables: Disposable[] = [];
 
   private openTabKeys: string[];
-  /** Last mapped desired set pushed to reconciliation (idempotency guard). */
+  /** Last desired set pushed to reconciliation (idempotency guard). */
   private lastDesiredKeys: string[] | null = null;
   /**
    * True from construction until the initial restore settles. Key updates that
@@ -260,9 +260,8 @@ export class DockviewController {
     for (const id of [...this.closedByUser]) {
       if (!desired.has(id)) this.closedByUser.delete(id);
     }
-    // Idempotent: compare the MAPPED desired keys (the draft alias can collapse
-    // several raw keys onto one panel), so a re-push of the same set - the
-    // every-render effect does exactly that - schedules no reconciliation.
+    // Idempotent: compare the desired keys, so a re-push of the same set -
+    // the every-render effect does exactly that - schedules no reconciliation.
     const mapped = this.desiredKeys();
     if (
       this.lastDesiredKeys !== null &&
