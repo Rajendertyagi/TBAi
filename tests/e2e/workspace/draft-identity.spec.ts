@@ -182,17 +182,16 @@ test("a materialized draft keeps exactly one host through send, legacy close, re
 
 /**
  * Package 1 acceptance: a live Direct draft stream must keep its exact runtime
- * and panel identity while the user opens ANOTHER context's draft mid-stream.
- * The DOM marker on the live host node cannot survive a remount, and the
- * numbered tokens prove zero lost deltas.
+ * and panel identity while the user clicks "+ New Chat" WITHIN THE SAME PROJECT
+ * mid-stream (the original failure scenario). The DOM marker on the live host
+ * node cannot survive a remount, and the numbered tokens prove zero lost deltas.
  */
-test("a live Direct draft stream survives opening another draft with no lost tokens or remount", async ({
+test("a live Direct draft stream survives + New Chat in the same project with no lost tokens or remount", async ({
   page,
   request,
 }) => {
   test.setTimeout(180_000);
   const folderA = await createProject(request, "Stream Alpha");
-  const folderB = await createProject(request, "Stream Beta");
   const marker = `draft-stream-${Date.now()}`;
   const words = Array.from({ length: 18 }, (_, index) => `token${String(index).padStart(2, "0")}`);
   const reply = `${words.join(" ")} complete`;
@@ -223,20 +222,24 @@ test("a live Direct draft stream survives opening another draft with no lost tok
       .poll(async () => (await alphaHost.textContent()) ?? "", { timeout: 20000 })
       .toContain("token00");
 
-    // Open a DIFFERENT context's draft while Alpha's stream is still in flight.
-    await strip.getByRole("tab", { name: "Stream Beta" }).click();
+    // Click "+ New Chat" WITHIN THE SAME PROJECT while Alpha's stream is in flight.
+    await page.getByTestId("dockview-workspace").getByRole("button", { name: "New Chat" }).click();
     await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 20000 });
-    const betaDraftId = (await draftRecords(page))[`project:${folderB}`]?.draftId;
-    expect(betaDraftId).toBeTruthy();
-    expect(betaDraftId).not.toBe(alphaDraftId);
-    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${betaDraftId}"]`)).toHaveCount(1);
+    const freshDraftId = (await draftRecords(page))[`project:${folderA}`]?.draftId;
+    expect(freshDraftId).toBeTruthy();
+    expect(freshDraftId).not.toBe(alphaDraftId);
+    await expect(
+      contextHost(page, folderA).locator(`.dv-tab[data-tab-panel-id="draft:${freshDraftId}"]`),
+    ).toHaveCount(1);
     await page
       .getByRole("textbox", { name: /Send a message/ })
       .first()
-      .fill("beta unsent draft");
+      .fill("same-project unsent draft");
 
-    // Return to Alpha: same host node, complete reply, real conversation identity.
-    await strip.getByRole("tab", { name: "Stream Alpha" }).click();
+    // Return to Alpha's materialized panel: same host node, complete reply, real id.
+    await contextHost(page, folderA)
+      .locator(`.dv-tab[data-tab-panel-id="${alphaPanelId}"]`)
+      .click();
     await expect(page).toHaveURL(new RegExp(`#/chat/${conversationId}$`), { timeout: 20000 });
     await expect
       .poll(async () => (await alphaHost.textContent()) ?? "", { timeout: 30000 })

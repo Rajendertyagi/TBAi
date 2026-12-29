@@ -433,16 +433,17 @@ function Composer({
   const sendOpenCodeDraft = async () => {
     if (codeSending || !composerText.trim()) return;
     const owner = draftIdentity?.contextKey ?? workspaceContextKey ?? CHATS_CONTEXT;
-    const snapshot = captureDraftSnapshot(owner, draftIdentity?.draftId);
-    if (snapshot.engine !== "opencode") {
-      // Engine flipped between render and click: fall back to the library
-      // Direct send rather than dropping the user's click.
-      sendViaRuntime();
-      return;
-    }
     setCodeSending(true);
     setCodeSendError(null);
     try {
+      const snapshot = captureDraftSnapshot(owner, draftIdentity?.draftId);
+      if (snapshot.engine !== "opencode") {
+        // Engine flipped between render and click: fall back to the library
+        // Direct send rather than dropping the user's click.
+        setCodeSending(false);
+        sendViaRuntime();
+        return;
+      }
       const created = await materializeDraft(snapshot);
       setPendingFirstMessage(created.id, composerText);
       clearComposerDraft(threadKey);

@@ -51,7 +51,10 @@ async function pickReasoning(page: Page, label: string): Promise<void> {
   await page.getByRole("menuitem", { name: label, exact: true }).click();
 }
 
-async function sendAndCaptureCreate(page: Page, text: string): Promise<Record<string, unknown>> {
+async function sendAndCaptureCreate(
+  page: Page,
+  text: string,
+): Promise<{ body: Record<string, unknown>; row: Record<string, unknown> }> {
   const createPromise = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -63,7 +66,9 @@ async function sendAndCaptureCreate(page: Page, text: string): Promise<Record<st
   await composer.press("Enter");
   const response = await createPromise;
   expect(response.ok()).toBe(true);
-  return (await response.json()) as Record<string, unknown>;
+  const body = response.request().postDataJSON() as Record<string, unknown>;
+  const row = (await response.json()) as Record<string, unknown>;
+  return { body, row };
 }
 
 test("two context drafts keep independent picker configs through real sends", async ({
@@ -72,8 +77,8 @@ test("two context drafts keep independent picker configs through real sends", as
 }) => {
   test.setTimeout(180_000);
   const provider2Id = await registerSecondProvider(request);
-  const alpha = await createProject(request, "Config Alpha");
-  const beta = await createProject(request, "Config Beta");
+  const alphaFolder = await createProject(request, "Config Alpha");
+  const betaFolder = await createProject(request, "Config Beta");
   const markerA = `config-alpha-${Date.now()}`;
   const markerB = `config-beta-${Date.now()}`;
   const createdIds: string[] = [];
@@ -107,24 +112,25 @@ test("two context drafts keep independent picker configs through real sends", as
     await expect(page.getByRole("button", { name: "e2e-stub-2", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Low", exact: true })).toBeVisible();
 
-    const alphaRow = await sendAndCaptureCreate(page, markerA);
-    createdIds.push(String(alphaRow.id));
-    expect(alphaRow.providerId).toBe(provider2Id);
-    expect(alphaRow.modelId).toBe("e2e-stub-2");
-    expect(alphaRow.reasoningLevel).toBe("low");
-    expect(alphaRow.workspaceFolderId).toBe(alpha);
+    const alpha = await sendAndCaptureCreate(page, markerA);
+    createdIds.push(String(alpha.row.id));
+    // Assert the OUTGOING create request body, not just the echoed response.
+    expect(alpha.body.providerId).toBe(provider2Id);
+    expect(alpha.body.modelId).toBe("e2e-stub-2");
+    expect(alpha.body.reasoningLevel).toBe("low");
+    expect(alpha.body.workspaceFolderId).toBe(alphaFolder);
 
     // Beta's draft still carries its own config after Alpha materialized.
     await strip.getByRole("tab", { name: "Config Beta" }).click();
     await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 20000 });
     await expect(page.getByRole("button", { name: "e2e-stub-1", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
-    const betaRow = await sendAndCaptureCreate(page, markerB);
-    createdIds.push(String(betaRow.id));
-    expect(betaRow.providerId).not.toBe(provider2Id);
-    expect(betaRow.modelId).toBe("e2e-stub-1");
-    expect(betaRow.reasoningLevel).toBe("high");
-    expect(betaRow.workspaceFolderId).toBe(beta);
+    const beta = await sendAndCaptureCreate(page, markerB);
+    createdIds.push(String(beta.row.id));
+    expect(beta.body.providerId).not.toBe(provider2Id);
+    expect(beta.body.modelId).toBe("e2e-stub-1");
+    expect(beta.body.reasoningLevel).toBe("high");
+    expect(beta.body.workspaceFolderId).toBe(betaFolder);
   } finally {
     for (const id of createdIds) {
       await request.delete(`/api/conversations/${id}`).catch(() => undefined);

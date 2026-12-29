@@ -19,7 +19,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { STUB_MODEL_NAME } from "../../harness/opencodeStubConfig";
+import { STUB_MODEL_ID, STUB_MODEL_NAME, STUB_PROVIDER_ID } from "../../harness/opencodeStubConfig";
 
 const ROUTE_TIMEOUT_MS = 30_000;
 const SERVER_TIMEOUT_MS = 120_000;
@@ -195,6 +195,151 @@ test("an OpenCode stream completes across a project-context switch with no lost 
   } finally {
     if (conversationId) {
       await page.request.delete(`/api/conversations/${conversationId}`).catch(() => undefined);
+    }
+  }
+});
+
+/**
+ * Package 1 acceptance (original failure scenario): an OpenCode turn must keep
+ * its exact runtime while the user clicks "+ New Chat" WITHIN THE SAME PROJECT
+ * mid-stream. Also proves OpenCode per-draft config isolation through the real
+ * engine/shield pickers and OUTGOING POST /api/conversations request bodies.
+ */
+test("an OpenCode stream survives + New Chat in the same project with isolated draft config", async ({
+  page,
+  request,
+}) => {
+  test.skip(!hasManagedHarness, "managed context-switch harness env is not set");
+  test.setTimeout(300_000);
+  const expectedText = requireEnv("TBAI_RESTART_EXPECTED_TEXT");
+  const stubControl = requireEnv("TBAI_RESTART_STUB_CONTROL");
+  const tempRoot = requireEnv("TBAI_RESTART_TEMP_ROOT");
+  const projectA = await registerProject(request, tempRoot, "Same Project A");
+  const createdIds: string[] = [];
+  const readDraftId = () =>
+    page.evaluate((key: string) => {
+      const raw = sessionStorage.getItem("tbai:context-tabs:v2");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        draftsByContext?: Record<string, { draftId: string }>;
+      };
+      return parsed.draftsByContext?.[key]?.draftId ?? null;
+    }, `project:${projectA}`);
+
+  try {
+    await page.goto("/#/code");
+    await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: ROUTE_TIMEOUT_MS });
+    await strip(page).getByRole("tab", { name: "Same Project A" }).click();
+    await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: ROUTE_TIMEOUT_MS });
+    await configureOpenCode(page);
+    const alphaDraftId = await readDraftId();
+    expect(alphaDraftId).toBeTruthy();
+
+    const createResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/conversations",
+      { timeout: SERVER_TIMEOUT_MS },
+    );
+    const promptResponsePromise = page
+      .waitForResponse(
+        (response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "POST" &&
+            /^\/api\/opencode\/(?:api\/)?session\/[^/]+\/prompt$/.test(url.pathname)
+          );
+        },
+        { timeout: SERVER_TIMEOUT_MS },
+      )
+      .catch(() => null);
+    const composer = page.getByRole("textbox", { name: /Send a message/ });
+    await composer.fill("stream across a same-project new chat");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    const createResponse = await createResponsePromise;
+    expect(createResponse.ok()).toBe(true);
+    const alphaBody = createResponse.request().postDataJSON() as Record<string, unknown>;
+    expect(alphaBody.engine).toBe("opencode");
+    expect(alphaBody.opencodeModel).toBe(`${STUB_PROVIDER_ID}/${STUB_MODEL_ID}`);
+    expect(alphaBody.opencodeAutoApprove).toBe(false);
+    expect(alphaBody.workspaceFolderId).toBe(projectA);
+    const created = (await createResponse.json()) as { id: string };
+    createdIds.push(created.id);
+    expect((await promptResponsePromise).ok()).toBe(true);
+
+    const host = panel(page, projectA, created.id);
+    await expect(host).toHaveCount(1, { timeout: SERVER_TIMEOUT_MS });
+    await host.evaluate((element) => element.setAttribute("data-r2b-marker", "same-host"));
+    await expect
+      .poll(async () => (await host.textContent()) ?? "", { timeout: SERVER_TIMEOUT_MS })
+      .toContain("token00");
+
+    // Click "+ New Chat" WITHIN THE SAME PROJECT while the turn is mid-stream.
+    await page.getByTestId("dockview-workspace").getByRole("button", { name: "New Chat" }).click();
+    await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: ROUTE_TIMEOUT_MS });
+    const freshDraftId = await readDraftId();
+    expect(freshDraftId).toBeTruthy();
+    expect(freshDraftId).not.toBe(alphaDraftId);
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${freshDraftId}"]`)).toHaveCount(1);
+    // Configure the fresh draft via real pickers: OpenCode + Auto on.
+    const freshHost = page.locator(
+      `[data-testid="draft-chat-host"][data-draft-id="${freshDraftId}"]`,
+    );
+    const openCode = freshHost.getByRole("group", { name: "Engine" }).getByRole("button", {
+      name: "OpenCode",
+    });
+    if ((await openCode.getAttribute("aria-pressed")) !== "true") await openCode.click();
+    await expect(openCode).toHaveAttribute("aria-pressed", "true");
+    await freshHost.getByRole("button", { name: "Auto-approve permissions: off" }).click();
+    await expect(
+      freshHost.getByRole("button", { name: "Auto-approve permissions: on" }),
+    ).toBeVisible();
+    await freshHost
+      .getByRole("textbox", { name: /Send a message/ })
+      .first()
+      .fill("fresh unsent draft");
+    expect((await host.textContent()) ?? "").not.toContain(expectedText);
+
+    // Release the barrier and return to the original materialized panel.
+    const released = await request.post(`${stubControl}/__e2e/release`);
+    expect(released.ok()).toBe(true);
+    await page
+      .locator(`[data-testid="workspace-context-project:${projectA}"]`)
+      .locator(`.dv-tab[data-tab-panel-id="draft:${alphaDraftId}"]`)
+      .click();
+    await expect
+      .poll(async () => (await host.textContent()) ?? "", { timeout: SERVER_TIMEOUT_MS })
+      .toContain(expectedText);
+    expect(await host.getAttribute("data-r2b-marker")).toBe("same-host");
+    await expect(host).toHaveCount(1);
+
+    // The fresh draft's own config reaches its outgoing create request.
+    await page
+      .locator(`[data-testid="workspace-context-project:${projectA}"]`)
+      .locator(`.dv-tab[data-tab-panel-id="draft:${freshDraftId}"]`)
+      .click();
+    const freshCreatePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/conversations",
+      { timeout: SERVER_TIMEOUT_MS },
+    );
+    await freshHost
+      .getByRole("textbox", { name: /Send a message/ })
+      .first()
+      .fill("fresh draft send");
+    await freshHost.getByRole("button", { name: "Send message" }).click();
+    const freshCreate = await freshCreatePromise;
+    expect(freshCreate.ok()).toBe(true);
+    const freshBody = freshCreate.request().postDataJSON() as Record<string, unknown>;
+    expect(freshBody.engine).toBe("opencode");
+    expect(freshBody.opencodeAutoApprove).toBe(true);
+    expect(freshBody.workspaceFolderId).toBe(projectA);
+    createdIds.push(((await freshCreate.json()) as { id: string }).id);
+  } finally {
+    for (const id of createdIds) {
+      await request.delete(`/api/conversations/${id}`).catch(() => undefined);
     }
   }
 });

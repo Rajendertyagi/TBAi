@@ -518,35 +518,56 @@ test.describe("Dockview workspace (hermetic)", () => {
     await page.mouse.up();
     await expect(page.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
 
-    // Wait for the debounced native toJSON() layout write before reloading.
+    // Read the exact native toJSON() split geometry (sizes + group placement)
+    // once the debounced layout write has landed.
+    const readSplit = () =>
+      page.evaluate(() => {
+        const windowId = sessionStorage.getItem("tbai:window-id");
+        const raw = windowId
+          ? localStorage.getItem(`tbai:dockview-layout:v2:${windowId}:chats`)
+          : null;
+        if (!raw) return null;
+        try {
+          const rec = JSON.parse(raw);
+          const root = rec?.layout?.grid?.root;
+          if (root?.type !== "branch" || !Array.isArray(root.data)) return null;
+          return root.data.map((leaf: { size: number; data: { views: string[] } }) => ({
+            size: leaf.size,
+            views: leaf.data.views,
+          }));
+        } catch {
+          return null;
+        }
+      });
     await expect
       .poll(
-        async () =>
-          page.evaluate(
-            ({ d1, d2 }) => {
-              const windowId = sessionStorage.getItem("tbai:window-id");
-              const raw = windowId
-                ? localStorage.getItem(`tbai:dockview-layout:v2:${windowId}:chats`)
-                : null;
-              if (!raw) return false;
-              try {
-                const rec = JSON.parse(raw);
-                return (
-                  rec?.layout?.grid?.root?.type === "branch" && raw.includes(d1) && raw.includes(d2)
-                );
-              } catch {
-                return false;
-              }
-            },
-            { d1: `draft:${draft1Id}`, d2: `draft:${draft2Id}` },
-          ),
+        async () => {
+          const split = await readSplit();
+          return (
+            split &&
+            split.length === 2 &&
+            split.some((g) => g.views.includes(`draft:${draft1Id}`)) &&
+            split.some((g) => g.views.includes(`draft:${draft2Id}`))
+          );
+        },
         { timeout: 5000, intervals: [100, 250, 500] },
       )
       .toBe(true);
+    const splitBefore = await readSplit();
+    expect(splitBefore).not.toBeNull();
+    const groupWidthsBefore = await page
+      .locator(".dv-groupview")
+      .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
 
     await page.reload();
     await expect(page.getByTestId("dockview-workspace")).toBeVisible({ timeout: 15000 });
     await expect(page.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
+    // Exact split sizes and panel placement survive native toJSON()/fromJSON().
+    await expect.poll(readSplit, { timeout: 15000 }).toEqual(splitBefore);
+    const groupWidthsAfter = await page
+      .locator(".dv-groupview")
+      .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+    expect(groupWidthsAfter).toEqual(groupWidthsBefore);
     await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${draft1Id}"]`)).toHaveCount(1);
     await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${draft2Id}"]`)).toHaveCount(1);
     await expect(
