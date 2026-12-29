@@ -84,7 +84,7 @@ test("an OpenCode stream completes across a project-context switch with no lost 
   const stubControl = requireEnv("TBAI_RESTART_STUB_CONTROL");
   const tempRoot = requireEnv("TBAI_RESTART_TEMP_ROOT");
   const projectA = await registerProject(request, tempRoot, "Switch A");
-  await registerProject(request, tempRoot, "Switch B");
+  const projectB = await registerProject(request, tempRoot, "Switch B");
   let conversationId: string | null = null;
 
   try {
@@ -138,13 +138,38 @@ test("an OpenCode stream completes across a project-context switch with no lost 
       .poll(async () => (await host.textContent()) ?? "", { timeout: SERVER_TIMEOUT_MS })
       .toContain("token00");
 
-    // Switch the whole workspace context while the turn is mid-stream.
+    // Switch the whole workspace context while the turn is mid-stream and open
+    // a DIFFERENT context's draft (Package 1: unique draft identity per context).
+    const alphaDraftId = await page.evaluate((key: string) => {
+      const raw = sessionStorage.getItem("tbai:context-tabs:v2");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        draftsByContext?: Record<string, { draftId: string }>;
+      };
+      return parsed.draftsByContext?.[key]?.draftId ?? null;
+    }, `project:${projectA}`);
     await strip(page).getByRole("tab", { name: "Switch B" }).click();
     await expect(strip(page).getByRole("tab", { name: "Switch B" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: ROUTE_TIMEOUT_MS });
+    const betaDraftId = await page.evaluate((key: string) => {
+      const raw = sessionStorage.getItem("tbai:context-tabs:v2");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        draftsByContext?: Record<string, { draftId: string }>;
+      };
+      return parsed.draftsByContext?.[key]?.draftId ?? null;
+    }, `project:${projectB}`);
+    expect(betaDraftId).toBeTruthy();
+    expect(betaDraftId).not.toBe(alphaDraftId);
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${betaDraftId}"]`)).toHaveCount(1);
+    // Typing into B's unsent draft must not disturb A's parked live runtime.
+    await page
+      .getByRole("textbox", { name: /Send a message/ })
+      .first()
+      .fill("beta unsent draft");
     await expect(
       page.locator(`[data-testid="workspace-context-project:${projectA}"]`),
     ).toHaveAttribute("data-active", "false");

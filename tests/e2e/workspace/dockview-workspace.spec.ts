@@ -441,6 +441,127 @@ test.describe("Dockview workspace (hermetic)", () => {
     expect(restartIds).toContain(b.id);
   });
 
+  /**
+   * Package 1 (H6) real-app proof: native Dockview `toJSON()`/`fromJSON()`
+   * restores a split layout containing TWO materialized draft panels whose
+   * immutable ids stay `draft:<draftId>` while `params.tabKey` carries the
+   * canonical `chat:<id>` references. No fabricated layout JSON or fake API.
+   */
+  test("a real split of two materialized draft panels restores after a page reload", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const marker1 = `${MARKER}-mat-draft-1-${Date.now()}`;
+    const marker2 = `${MARKER}-mat-draft-2-${Date.now()}`;
+
+    const readDraftId = () =>
+      page.evaluate(() => {
+        const raw = sessionStorage.getItem("tbai:context-tabs:v2");
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as {
+          draftsByContext?: Record<string, { draftId: string }>;
+        };
+        return parsed.draftsByContext?.chats?.draftId ?? null;
+      });
+
+    await page.goto("/#/chat/new");
+    await expect(page.getByRole("group", { name: "Engine" })).toBeVisible({ timeout: 15000 });
+    const draft1Id = await readDraftId();
+    expect(draft1Id).toBeTruthy();
+    const composer = page.getByRole("textbox", COMPOSER).first();
+    await composer.fill(marker1);
+    await composer.press("Enter");
+    await expect(page).toHaveURL(/#\/chat\/(?!new)/, { timeout: 30000 });
+    const conv1 = page.url().match(/#\/chat\/([^/]+)/)![1]!;
+    created.push(conv1);
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${draft1Id}"]`)).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      page.locator(
+        `[data-testid="dockview-direct-panel"][data-panel-id="draft:${draft1Id}"][data-tab-key="chat:${conv1}"]`,
+      ),
+    ).toHaveCount(1);
+
+    // Open a fresh draft in the same context and materialize it too.
+    await page.getByTestId("dockview-workspace").getByRole("button", { name: "New Chat" }).click();
+    await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 15000 });
+    const draft2Id = await readDraftId();
+    expect(draft2Id).toBeTruthy();
+    expect(draft2Id).not.toBe(draft1Id);
+    await composer.fill(marker2);
+    await composer.press("Enter");
+    await expect(page).toHaveURL(/#\/chat\/(?!new)/, { timeout: 30000 });
+    const conv2 = page.url().match(/#\/chat\/([^/]+)/)![1]!;
+    created.push(conv2);
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${draft2Id}"]`)).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      page.locator(
+        `[data-testid="dockview-direct-panel"][data-panel-id="draft:${draft2Id}"][data-tab-key="chat:${conv2}"]`,
+      ),
+    ).toHaveCount(1);
+
+    // Drive a REAL Dockview split using measured bounding boxes.
+    const aTab = page.locator(`.dv-tab[data-tab-panel-id="draft:${draft1Id}"]`);
+    const bContent = page.locator(".dv-content-container").last();
+    const tabBox = await aTab.boundingBox();
+    const contentBox = await bContent.boundingBox();
+    if (!tabBox || !contentBox) throw new Error("Dockview tab/content box not found");
+    const sx = tabBox.x + tabBox.width / 2;
+    const sy = tabBox.y + tabBox.height / 2;
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx + 10, sy + 10, { steps: 5 });
+    await page.mouse.move(contentBox.x + 6, contentBox.y + contentBox.height / 2, { steps: 20 });
+    await page.mouse.up();
+    await expect(page.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
+
+    // Wait for the debounced native toJSON() layout write before reloading.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            ({ d1, d2 }) => {
+              const windowId = sessionStorage.getItem("tbai:window-id");
+              const raw = windowId
+                ? localStorage.getItem(`tbai:dockview-layout:v2:${windowId}:chats`)
+                : null;
+              if (!raw) return false;
+              try {
+                const rec = JSON.parse(raw);
+                return (
+                  rec?.layout?.grid?.root?.type === "branch" && raw.includes(d1) && raw.includes(d2)
+                );
+              } catch {
+                return false;
+              }
+            },
+            { d1: `draft:${draft1Id}`, d2: `draft:${draft2Id}` },
+          ),
+        { timeout: 5000, intervals: [100, 250, 500] },
+      )
+      .toBe(true);
+
+    await page.reload();
+    await expect(page.getByTestId("dockview-workspace")).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(".dv-groupview")).toHaveCount(2, { timeout: 15000 });
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${draft1Id}"]`)).toHaveCount(1);
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${draft2Id}"]`)).toHaveCount(1);
+    await expect(
+      page.locator(
+        `[data-testid="dockview-direct-panel"][data-panel-id="draft:${draft1Id}"][data-tab-key="chat:${conv1}"]`,
+      ),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(
+        `[data-testid="dockview-direct-panel"][data-panel-id="draft:${draft2Id}"][data-tab-key="chat:${conv2}"]`,
+      ),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("dockview-direct-panel")).toHaveCount(2);
+  });
+
   test("an active response continues while its panel is hidden", async ({ page, request }) => {
     const a = await seedConversation(request, { title: `${MARKER}-hidden` });
     const b = await seedConversation(request, { title: `${MARKER}-hidden-other` });

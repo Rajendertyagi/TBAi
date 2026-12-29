@@ -16,10 +16,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { resetStubStreamShape, setStubStreamShape } from "../helpers/stubProvider.ts";
 
 const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SPEC_DIR, "..", "..", "..");
 const E2E_WORKSPACE = path.join(REPO_ROOT, "tests", ".artifacts", "e2e-workspace");
+
+async function cleanupMarkerConversations(
+  request: APIRequestContext,
+  marker: string,
+): Promise<void> {
+  const list = await request.get("/api/conversations?status=all&limit=100");
+  const body = (await list.json()) as { threads?: Array<{ id: string }> };
+  for (const thread of body.threads ?? []) {
+    const messages = await request.get(`/api/conversations/${thread.id}/messages`);
+    if (!messages.ok()) continue;
+    if ((await messages.text()).includes(marker)) {
+      await request.delete(`/api/conversations/${thread.id}`).catch(() => undefined);
+    }
+  }
+}
 
 async function createProject(request: APIRequestContext, name: string): Promise<string> {
   const projectPath = path.join(E2E_WORKSPACE, "r2b-identity", name.toLowerCase());
@@ -160,14 +176,77 @@ test("a materialized draft keeps exactly one host through send, legacy close, re
       ),
     ).toHaveCount(1);
   } finally {
-    const list = await request.get("/api/conversations?status=all&limit=100");
-    const body = (await list.json()) as { threads?: Array<{ id: string }> };
-    for (const thread of body.threads ?? []) {
-      const messages = await request.get(`/api/conversations/${thread.id}/messages`);
-      if (!messages.ok()) continue;
-      if ((await messages.text()).includes(marker)) {
-        await request.delete(`/api/conversations/${thread.id}`).catch(() => undefined);
-      }
-    }
+    await cleanupMarkerConversations(request, marker);
+  }
+});
+
+/**
+ * Package 1 acceptance: a live Direct draft stream must keep its exact runtime
+ * and panel identity while the user opens ANOTHER context's draft mid-stream.
+ * The DOM marker on the live host node cannot survive a remount, and the
+ * numbered tokens prove zero lost deltas.
+ */
+test("a live Direct draft stream survives opening another draft with no lost tokens or remount", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const folderA = await createProject(request, "Stream Alpha");
+  const folderB = await createProject(request, "Stream Beta");
+  const marker = `draft-stream-${Date.now()}`;
+  const words = Array.from({ length: 18 }, (_, index) => `token${String(index).padStart(2, "0")}`);
+  const reply = `${words.join(" ")} complete`;
+  await setStubStreamShape(request, { text: reply, chunkChars: 1, chunkDelayMs: 160 });
+
+  try {
+    await page.goto("/#/chat/new");
+    await expect(page.getByRole("group", { name: "Engine" })).toBeVisible({ timeout: 30000 });
+    const strip = page.getByTestId("context-tabs");
+    await strip.getByRole("tab", { name: "Stream Alpha" }).click();
+    await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 20000 });
+    const alphaDraftId = (await draftRecords(page))[`project:${folderA}`]?.draftId;
+    expect(alphaDraftId).toBeTruthy();
+    const alphaPanelId = `draft:${alphaDraftId}`;
+    const alphaHost = page.locator(
+      `[data-testid="draft-chat-host"][data-draft-id="${alphaDraftId}"]`,
+    );
+    await expect(alphaHost).toBeVisible({ timeout: 20000 });
+
+    const box = alphaHost.getByRole("textbox", { name: /Send a message/ }).first();
+    await box.fill(marker);
+    await box.press("Enter");
+    await expect(page).toHaveURL(/#\/chat\/(?!new)/, { timeout: 30000 });
+    const conversationId = page.url().match(/#\/chat\/([^/]+)/)![1]!;
+    // Marker only this live DOM node carries: a remount cannot inherit it.
+    await alphaHost.evaluate((element) => element.setAttribute("data-r2b-marker", "same-host"));
+    await expect
+      .poll(async () => (await alphaHost.textContent()) ?? "", { timeout: 20000 })
+      .toContain("token00");
+
+    // Open a DIFFERENT context's draft while Alpha's stream is still in flight.
+    await strip.getByRole("tab", { name: "Stream Beta" }).click();
+    await expect(page).toHaveURL(/#\/chat\/new$/, { timeout: 20000 });
+    const betaDraftId = (await draftRecords(page))[`project:${folderB}`]?.draftId;
+    expect(betaDraftId).toBeTruthy();
+    expect(betaDraftId).not.toBe(alphaDraftId);
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="draft:${betaDraftId}"]`)).toHaveCount(1);
+    await page
+      .getByRole("textbox", { name: /Send a message/ })
+      .first()
+      .fill("beta unsent draft");
+
+    // Return to Alpha: same host node, complete reply, real conversation identity.
+    await strip.getByRole("tab", { name: "Stream Alpha" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/chat/${conversationId}$`), { timeout: 20000 });
+    await expect
+      .poll(async () => (await alphaHost.textContent()) ?? "", { timeout: 30000 })
+      .toContain(reply);
+    expect(await alphaHost.getAttribute("data-r2b-marker")).toBe("same-host");
+    await expect(alphaHost).toHaveAttribute("data-thread-id", conversationId);
+    await expect(alphaHost).toHaveAttribute("data-is-draft", "false");
+    await expect(page.locator(`.dv-tab[data-tab-panel-id="${alphaPanelId}"]`)).toHaveCount(1);
+  } finally {
+    await resetStubStreamShape(request);
+    await cleanupMarkerConversations(request, marker);
   }
 });

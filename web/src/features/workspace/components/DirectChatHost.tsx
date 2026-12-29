@@ -80,7 +80,8 @@ function DirectChatInner({ threadId, isDraft }: { threadId: string; isDraft: boo
  * Publishes this host's send action to the hoisted workbench (see
  * `right-panel/state/chatSendBridge`). A draft has no conversation scope yet.
  */
-function DirectSendBridge({ threadId, isDraft }: { threadId: string; isDraft: boolean }) {
+/** Publish this host's send action to the hoisted workbench. */
+export function DirectSendBridge({ threadId, isDraft }: { threadId: string; isDraft: boolean }) {
   // `s.optional` is the documented non-throwing seam: outside a runtime
   // provider (a host mounted in a composition without the full assistant-ui
   // provider) the scope resolves to undefined instead of throwing.

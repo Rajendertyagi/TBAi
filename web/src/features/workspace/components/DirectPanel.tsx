@@ -120,7 +120,7 @@ function BoundDirectPanel({
       {startedAsDraftRef.current ? (
         owned ? (
           <DraftIdentityProvider value={draftIdentity}>
-            <DraftChatHost />
+            <DraftChatHost conversationId={isDraftNow ? null : refId} />
           </DraftIdentityProvider>
         ) : (
           <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">

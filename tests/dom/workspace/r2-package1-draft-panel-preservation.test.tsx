@@ -19,18 +19,26 @@ let draftHostMounts = 0;
 let draftHostUnmounts = 0;
 let opencodePanelMounts = 0;
 let lastDraftId: string | undefined;
+let lastConversationId: string | null | undefined;
 
-function StubDraftHost() {
+function StubDraftHost({ conversationId }: { conversationId?: string | null }) {
   const { useDraftIdentity } = require("@web/features/workspace/state/workspaceContextProvider");
   const identity = useDraftIdentity();
   lastDraftId = identity?.draftId;
+  lastConversationId = conversationId;
   useEffect(() => {
     draftHostMounts += 1;
     return () => {
       draftHostUnmounts += 1;
     };
   }, []);
-  return <div data-testid="stub-draft-host" data-draft-id={identity?.draftId ?? ""} />;
+  return (
+    <div
+      data-testid="stub-draft-host"
+      data-draft-id={identity?.draftId ?? ""}
+      data-conversation-id={conversationId ?? ""}
+    />
+  );
 }
 
 function StubOpenCodePanel(props: { params: { tabKey: string; contentType: string } }) {
@@ -103,6 +111,7 @@ describe("DirectPanel in-place draft materialization (H2 DOM proof)", () => {
     draftHostUnmounts = 0;
     opencodePanelMounts = 0;
     lastDraftId = undefined;
+    lastConversationId = undefined;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -127,6 +136,7 @@ describe("DirectPanel in-place draft materialization (H2 DOM proof)", () => {
     expect(draftHostMounts).toBe(1);
     expect(draftHostUnmounts).toBe(0);
     expect(lastDraftId).toBe("d-100");
+    expect(lastConversationId).toBeNull();
     expect(container!.querySelector('[data-testid="stub-draft-host"]')).not.toBeNull();
 
     // Dockview re-renders the same panel with updated params after updateParameters().
@@ -142,6 +152,13 @@ describe("DirectPanel in-place draft materialization (H2 DOM proof)", () => {
     expect(draftHostUnmounts).toBe(0);
     expect(container!.querySelector('[data-testid="stub-draft-host"]')).not.toBeNull();
     expect(container!.querySelector('[data-testid="stub-direct-host"]')).toBeNull();
+    // Presentation switches to the real conversation identity without remount.
+    expect(lastConversationId).toBe("conv-live-100");
+    expect(
+      container!
+        .querySelector('[data-testid="stub-draft-host"]')
+        ?.getAttribute("data-conversation-id"),
+    ).toBe("conv-live-100");
   });
 
   it("switches in place to OpenCodePanel when an OpenCode draft materializes via updateParameters", () => {

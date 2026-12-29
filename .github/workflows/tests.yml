@@ -481,6 +481,7 @@ jobs:
           context-tabs.spec.ts
           context-switch-streaming.spec.ts
           draft-identity.spec.ts
+          per-draft-config-isolation.spec.ts
           window-identity.spec.ts
           layout-restore-uncertainty.spec.ts
           slice-abc-real-app.spec.ts

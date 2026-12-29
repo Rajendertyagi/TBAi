@@ -3,6 +3,7 @@ import { REPO_ROOT } from "../../../helpers/repo-root";
 import path from "node:path";
 import {
   captureDraftSnapshot,
+  DraftOwnershipError,
   materializeDraft,
   takeMaterializedEngine,
   peekMaterializedEngine,
@@ -357,5 +358,65 @@ describe("materializeDraft - delayed response never binds a replacement draft", 
     const record = useContextTabsStore.getState().draftsByContext[contextId];
     expect(record?.draftId).toBe(originating.draftId);
     expect(record?.materializedKey).toBe("bound-row");
+  });
+});
+
+describe("strict draft ownership (Package 1 audit)", () => {
+  it("rejects a stale or unknown draftId without substituting another draft", () => {
+    const alpha = projectContext("owner-alpha");
+    const beta = projectContext("owner-beta");
+    const alphaDraft = useContextTabsStore.getState().ensureDraft(alpha);
+    useContextTabsStore.getState().ensureDraft(beta);
+    useContextTabsStore.getState().patchDraftPick(alphaDraft.draftId, {
+      providerId: "alpha-provider",
+      modelId: "alpha-model",
+    });
+    const before = useContextTabsStore.getState().draftsByContext;
+    let posts = 0;
+    stubPost(() => {
+      posts += 1;
+      return okConversation("must-not-create");
+    });
+
+    expect(() => captureDraftSnapshot(alpha, "stale-draft-id")).toThrow(DraftOwnershipError);
+    try {
+      captureDraftSnapshot(alpha, "stale-draft-id");
+    } catch (err) {
+      expect((err as DraftOwnershipError).reason).toBe("draft_not_found");
+    }
+    expect(posts).toBe(0);
+    expect(useContextTabsStore.getState().draftsByContext).toEqual(before);
+  });
+
+  it("rejects a draftId paired with a different context", () => {
+    const alpha = projectContext("mismatch-alpha");
+    const beta = projectContext("mismatch-beta");
+    const alphaDraft = useContextTabsStore.getState().ensureDraft(alpha);
+    useContextTabsStore.getState().ensureDraft(beta);
+
+    try {
+      captureDraftSnapshot(beta, alphaDraft.draftId);
+      throw new Error("expected DraftOwnershipError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DraftOwnershipError);
+      expect((err as DraftOwnershipError).reason).toBe("draft_context_mismatch");
+    }
+  });
+
+  it("adopts only the context's own draft when no draftId is supplied", () => {
+    const alpha = projectContext("absent-alpha");
+    const snapshot = captureDraftSnapshot(alpha);
+    expect(snapshot.contextId).toBe(alpha);
+    expect(snapshot.draftId).toBe(useContextTabsStore.getState().draftsByContext[alpha]?.draftId);
+  });
+
+  it("uses the draft's owning context for scope when contextId is omitted", () => {
+    const alpha = projectContext("scope-alpha");
+    const draft = useContextTabsStore.getState().ensureDraft(alpha);
+    const snapshot = captureDraftSnapshot(undefined, draft.draftId);
+    expect(snapshot.contextId).toBe(alpha);
+    expect(snapshot.workspaceMode).toBe("project");
+    expect(snapshot.workspaceFolderId).toBe("scope-alpha");
+    expect(snapshot.draftId).toBe(draft.draftId);
   });
 });

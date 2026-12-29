@@ -5,6 +5,7 @@ import {
   findDraftById,
   peekContextDraft,
   useContextTabsStore,
+  type ContextDraft,
 } from "../../workspace/state/contextTabsStore";
 
 /**
@@ -25,6 +26,17 @@ import {
  * retarget an unsent draft to another project. The idempotency key is owned by
  * the same per-context draft record and is replayed on every retry.
  */
+
+/** Thrown when a send cannot prove ownership of the draft it claims. */
+export class DraftOwnershipError extends Error {
+  readonly reason: "draft_not_found" | "draft_context_mismatch";
+
+  constructor(reason: DraftOwnershipError["reason"]) {
+    super(`Draft ownership rejected: ${reason}`);
+    this.name = "DraftOwnershipError";
+    this.reason = reason;
+  }
+}
 
 export interface DraftSnapshot {
   engine: "direct" | "opencode";
@@ -131,17 +143,27 @@ function recordDraftOrigin(conversationId: string, origin: DraftOrigin): void {
  * `pick`, so concurrent drafts in different projects never share or leak
  * model/provider/reasoning/agent state.
  */
-export function captureDraftSnapshot(
-  contextId: string = CHATS_CONTEXT,
-  draftId?: string,
-): DraftSnapshot {
+export function captureDraftSnapshot(contextId?: string, draftId?: string): DraftSnapshot {
   const state = useContextTabsStore.getState();
-  const identity =
-    (draftId ? findDraftById(state.draftsByContext, draftId)?.draft : undefined) ??
-    draftFor(contextId);
+  let identity: ContextDraft;
+  let ownerContext: string;
+  if (draftId !== undefined) {
+    const found = findDraftById(state.draftsByContext, draftId);
+    if (!found) throw new DraftOwnershipError("draft_not_found");
+    if (contextId !== undefined && found.contextId !== contextId) {
+      throw new DraftOwnershipError("draft_context_mismatch");
+    }
+    identity = found.draft;
+    ownerContext = found.contextId;
+  } else {
+    // Legacy callers without a draft identity explicitly adopt this context's
+    // own draft; they never substitute a different context's configuration.
+    ownerContext = contextId ?? CHATS_CONTEXT;
+    identity = draftFor(ownerContext);
+  }
   const pick = identity.pick;
   const engine = pick?.engine === "opencode" ? "opencode" : "direct";
-  const scope = draftScopeFor(contextId);
+  const scope = draftScopeFor(ownerContext);
   const snapshot: DraftSnapshot = {
     engine,
     providerId: engine === "direct" ? (pick?.providerId ?? null) : null,
@@ -157,11 +179,11 @@ export function captureDraftSnapshot(
     opencodeAutoApprove: engine === "opencode" ? pick?.autoApprove === true : false,
     clientRequestId: identity.clientRequestId,
     draftId: identity.draftId,
-    contextId,
+    contextId: ownerContext,
   };
   logger.info("chat", "draft.snapshot", {
     engine,
-    context: contextId,
+    context: ownerContext,
     workspaceMode: snapshot.workspaceMode,
     hasFolder: snapshot.workspaceFolderId !== null,
     clientRequestId: snapshot.clientRequestId,
